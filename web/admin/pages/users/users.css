@@ -212,3 +212,5 @@ body.light-mode .members-policy-opt {
 .members-billing .list { margin-bottom: 10px; }
 .members-billing .list .list-hint { display: block; margin-left: 13px; overflow: visible; }
 .members-billing-done { margin: 0 0 10px; font-size: 12px; color: var(--fg-1); }
+
+.members-unreadable { overflow-wrap: anywhere; user-select: text; }

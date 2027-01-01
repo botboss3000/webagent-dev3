@@ -9,7 +9,7 @@ use sqlx::{Sqlite, Transaction};
 use std::collections::BTreeMap;
 use std::future::Future;
 use webagent_access::{Principal, Role};
-use webagent_accounts_host::AccountsStore;
+use webagent_accounts_host::{AccountsStore, ListedAccount};
 use webagent_chat::help::{staff_may_join, HelpRequest, HelpStatus};
 use webagent_notifications::help_alerts;
 use webagent_notifications::push::{help, jobs};
@@ -137,9 +137,13 @@ async fn reachable(
     let Some(owner) = owner else {
         return Ok(Vec::new());
     };
+    // Nobody runs an agent whose owner's account cannot be read.
+    if store.listed_account(&owner).await? == ListedAccount::Unreadable {
+        return Ok(Vec::new());
+    }
     let wanted = |user: &str| user != asker && user != chat_owner;
     let mut found = Vec::new();
-    if wanted(&owner) && is_staff(store, &owner, agent).await? {
+    if wanted(&owner) && staff_now(store, &owner, agent).await? {
         found.push(owner.clone());
     }
     if first_only && !found.is_empty() {
@@ -157,7 +161,7 @@ async fn reachable(
         let Some(user) = member["user_id"].as_str().filter(|_| operator(&member)) else {
             continue;
         };
-        if user != owner && wanted(user) && is_staff(store, user, agent).await? {
+        if user != owner && wanted(user) && staff_now(store, user, agent).await? {
             found.push(user.to_owned());
             if first_only {
                 break;
@@ -165,6 +169,12 @@ async fn reachable(
         }
     }
     Ok(found)
+}
+
+/// [`is_staff`] for a pass over several people: nobody is alerted through an account that cannot be
+/// read, and the others still are.
+async fn staff_now(store: &StorageStore, user: &str, agent: &str) -> Result<bool> {
+    Ok(store.listed_account(user).await?.whole().is_some() && is_staff(store, user, agent).await?)
 }
 
 /// The agent's name, for the title of a notification and the list of requests.
@@ -383,7 +393,7 @@ where
     }
     let mut people = Vec::new();
     for alert in alerts {
-        if is_staff(store, &alert.user_id, &open.agent_id).await? {
+        if staff_now(store, &alert.user_id, &open.agent_id).await? {
             people.push(alert.user_id.clone());
         }
     }

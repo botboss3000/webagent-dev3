@@ -84,6 +84,25 @@ async fn the_owner_and_active_operators_are_alerted_and_nobody_else() {
     assert!(people("ana", "ana").await.is_empty());
 }
 
+/// An owner or Operator whose account cannot be read is not alerted; the others are.
+#[tokio::test]
+async fn an_unreadable_account_keeps_no_other_staff_from_being_alerted() {
+    for (broken, left) in [("olga", "oscar"), ("oscar", "olga")] {
+        let team = team().await;
+        let store = &team.store;
+        sqlx::query("UPDATE user_accounts SET value=zeroblob(8) WHERE user_id=?")
+            .bind(broken)
+            .execute(&store.accounts_pool)
+            .await
+            .unwrap();
+        let people = recipients(store, AGENT, "ana", "ana").await.unwrap();
+        // Nobody helps for an agent whose owner cannot be read, as for a suspended owner.
+        let expected: &[&str] = if broken == "olga" { &[] } else { &[left] };
+        assert_eq!(people, expected, "{broken}");
+        assert!(is_staff(store, broken, AGENT).await.is_err(), "{broken}");
+    }
+}
+
 #[tokio::test]
 async fn staff_of_any_agent_are_its_owner_and_active_operators() {
     let team = team().await;

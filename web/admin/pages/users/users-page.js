@@ -44,6 +44,11 @@ export async function mountUsers(host){
       }
       wrap.append(table);section.append(wrap);host.append(section);
     }
+    if(data.unreadable?.length){
+      const section=el('section','members-section');section.append(el('div','members-policy-title','Cannot be read'),el('p','members-empty','The records of these accounts are damaged. They stay closed, and nothing can be changed here, until the record is repaired on the server.'));
+      for(const id of data.unreadable)section.append(el('p','members-user-sub members-unreadable',id));
+      host.append(section);
+    }
   }catch(e){status.textContent='Users unavailable: '+e.message;}
 }
 // Whether a tier can be given an end date: ranked above Free and below Administrator (the

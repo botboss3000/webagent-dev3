@@ -150,9 +150,11 @@ export function createCatalogBilling(host, {request, nameOf}) {
   }
   async function decide(payment, body) {
     body.append(el('p', 'card-hint', 'Loading accounts…'));
-    let accounts;
-    try { ({accounts} = await request('/admin/access/accounts')); } catch (error) { body.replaceChildren(el('p', 'cfr-error', error.message)); return; }
+    let accounts, unreadable;
+    try { ({accounts, unreadable = []} = await request('/admin/access/accounts')); } catch (error) { body.replaceChildren(el('p', 'cfr-error', error.message)); return; }
     body.replaceChildren();
+    const lost = [payment.user, payment.other_user].filter((id) => unreadable.includes(id));
+    if (lost.length) body.append(el('p', 'cfr-error', 'This payment belongs to an account that cannot be read: ' + lost.join(', ') + '. Decide after its record is repaired.'));
     const list = createConfigList(body, {plain: true});
     const people = accounts.filter((account) => account.role !== 'guest').map((account) => [account.user_id, account.username]);
     const known = people.some(([id]) => id === payment.user) ? payment.user : '';

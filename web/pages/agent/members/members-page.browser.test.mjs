@@ -49,7 +49,8 @@ async function mount({owned=false,isPrivate=false}={}){
   if(url==='/agents/one/members')return {costs:true,capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[
    {user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'explicit',revision:4,session_count:2,
     usage:{input_tokens:12000,output_tokens:500,compute_ms:900,cost_micros:2500000,messages:{day:12,week:30,month:41}}},
-   {user_id:'gone',username:'gone',capability_level_id:'visitor',relationship:'caller',access_origin:'none'}]};
+   {user_id:'gone',username:'gone',capability_level_id:'visitor',relationship:'caller',access_origin:'none'},
+   {user_id:'lost-id',capability_level_id:'operator',agent_operator:true,relationship:'caller',access_origin:'none',account_status:'unreadable',revision:2}]};
   if(url==='/agents/one/shared-sessions')return structuredClone(fixture.list);
   if(url.endsWith('/join')&&method==='POST'){fixture.joins.push(url);return {joined:true};}
   if(url.startsWith('/guest-archives?'))return {keep_days:60,used_bytes:2048,space_bytes:1048576,archives:[{id:'g1',guest:'Guest 7',title:'Opening hours',messages:2,last_at:now-86400,bytes:2048,delete_after:now+86400*30}]};
@@ -122,9 +123,17 @@ try{
   await page.waitForFunction(()=>fixture.joins.length===1);
 
   // People: inactive people show on request; a person opens to their level.
-  await card('People').getByRole('button',{name:'Show inactive (1)'}).click();
+  await card('People').getByRole('button',{name:'Show inactive (2)'}).click();
   await card('People').getByText('gone',{exact:true}).waitFor();
-  const ann=card('People').locator('.datatable-row').filter({hasText:'ann'});
+  // An account whose record cannot be read opens to one sentence and no control.
+  const lost=card('People').locator('.datatable-row').filter({hasText:'lost-id'});
+  await lost.getByText('Unreadable').waitFor();
+  await card('People').getByRole('button',{name:'lost-id',exact:true}).click();
+  await card('People').getByText('The record of this account is damaged.').waitFor();
+  assert.equal(await card('People').getByRole('button',{name:/^(Block|Remove|Unblock)$/}).count(),0);
+  await fits();
+  await card('People').getByRole('button',{name:'lost-id',exact:true}).click();
+  const ann=card('People').locator('.datatable-row').filter({hasText:/^\s*ann/});
   assert.deepEqual((await ann.locator('.datatable-cell').allTextContents()).slice(0,7),['ann','Member','41','12 of 12 a day','13K','$2.50','2'],'what a person used, and the limit they reached');
   assert.equal(await ann.locator('.member-alert').count(),1);
   await card('People').getByRole('button',{name:'ann',exact:true}).click();

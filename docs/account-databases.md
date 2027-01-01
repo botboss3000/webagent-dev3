@@ -134,10 +134,23 @@ username stays taken, and no new administrator can be made in its place. The log
 Administrators get one alert on their Notifications page with its ID (`account_unreadable`,
 `crates/modules/access/app/src/unreadable_accounts.rs`); another follows for a newly damaged account, or at a start after
 the old alert was deleted for its age. The account's interrupted runs end as stopped.
+Agents that account owns refuse everybody else until the record is repaired, and their interrupted runs end as stopped too.
+For the first administrator this includes the standard agent (`shared_default`).
 
-Work that goes through many accounts can still fail until the record is repaired. Known: the administrator's list of
-accounts, saving a level's settings, connecting to billing, notices about a model outage, notices about a widget's trial
-when one is due for that account, and the clean-up of ended outside connections.
+Work over several accounts asks `listed_account` (`AccountsStore`), which says `Gone`, `Unreadable` or `Whole`; a database
+that does not answer stays an error. Skipped accounts are named in the log. What it means for the unreadable one:
+
+- **Shown by its ID:** the Users page (a section "Cannot be read", `unreadable` in the answer), an agent's people, its
+  connections (paused; they can be cancelled), messages and announcements (`unreadable`), and a held payment of it.
+- **Left out, the others served:** notices of a model outage (its entries stay, they go only with an account that is
+  gone), people alerted when somebody asks for a person, the administrator in whose name the background watches work
+  (another active one takes over until the next restart).
+- **Later:** a widget trial notice is tried again every hour and holds up nobody else's.
+- **Done all the same:** the work of its ended outside connections is stopped.
+
+**Refused while any record cannot be read:** saving a level's settings, before anything is written, because every account on
+the level must be found to end its old rights; and connecting to billing, where a missing account would count as Free.
+One automation on an agent whose owner cannot be read still stops the pass over that person's other automations.
 
 ## Events
 

@@ -89,7 +89,8 @@ pub async fn accounts<C: RecordCodec, H: Host>(
 ) -> Api {
     host.administrator(identity).await?;
     let mut accounts = Vec::new();
-    for raw in repo.list_account_records().await? {
+    let (records, unreadable) = repo.list_account_records().await?;
+    for raw in records {
         let record = crate::access_records::state(&raw);
         let mut account = host.account_view(&record)?;
         account["email"] = crate::email::admin_summary(&raw);
@@ -102,7 +103,7 @@ pub async fn accounts<C: RecordCodec, H: Host>(
         account["message_count"] = json!(messages);
         accounts.push(account);
     }
-    Ok(Json(json!({"accounts":accounts})))
+    Ok(Json(json!({"accounts":accounts,"unreadable":unreadable})))
 }
 pub async fn create_account<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,

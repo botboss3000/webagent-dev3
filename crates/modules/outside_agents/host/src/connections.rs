@@ -16,7 +16,7 @@ use std::collections::HashMap;
 use webagent_access::outside_access::Settings;
 use webagent_access::valid_agent_id;
 use webagent_access_host_storage::{AccessPolicyStore, AccessRepositoryStore};
-use webagent_accounts_host::AccountsStore;
+use webagent_accounts_host::{AccountsStore, ListedAccount};
 use webagent_app_runs::{stop_connection_runs, stop_session_runs, UNFINISHED};
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
@@ -85,12 +85,21 @@ async fn shown(store: &Store, rows: &[SqliteRow], now: i64) -> Result<Value> {
     let mut connections = Vec::new();
     for row in rows.iter().take(LISTED) {
         let connection = connection_of(store, row)?;
-        let paused = match standing(store, connection.clone(), now).await? {
-            Standing::Open(_) => None,
-            Standing::Paused(pause) => Some(pause),
-            Standing::Ended(_) => continue,
-        };
         let mine = connection.user_id == user;
+        let owner = match mine {
+            true => None,
+            false => Some(store.listed_account(&connection.user_id).await?),
+        };
+        let paused = if owner == Some(ListedAccount::Unreadable) {
+            // Nothing can use it while the account is closed; it stays listed, to be cancelled.
+            Some(Pause::NoAccess)
+        } else {
+            match standing(store, connection.clone(), now).await? {
+                Standing::Open(_) => None,
+                Standing::Paused(pause) => Some(pause),
+                Standing::Ended(_) => continue,
+            }
+        };
         // An agent the person may not use now has no name here.
         let agent_name = if mine && paused == Some(Pause::NoAccess) {
             None
@@ -120,8 +129,8 @@ async fn shown(store: &Store, rows: &[SqliteRow], now: i64) -> Result<Value> {
             "paused": paused,
             "held": held,
         });
-        if !mine {
-            one["person"] = person(store, &connection.user_id).await?;
+        if let Some(owner) = owner {
+            one["person"] = person(owner, &connection.user_id);
         }
         connections.push(one);
     }
@@ -129,13 +138,16 @@ async fn shown(store: &Store, rows: &[SqliteRow], now: i64) -> Result<Value> {
 }
 
 /// Whose connection it is, for somebody who manages its agent.
-async fn person(store: &Store, user: &str) -> Result<Value> {
-    let account = store.account_by_id(user).await?.unwrap_or_default();
-    Ok(if account["role"] == "guest" {
+fn person(account: ListedAccount, id: &str) -> Value {
+    if account == ListedAccount::Unreadable {
+        return json!({"username": format!("unreadable account {id}")});
+    }
+    let account = account.whole().unwrap_or_default();
+    if account["role"] == "guest" {
         json!({"visitor": true})
     } else {
         json!({"username": account["username"]})
-    })
+    }
 }
 
 /// The name of `agent` while `user` may use it. Asked for itself, because the app-wide switch
@@ -264,7 +276,7 @@ pub(crate) async fn ended_now(app: &App, ended: Unstopped) -> bool {
 /// Cancel off. One that fails is tried again at the next pass and holds up no other.
 pub async fn stop_ended(app: &App) -> Result<()> {
     for ended in unstopped(&app.store).await? {
-        if app.store.account_by_id(&ended.user_id).await?.is_none() {
+        if !app.store.account_exists(&ended.user_id).await? {
             // The account's data went with it.
             mark_stopped(&app.store, &ended.id, time()?).await?;
             continue;

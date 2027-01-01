@@ -47,7 +47,7 @@ export function createPeopleCard(stack, {agentId, agent, request, current}) {
   const update = body => request(path, 'PUT', body);
   const owner = member => member.user_id === first.owner_id;
   const idle = member => !blockedOf(member) && !owner(member)
-    && (member.access_origin === 'none' || ['disabled', 'suspended'].includes(member.account_status));
+    && (member.access_origin === 'none' || ['disabled', 'suspended', 'unreadable'].includes(member.account_status));
   const levelOf = member => first.capability_levels.levels[member.effective_level_id || member.capability_level_id];
 
   const adding = press('Add a person', () => { form.hidden = !form.hidden; adding.setAttribute('aria-expanded', String(!form.hidden)); if (!form.hidden) form.querySelector('input').focus(); });
@@ -102,7 +102,7 @@ export function createPeopleCard(stack, {agentId, agent, request, current}) {
     ].filter(Boolean);
   }
   function level(member) {
-    const text = blockedOf(member) ? 'Blocked' : owner(member) ? 'Owner' : idle(member) ? 'No access' : levelOf(member)?.name || member.effective_level_id;
+    const text = member.account_status === 'unreadable' ? 'Unreadable' : blockedOf(member) ? 'Blocked' : owner(member) ? 'Owner' : idle(member) ? 'No access' : levelOf(member)?.name || member.effective_level_id;
     return blockedOf(member) ? node('span', 'member-alert', text) : text;
   }
   function limit(member) {
@@ -152,6 +152,10 @@ export function createPeopleCard(stack, {agentId, agent, request, current}) {
   /** What a person's row opens to: who they are in the app, their level, and Remove or Block. */
   function detail(member) {
     const body = node('div', 'member-detail');
+    if (member.account_status === 'unreadable') {
+      body.append(node('p', 'record-meta', 'The record of this account is damaged. The account stays closed until an administrator of the app has it repaired.'));
+      return body;
+    }
     const blocked = blockedOf(member);
     const operator = member.agent_operator === true;
     const name = member.username || member.user_id;

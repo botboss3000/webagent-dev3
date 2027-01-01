@@ -8,6 +8,7 @@ pub mod place;
 use anyhow::Result;
 use serde_json::Value;
 use std::future::Future;
+pub use webagent_accounts::ListedAccount;
 use webagent_accounts::{RecordCodec, Repository};
 use webagent_host_core::StoreCore;
 
@@ -56,6 +57,12 @@ pub trait AccountsStore {
         &'a self,
         id: &'a str,
     ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
+    /// The account for work over several, where one unreadable record is skipped and logged. A
+    /// client group that cannot be opened is an error: nobody knows whether the account exists.
+    fn listed_account<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Future<Output = Result<ListedAccount>> + Send + 'a;
     /// The record of the app's own account with this username, if it exists.
     fn account_by_username<'a>(
         &'a self,
@@ -114,6 +121,16 @@ impl AccountsStore for StoreCore {
         match groups::of_client(self, id).await? {
             Some(group) => group.repository().account_state(id).await,
             None => Ok(None),
+        }
+    }
+    async fn listed_account<'a>(&'a self, id: &'a str) -> Result<ListedAccount> {
+        let own = self.accounts_repository().listed_account(id).await?;
+        if own != ListedAccount::Gone {
+            return Ok(own);
+        }
+        match groups::of_client(self, id).await? {
+            Some(group) => group.repository().listed_account(id).await,
+            None => Ok(ListedAccount::Gone),
         }
     }
     async fn account_exists<'a>(&'a self, id: &'a str) -> Result<bool> {

@@ -19,7 +19,7 @@ const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/button/button.css','components/config-controls/config-controls.css','components/list/list.css','components/config-rows/config-rows.css','components/card/card.css','components/confirm-dialog/confirm-dialog.css','components/models/model-table.css'];
 const entry=(id,name,transport,more={})=>({id,display_name:name,upstream_model:id+'-1',transport,capabilities:['text'],...more});
 const PRICE=(id,input,output,more={})=>({entry_id:id,model:id+'-1',input,cached_input:input/10,cache_write:null,output,long_context:null,markup_bp:null,...more});
-const HELD={held_id:'h1',amount_minor:1000,currency:'usd',received_at:1798000000,kind:'plus',user:'ann',other_user:null,needs_credit_cents:false,payment_ref:'pay_1',method:'card',reason:'second_plan'};
+const HELD={held_id:'h1',amount_minor:1000,currency:'usd',received_at:1798000000,kind:'plus',user:'ann',other_user:'lost-id',needs_credit_cents:false,payment_ref:'pay_1',method:'card',reason:'second_plan'};
 let state,sent;
 const reset=(configured)=>{
  const entries={flash:entry('flash','Flash','deepseek'),pro:entry('pro','Pro','deepseek'),opus:entry('opus','Opus','claude_bridge',{bridge_client:'pc'}),home:entry('home','Home','local')};
@@ -37,7 +37,7 @@ function answer(method,route,body){
  if(route==='/models/providers')return {providers:['deepseek','claude_bridge','local'].map(provider=>({provider,name:provider,base_url:'',validated:true,models:[]}))};
  if(route==='/admin/models/catalog'){if(method==='PUT'){state.roster.revision++;state.roster.draft=body.entries;}return {roster:state.roster,models:{},pending_keys:[]};}
  if(route==='/admin/models/catalog/publish'){state.roster.published_revision=++state.roster.revision;state.roster.history.push({revision:state.roster.revision,entries:state.roster.draft});return {};}
- if(route==='/admin/access/accounts')return {accounts:[{user_id:'ann',username:'ann',role:'user'},{user_id:'bob',username:'bob',role:'user'},{user_id:'g1',username:'guest',role:'guest'}]};
+ if(route==='/admin/access/accounts')return {accounts:[{user_id:'ann',username:'ann',role:'user'},{user_id:'bob',username:'bob',role:'user'},{user_id:'g1',username:'guest',role:'guest'}],unreadable:['lost-id']};
  if(route==='/admin/billing')return state.overview;
  if(route==='/admin/billing/prices'){
   if(method==='GET')return state.prices;
@@ -168,6 +168,7 @@ try{
 
   // A held payment: a reason first, then an amount when billing finds it needs one now.
   await card.getByRole('button',{name:/\$10\.00 · Plus/}).click();
+  await page.getByText('This payment belongs to an account that cannot be read: lost-id.').waitFor();
   const give=card.getByRole('button',{name:'Give it to the account'});
   await give.waitFor();
   assert.equal(await card.getByLabel('Account').inputValue(),'ann');

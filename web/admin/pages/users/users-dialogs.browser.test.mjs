@@ -5,13 +5,14 @@ import http from 'node:http';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import assert from 'node:assert/strict';
+const LOST='user-'+'0123456789abcdef'.repeat(4);
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
 const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/button/button.css','components/confirm-dialog/confirm-dialog.css','admin/pages/users/users.css'];
 const tier=(id,name)=>({id,name,revision:1,max_sessions:5,max_active_runs:1,model_policy:null});
 const TIERS={revision:3,order:['administrator','plus','pro','free','anonymous'],tiers:[tier('administrator','Administrator'),tier('plus','Plus'),tier('pro','Pro'),tier('free','Free'),tier('anonymous','Anonymous')]};
 const ANSWERS={'/api/v3/auth/me':{user_id:'admin',is_admin:true,csrf_token:'fixture'},'/api/v3/admin/access/tiers':TIERS,'/api/v3/admin/access/registration':{access_mode:'admin_approval',revision:1},'/api/v3/abilities':{abilities:[]},
- '/api/v3/admin/access/accounts':{accounts:[{user_id:'ann',username:'ann',role:'user',tier_id:'free',status:'active',access_revision:2},{user_id:'bob',username:'bob',role:'administrator',tier_id:'administrator',status:'active',access_revision:4}]},
+ '/api/v3/admin/access/accounts':{accounts:[{user_id:'ann',username:'ann',role:'user',tier_id:'free',status:'active',access_revision:2},{user_id:'bob',username:'bob',role:'administrator',tier_id:'administrator',status:'active',access_revision:4}],unreadable:[LOST]},
  '/api/v3/admin/modules':{modules:[{id:'automation',label:'Automation',installed:true,available:true}]}};
 let sent=[];
 const server=http.createServer(async(req,res)=>{
@@ -36,6 +37,12 @@ try{
   page.on('dialog',d=>{errors.push('browser popup: '+d.message());void d.dismiss();});
   await page.goto('http://127.0.0.1:'+server.address().port+'/');
   await page.evaluate(async()=>{const {mountUsers}=await import('/web/admin/pages/users/users-page.js');await mountUsers(document.querySelector('#host'));});
+  // An account whose record cannot be read: by its ID, with nothing to press, and the others stay.
+  const closed=page.locator('section.members-section',{hasText:'Cannot be read'});
+  assert.equal(await closed.locator('.members-unreadable').textContent(),LOST);
+  assert.equal(await closed.getByRole('button').count(),0);
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'nothing wider than the screen');
+  if(process.env.SHOTS){await closed.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.SHOTS}/users-unreadable-${width}.png`});}
   const select=page.getByLabel('Tier for ann'),dialog=page.getByRole('dialog'),gone=()=>page.locator('.confirm-dialog').waitFor({state:'detached'});
   const until=async(count)=>{for(let i=0;i<100&&sent.length<count;i++)await page.waitForTimeout(20);assert.equal(sent.length,count);};
   for(const refuse of [()=>dialog.getByRole('button',{name:'Cancel'}).click(),()=>page.keyboard.press('Escape')]){

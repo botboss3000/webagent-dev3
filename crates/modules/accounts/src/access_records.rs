@@ -12,6 +12,25 @@ pub struct StoredAccounts {
     pub owner: Option<Vec<u8>>,
 }
 
+/// One account in work over several, which one damaged record must not stop (#984). `Unreadable`
+/// is not `Gone`: skip it where nothing depends on it, and never delete, allow or count by it.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ListedAccount {
+    Gone,
+    Unreadable,
+    Whole(Value),
+}
+impl ListedAccount {
+    /// The account's state, if there is one that can be read.
+    #[must_use]
+    pub fn whole(self) -> Option<Value> {
+        match self {
+            Self::Whole(account) => Some(account),
+            Self::Gone | Self::Unreadable => None,
+        }
+    }
+}
+
 /// A write transaction on the database that holds the accounts. Its connection is private to this
 /// crate, so nothing but account records can be written in it. No `Deref` and no public field:
 /// either would let a caller put app.db statements here. Dropping it undoes its writes.
@@ -124,6 +143,23 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn account_state(&self, id: &str) -> Result<Option<Value>> {
         Ok(self.account_by_id(id).await?.as_ref().map(state))
     }
+    /// The account for work over several. Only a record that cannot be read is `Unreadable`, and
+    /// the log names it; a database that does not answer stays an error.
+    pub async fn listed_account(&self, id: &str) -> Result<ListedAccount> {
+        let blob: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
+                .bind(id)
+                .fetch_optional(self.accounts)
+                .await?;
+        Ok(match blob.map(|blob| self.unseal(&blob)) {
+            None => ListedAccount::Gone,
+            Some(Ok(account)) => ListedAccount::Whole(state(&account)),
+            Some(Err(error)) => {
+                tracing::warn!(account = id, %error, "Skipped an account that cannot be read");
+                ListedAccount::Unreadable
+            }
+        })
+    }
     /// Whether the account exists: a primary-key lookup without decrypting its record.
     pub async fn account_exists(&self, id: &str) -> Result<bool> {
         Ok(
@@ -159,22 +195,22 @@ impl<C: RecordCodec> Repository<'_, C> {
         .fetch_all(self.accounts)
         .await?)
     }
-    pub async fn list_account_states(&self) -> Result<Vec<Value>> {
-        Ok(self
-            .list_account_records()
-            .await?
-            .iter()
-            .map(state)
-            .collect())
-    }
     /// Whole account records (first 1,000 by username), for views that also need fields the
-    /// public state leaves out, such as the administrator's address summary.
-    pub(crate) async fn list_account_records(&self) -> Result<Vec<Value>> {
-        let blobs: Vec<Vec<u8>> =
-            sqlx::query_scalar("SELECT value FROM user_accounts ORDER BY username LIMIT 1000")
+    /// public state leaves out, such as the administrator's address summary; and the ids of those
+    /// among them that cannot be read.
+    pub(crate) async fn list_account_records(&self) -> Result<(Vec<Value>, Vec<String>)> {
+        let rows: Vec<(String, Vec<u8>)> =
+            sqlx::query_as("SELECT user_id,value FROM user_accounts ORDER BY username LIMIT 1000")
                 .fetch_all(self.accounts)
                 .await?;
-        blobs.iter().map(|blob| self.unseal(blob)).collect()
+        let (mut readable, mut unreadable) = (Vec::new(), Vec::new());
+        for (id, blob) in rows {
+            match self.unseal(&blob) {
+                Ok(account) => readable.push(account),
+                Err(_) => unreadable.push(id),
+            }
+        }
+        Ok((readable, unreadable))
     }
     async fn account_state_in(
         &self,

@@ -71,3 +71,4 @@ mod shared_staff_tests;
 mod shared_stops_tests;
 mod statement_reduction_tests;
 mod unreadable_account_tests;
+mod unreadable_sweeps_tests;

@@ -94,8 +94,13 @@ async fn a_policy_save_keeps_the_level_limits_it_did_not_change() {
     assert_eq!(saved["revision"], revision + 1);
     assert_eq!(plus(&saved), 9, "a page policy save");
 
-    // The level's own save writes what it was given, also the server's limit itself. The
-    // database has no accounts table, so the step after the file fails.
+    // The level's own save writes what it was given, also the server's limit itself. All its
+    // accounts can be read; the database has no table for the record of the change, so the step
+    // after the file fails.
+    sqlx::raw_sql("CREATE TABLE user_accounts(user_id TEXT PRIMARY KEY,value BLOB NOT NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
     let tiers = repo.entitlement_tiers().await.unwrap();
     let level = tiers.into_iter().find(|tier| tier.id == "plus").unwrap();
     let revision = level.revision;

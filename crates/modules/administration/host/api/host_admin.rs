@@ -225,8 +225,8 @@ pub(crate) async fn watch_administrator(app: &App) -> anyhow::Result<String> {
     static CHOSEN: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
     let remembered = CHOSEN.lock().ok().and_then(|chosen| chosen.clone());
     let administrator = |id: String| async move {
-        let account = app.store.account_by_id(&id).await?;
-        anyhow::Ok(account.is_some_and(|account| {
+        let account = app.store.listed_account(&id).await?;
+        anyhow::Ok(account.whole().is_some_and(|account| {
             crate::access::Principal::from_account(&account).is_ok_and(|p| p.administrator())
         }))
     };

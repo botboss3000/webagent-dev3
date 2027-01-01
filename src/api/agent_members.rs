@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, HashSet};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::CapabilityStore;
+use webagent_accounts_host::ListedAccount;
 pub(crate) use webagent_app_access::message_counts::{
     enforce_turn_limits, forget_old_turns, nth_newest_turn, record_turn, turn_record,
 };
@@ -81,10 +82,18 @@ async fn read(
     .await?;
     let mut page = Vec::new();
     for mut member in members.into_iter().skip(offset).take(100) {
-        let user = member["user_id"].as_str().unwrap_or("");
+        let user = member["user_id"].as_str().unwrap_or("").to_owned();
+        let listed = store.listed_account(&user).await?;
+        if listed == ListedAccount::Unreadable {
+            // Shown by its ID and without access: that is how the account stands.
+            member["account_status"] = json!("unreadable");
+            member["access_origin"] = json!("none");
+            page.push(member);
+            continue;
+        }
         let effective = store
             .access_repository()
-            .resolved_membership(user, &id)
+            .resolved_membership(&user, &id)
             .await?;
         member["effective_level_id"] = effective
             .as_ref()
@@ -94,30 +103,27 @@ async fn read(
             .as_ref()
             .map(|v| v["origin"].clone())
             .unwrap_or_else(|| json!("none"));
-        if let Some(user) = member["user_id"].as_str().map(str::to_owned) {
-            if let Some(account) = store.account_by_id(&user).await? {
-                member["username"] = account["username"].clone();
-                member["account_status"] = account["status"].clone();
-                let (sessions, messages, profile) = activity(&app, &user, &id).await?;
-                member["session_count"] = json!(sessions);
-                member["message_count"] = json!(messages);
-                // The member's activity with this agent only, never their sign-ins elsewhere.
-                let view = app.store.for_user(&user).await?;
-                member["last_message_at"] = json!(last_message_at(&view, &id).await?);
-                let mut usage = serde_json::to_value(used.get(&user).cloned().unwrap_or_default())
-                    .map_err(anyhow::Error::from)?;
-                if !costs {
-                    usage["cost_micros"] = Value::Null;
-                }
-                // Messages sent in the windows that the level's limits count.
-                for (key, days) in [("day", 1), ("week", 7), ("month", 30)] {
-                    usage["messages"][key] =
-                        json!(turns_since(&view, &id, now - days * 86_400).await?);
-                }
-                member["usage"] = usage;
-                for key in ["display_name", "source_channel"] {
-                    member[key] = profile[key].clone();
-                }
+        if let Some(account) = listed.whole() {
+            member["username"] = account["username"].clone();
+            member["account_status"] = account["status"].clone();
+            let (sessions, messages, profile) = activity(&app, &user, &id).await?;
+            member["session_count"] = json!(sessions);
+            member["message_count"] = json!(messages);
+            // The member's activity with this agent only, never their sign-ins elsewhere.
+            let view = app.store.for_user(&user).await?;
+            member["last_message_at"] = json!(last_message_at(&view, &id).await?);
+            let mut usage = serde_json::to_value(used.get(&user).cloned().unwrap_or_default())
+                .map_err(anyhow::Error::from)?;
+            if !costs {
+                usage["cost_micros"] = Value::Null;
+            }
+            // Messages sent in the windows that the level's limits count.
+            for (key, days) in [("day", 1), ("week", 7), ("month", 30)] {
+                usage["messages"][key] = json!(turns_since(&view, &id, now - days * 86_400).await?);
+            }
+            member["usage"] = usage;
+            for key in ["display_name", "source_channel"] {
+                member[key] = profile[key].clone();
             }
         }
         page.push(member);

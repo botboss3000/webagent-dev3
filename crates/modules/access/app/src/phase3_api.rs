@@ -358,7 +358,14 @@ async fn change_tier(
         .store
         .save_entitlement_tier(body.tier, body.expected_revision)
         .await
-        .map_err(|_| stale("Tier update rejected; reload the tier and grants"))?;
+        .map_err(|error| {
+            let text = error.to_string();
+            if text.starts_with(webagent_access::repository::UNREADABLE_ACCOUNTS) {
+                stale(&text)
+            } else {
+                stale("Tier update rejected; reload the tier and grants")
+            }
+        })?;
     drop(guard);
     stop_tier_runs(&app, &id).await?;
     Ok(Json(json!({"tier":tier})))

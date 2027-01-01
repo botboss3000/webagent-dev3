@@ -102,6 +102,8 @@ async fn everybody_is_found_in_their_own_group_only() {
         let found = store.account_by_id(user).await.unwrap().unwrap();
         assert_eq!(&id(&found), user);
         assert!(store.account_exists(user).await.unwrap());
+        let listed = store.listed_account(user).await.unwrap();
+        assert_eq!(&id(&listed.whole().unwrap()), user);
         assert!(store.user_profile(user).await.unwrap().is_some());
     }
     let named = store.account_by_username("same-name").await.unwrap();
@@ -116,6 +118,17 @@ async fn everybody_is_found_in_their_own_group_only() {
     }
     assert!(store.account_by_id("nobody").await.unwrap().is_none());
     assert!(!store.account_exists("nobody").await.unwrap());
+    let nobody = store.listed_account("nobody").await.unwrap();
+    assert_eq!(nobody, ListedAccount::Gone);
+    // A damaged record in a client's group is not taken for an account that is gone.
+    let group = groups::open(store, f.a.clone()).await.unwrap();
+    sqlx::query("UPDATE user_accounts SET value=zeroblob(8) WHERE user_id=?")
+        .bind(&of_a)
+        .execute(group.pool())
+        .await
+        .unwrap();
+    let damaged = store.listed_account(&of_a).await.unwrap();
+    assert_eq!(damaged, ListedAccount::Unreadable);
 }
 
 #[tokio::test]
@@ -130,6 +143,7 @@ async fn a_group_that_cannot_be_used_is_an_error_and_never_replaced() {
         let (store, user) = (f.store.clone(), of_a.clone());
         async move {
             assert!(store.account_by_id(&user).await.is_err(), "{what}");
+            assert!(store.listed_account(&user).await.is_err(), "{what}");
             assert!(store.user_profile(&user).await.is_err(), "{what}");
             assert!(store.verified_email(&user).await.is_err(), "{what}");
             // Nobody takes that person for gone.

@@ -33,6 +33,9 @@ pub struct PaidSource {
     pub reference: String,
 }
 
+/// Starts the refusal of a level save while accounts cannot be read; their ids follow.
+pub const UNREADABLE_ACCOUNTS: &str = "Nothing was saved. Accounts that cannot be read: ";
+
 /// An account's tier sources: the administrator's choice (with its end), the paid grant and
 /// the catalog switch. The account's tier is derived from them by the one writer.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -694,6 +697,12 @@ impl<C: RecordCodec> Repository<'_, C> {
             .checked_add(1)
             .ok_or_else(|| anyhow!("Tier revision overflow"))?;
         tier.validate()?;
+        // Before the file is written: below, every account must be readable, or the new limits
+        // would be live with no grant invalidated and nothing recorded.
+        let unreadable = self.accounts().unreadable_accounts().await?;
+        if !unreadable.is_empty() {
+            bail!("{UNREADABLE_ACCOUNTS}{}", unreadable.join(", "));
+        }
         {
             let _lock = self.policy_lock()?;
             let mut policy = self.read_access_policy()?;

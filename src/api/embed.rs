@@ -20,7 +20,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
-use webagent_accounts_host::AccountsStore;
+use webagent_accounts_host::{AccountsStore, ListedAccount};
 pub(crate) use webagent_app_access::guest_rules::{
     agent_owner_tier, forget_visitor, guest_retention_days, guest_target,
 };
@@ -1287,17 +1287,23 @@ pub(crate) async fn widget_trial_service(app: App) {
 }
 /// One pass at `now`: each owner whose row is due is read again (tier, trial start) and gets
 /// the notice now due, if any; the row then moves to the next notice or goes. A notice that
-/// cannot be written is tried again in an hour. Returns how many notices were sent.
+/// cannot be written, or whose owner's record cannot be read, is tried again in an hour. Returns how many notices were sent.
 pub(crate) async fn widget_trial_notices(app: &App, now: u64) -> anyhow::Result<usize> {
     let pool = &app.store.app_pool;
     let mut sent = 0;
     for owner in webagent_engine::due::passed(pool, WIDGET_TRIAL_DUE, now).await? {
-        let tier = match app.store.account_by_id(&owner).await? {
-            Some(account) => {
+        let tier = match app.store.listed_account(&owner).await? {
+            ListedAccount::Unreadable => {
+                // Later, so that it holds up no owner whose notice is due after it.
+                let retry = Some(now.saturating_add(WIDGET_TRIAL_RETRY));
+                webagent_engine::due::set(pool, &owner, WIDGET_TRIAL_DUE, retry).await?;
+                continue;
+            }
+            ListedAccount::Whole(account) => {
                 let tier_id = access::Principal::from_account(&account)?.tier_id;
                 app.store.entitlement_tier(&tier_id).await.ok().flatten()
             }
-            None => None,
+            ListedAccount::Gone => None,
         };
         let limits = tier.map(|tier| tier.owner_limits).unwrap_or_default();
         let started = app
@@ -4076,6 +4082,30 @@ mod tests {
             .into_iter()
             .find(|(user, kind, _)| user == owner && kind == WIDGET_TRIAL_DUE)
             .map(|(_, _, at)| at)
+    }
+
+    /// The notice of an owner whose account cannot be read waits; the next owner's turn comes.
+    #[tokio::test]
+    async fn an_unreadable_owner_holds_up_no_other_trial_notice() {
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        let broken = widget_member(&app, "broken-owner").await;
+        let whole = widget_member(&app, "whole-owner").await;
+        for (owner, at) in [(&broken, 1_000), (&whole, 1_001)] {
+            let pool = &app.store.app_pool;
+            webagent_engine::due::set(pool, owner, WIDGET_TRIAL_DUE, Some(at))
+                .await
+                .unwrap();
+        }
+        sqlx::query("UPDATE user_accounts SET value=zeroblob(8) WHERE user_id=?")
+            .bind(&broken)
+            .execute(&app.store.accounts_pool)
+            .await
+            .unwrap();
+        widget_trial_notices(&app, 2_000).await.unwrap();
+        let retry = Some(2_000 + WIDGET_TRIAL_RETRY);
+        assert_eq!(trial_due(&app, &broken).await, retry);
+        // No trial started, so nothing is left to tell.
+        assert_eq!(trial_due(&app, &whole).await, None);
     }
 
     /// Free owners get one 30-day widget trial covering all their agents, starting at the first

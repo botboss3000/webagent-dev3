@@ -193,7 +193,7 @@ impl crate::Store {
         let users: std::collections::BTreeSet<String> =
             rows.iter().map(|row| row.user_id.clone()).collect();
         for user in users {
-            if self.account_by_id(&user).await?.is_none() {
+            if !self.account_exists(&user).await? {
                 repo.delete_model_health_notices_for_user(&user).await?;
             }
         }
@@ -243,10 +243,11 @@ impl crate::Store {
             .await?)
     }
 
+    /// Every account that can be read: nobody else misses a notice because of a damaged record.
     async fn accounts_by_id(&self) -> Result<BTreeMap<String, Value>> {
         let mut accounts = BTreeMap::new();
         for user_id in self.all_user_ids().await? {
-            if let Some(account) = self.account_by_id(&user_id).await? {
+            if let Some(account) = self.listed_account(&user_id).await?.whole() {
                 accounts.insert(user_id, account);
             }
         }

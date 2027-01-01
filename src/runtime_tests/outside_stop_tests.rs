@@ -645,3 +645,49 @@ async fn the_minute_pass_finishes_a_cancel_that_was_cut_off() {
     assert!(stopped_at(&app, "tools").await.is_some());
     assert_eq!(stopped_at(&app, "asks").await, None);
 }
+
+/// Nobody but the account can use its connection, so an unreadable one is listed by its ID, its
+/// ended work is stopped, and the connections after it are too.
+#[tokio::test]
+async fn an_unreadable_account_holds_up_no_other_connection() {
+    let (_root, app) = desk().await;
+    let broken = super::unreadable_sweeps_tests::operator(&app, "broken").await;
+    connection(&app, "zz-last", "claude.ai", "a2a").await;
+    for id in ["asks", "tools"] {
+        sqlx::query("UPDATE outside_connections SET user_id=? WHERE id=?")
+            .bind(&broken)
+            .bind(id)
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+    }
+    let mut caller = app.clone();
+    caller.store = app.store.for_user(&broken).await.unwrap();
+    let sid = chat_of(&caller, "asks", "a2a").await;
+    let work = run(&caller, &sid, Some("asks"), "ask", "running").await;
+    super::unreadable_account_tests::damage(&app.store, &broken).await;
+    let path = format!("/outside-agents/agents/{AGENT}/connections");
+    let (status, list) = routed(&app, "admin", "GET", &path).await;
+    assert_eq!(status, StatusCode::OK, "{list}");
+    let rows = list["connections"].as_array().unwrap();
+    let theirs = rows.iter().find(|row| row["id"] == "asks").unwrap();
+    assert_eq!(theirs["paused"], "no_access");
+    let name = theirs["person"]["username"].as_str().unwrap();
+    assert!(name.contains(&broken), "{name}");
+    assert!(rows.iter().any(|row| row["id"] == "zz-last"));
+
+    let at = i64::try_from(now()).unwrap();
+    for id in ["asks", "zz-last"] {
+        let person = webagent_outside_agents::EndReason::Person;
+        let ended = webagent_outside_agents_host::end(&app.store, id, person, at).await;
+        assert!(ended.unwrap());
+    }
+    webagent_outside_agents_host::stop_ended(&app)
+        .await
+        .unwrap();
+    for id in ["asks", "zz-last"] {
+        assert!(stopped_at(&app, id).await.is_some(), "{id}");
+    }
+    assert_ne!(status_of(&caller, &work).await, "running");
+    assert_eq!(stopped_at(&app, "tools").await, None);
+}

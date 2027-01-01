@@ -11,7 +11,7 @@ const STATES = [['waiting_for_us', 'Waiting for us'], ['waiting_for_user', 'Wait
 const ANNOUNCEMENTS = 'announcements';
 const EVERY_MS = 60000;
 
-const nameOf = (person) => person?.display_name || person?.username || 'Deleted account';
+const nameOf = (person) => person?.display_name || person?.username || (person?.unreadable ? 'Account that cannot be read' : 'Deleted account');
 
 export function mountMessages(mount) {
   const list = el('div');
@@ -124,9 +124,9 @@ export function mountMessages(mount) {
         window.location.replace(HOME + '/' + conversation);
       },
     }));
-    const { accounts } = await api('/admin/access/accounts');
+    const { accounts, unreadable = [] } = await api('/admin/access/accounts');
     const account = accounts.find((item) => item.user_id === user);
-    if (shown === at) title.textContent = account ? 'New Message To ' + (account.profile?.display_name || account.username) : 'This account is gone';
+    if (shown === at) title.textContent = account ? 'New Message To ' + (account.profile?.display_name || account.username) : unreadable.includes(user) ? 'This account cannot be read' : 'This account is gone';
   }
 
   function openAnnouncementForm() {

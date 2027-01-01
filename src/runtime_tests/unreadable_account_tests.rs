@@ -4,7 +4,7 @@ use webagent_access_host_storage::{AccessPolicyStore, AccountsInit};
 use webagent_accounts_host::AccountsStore;
 
 /// Overwrites the record of `id` with zero bytes of the same length and returns what is stored.
-async fn damage(store: &Store, id: &str) -> Vec<u8> {
+pub(super) async fn damage(store: &Store, id: &str) -> Vec<u8> {
     let changed =
         sqlx::query("UPDATE user_accounts SET value=zeroblob(length(value)) WHERE user_id=?")
             .bind(id)
@@ -15,7 +15,7 @@ async fn damage(store: &Store, id: &str) -> Vec<u8> {
     stored(store, id).await
 }
 
-async fn stored(store: &Store, id: &str) -> Vec<u8> {
+pub(super) async fn stored(store: &Store, id: &str) -> Vec<u8> {
     sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
         .bind(id)
         .fetch_one(&store.accounts_pool)
@@ -23,7 +23,7 @@ async fn stored(store: &Store, id: &str) -> Vec<u8> {
         .unwrap()
 }
 
-async fn person(store: &Store, name: &str) -> String {
+pub(super) async fn person(store: &Store, name: &str) -> String {
     let made = store
         .create_user_account(name, "long-fixture-password-hash")
         .await

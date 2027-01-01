@@ -240,7 +240,8 @@ pub mod account_database;
 mod mail_stage;
 pub mod old_rows;
 pub use access_records::{
-    AccessMutation, AccountTransaction, InitialAccess, PaidGrant, StoredAccounts, TierSources,
+    AccessMutation, AccountTransaction, InitialAccess, ListedAccount, PaidGrant, StoredAccounts,
+    TierSources,
 };
 pub use account_tiers::{
     ensure_tier_tables, forget_tier_change, keep_tier_changes, newest_tier_change,

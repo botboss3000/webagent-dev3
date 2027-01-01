@@ -12,7 +12,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use webagent_access::identity::{CredentialKind, Identity};
 use webagent_access::Role;
-use webagent_accounts_host::AccountsStore;
+use webagent_accounts_host::{AccountsStore, ListedAccount};
 use webagent_app_messages::store::{
     self, Conversation, Message, Opening, Post, Posted, Refusal, Side,
 };
@@ -261,7 +261,7 @@ async fn mine_read(
 }
 
 /// What the administrators see of an account: its sign-in name and display name, or nulls when
-/// the account is gone.
+/// the account is gone; `unreadable` when its record cannot be read.
 pub(crate) async fn named(
     store: &StoreCore,
     known: &mut HashMap<String, Value>,
@@ -270,13 +270,18 @@ pub(crate) async fn named(
     if let Some(found) = known.get(id) {
         return Ok(found.clone());
     }
-    let account = store.account_by_id(id).await?.unwrap_or_default();
-    let profile = store.user_profile(id).await?.unwrap_or_default();
-    let found = json!({
-        "id": id,
-        "username": account["username"],
-        "display_name": profile["display_name"],
-    });
+    let listed = store.listed_account(id).await?;
+    let found = if listed == ListedAccount::Unreadable {
+        json!({"id": id, "username": null, "display_name": null, "unreadable": true})
+    } else {
+        let account = listed.whole().unwrap_or_default();
+        let profile = store.user_profile(id).await?.unwrap_or_default();
+        json!({
+            "id": id,
+            "username": account["username"],
+            "display_name": profile["display_name"],
+        })
+    };
     known.insert(id.into(), found.clone());
     Ok(found)
 }

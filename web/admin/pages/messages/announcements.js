@@ -23,7 +23,7 @@ export async function announcementList(write) {
       el('h3', '', item.subject),
       el('p', 'msg-text', item.text),
       el('span', 'msg-about', `Read by ${item.read} of ${item.people}${answers}`),
-      el('span', 'msg-about', `${item.tier ? names.get(item.tier) || item.tier : 'Everyone'} · ${item.author?.display_name || item.author?.username || 'Deleted account'} · ${when(item.created_at)}`),
+      el('span', 'msg-about', `${item.tier ? names.get(item.tier) || item.tier : 'Everyone'} · ${item.author?.display_name || item.author?.username || (item.author?.unreadable ? 'Account that cannot be read' : 'Deleted account')} · ${when(item.created_at)}`),
     );
     return row;
   });
