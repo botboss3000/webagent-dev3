@@ -1,0 +1,21 @@
+---
+title: "Builds page journeys"
+status: living (route registry)
+summary: "Journeys on the administrator Builds page: jobs, open tasks, audits, stacked releases and the queue; a part of UI journeys"
+covers: web/admin/pages/builds/*
+index: false
+---
+
+# Builds page
+
+Part of [UI journeys](../ui-journeys.md), whose rules for routes, fixtures and evidence apply here too.
+
+- Builds: `/app?tab=builds`, optionally with `&job_id=<known-v3-build-job-id>` or `&task_id=<broker-task-id>` (opens that task's card). As an administrator, verify every full-width job card contains its status flag, phase history, Rust test result, current container health, and milestone times. Reload the exact URL and confirm the linked job is highlighted. Nonadministrators must not see the Builds main-page navigation or receive the job feed.
+- Builds, task IDs: `/app?tab=builds`. As an administrator, open a waiting build's card and verify its strip reads `<task ID> (waiting)`, or `(held)` with the holding task named when a broker update holds it, its chip shows the task ID and the time, and a task ID in any text (a wait reason, a board note) is a link followed by its session in brackets that opens that task's card. A session of this app opens its chat, a Claude Code session opens on claude.ai when its task records the address, and any other is plain text. Check phone and desktop width.
+- Builds, a task at rest: `/app?tab=builds&task_id=<broker-task-id>`. As an administrator, open an open task without a running job and verify its card says where it stands (draft, ready, broker update, live but not committed, failed), its kind of build, session, changed files and jobs, that its chip stands in one lane only, and that only a live release is green. Check phone and desktop width.
+- Builds, a release in audit: `#/admin/builds`. As an administrator, with a release parked for its build audit, verify its yellow chip in its lane shows the time left, that its card counts down to its deadline and says what happens then, and that **+5 min** adds five minutes (`POST /api/v3/admin/builds/{job_id}/extend-park`) until 60 minutes after parking, after which it is refused. It shows nowhere else on the page. Check phone and desktop width.
+- Builds, a stacked release waiting: `#/admin/builds`. As an administrator, with a release of a stacked task waiting for the task it is stacked on, verify its card leads with **Release alone?** and its Controls list **Release alone**; choosing it sends `stack_alone` with a reason (`POST /api/v3/admin/builds/tasks/{label}/control`) and the release joins the queue on its own. Check phone and desktop width.
+- Builds, Auditors: `/app?tab=builds`, row **Auditors** (collapsed). Its heading says the saved mode only, such as Blocking. Inside: **Off**, **Report only** and **Blocking** as plain radio lines (no frames), no agent menus. A save keeps the saved agent ids. Every open lower row shows its content directly, with no boxes inside. Check at phone and desktop width.
+- Builds, a build's audits: `/app?tab=builds`. As an administrator, open a finished release's card: the lines **Audit before release** and **Audit after release** give on or off, the result and counts; resting the pointer on a line (a tap on a phone) shows the auditor's last message and a link to its chat. Controls has **Hand over audit**; a waiting build's Controls has a switch for each audit. Do not switch a real build. Check phone and desktop width.
+- Builds, chip popover: `/app?tab=builds`. As an administrator, right-click a build, check or open-task chip (a long press on a phone, or the Menu key on the focused chip): a panel at the pointer shows the session's details (for a merged build or shared check those of each build in it) and the card's Controls buttons; the session's name and ID open it (in a new tab for a session outside the app), or say that no link was recorded; a left click still opens the card; Escape returns focus to the chip. Check phone and desktop width.
+- Builds, queue order by drag: `/app?tab=builds`. As an administrator with two builds waiting, drag one's chip beside the other (on a phone hold it, then move): a line marks the place and a window names the jobs passed. Press Cancel on a real queue: nothing moves. Check phone and desktop width.

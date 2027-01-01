@@ -565,3 +565,38 @@ async fn a_read_question_or_reminder_closes_and_a_read_approval_does_not() {
     closed.sort();
     assert_eq!(closed, ["chat:q", "remind:f"]);
 }
+
+/// A chat's place shows only its newest notification, so an older unread one there does not keep
+/// it open, and an older read one does not close it.
+#[tokio::test]
+async fn a_chats_place_closes_by_its_newest_notification() {
+    let db = db().await;
+    crate::agent_news::schema(&db.pool).await.unwrap();
+    device(&db, "d", "p", "google", &[]).await;
+    for (event, done) in [("e1", 110), ("e2", 111)] {
+        let one = Staged {
+            event_id: event,
+            ..staged(Kind::Completed, 100)
+        };
+        enqueue_now(&db, one, 100).await;
+        let mut conn = db.pool.acquire().await.unwrap();
+        crate::agent_news::enqueue(&mut conn, one, "a")
+            .await
+            .unwrap();
+        drop(conn);
+        sqlx::query("UPDATE push_job SET state='sent',place='chat:c',done_at=? WHERE event_id=?")
+            .bind(done)
+            .bind(event)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+    }
+    for (read, closed) in [("e1", 0), ("e2", 1)] {
+        sqlx::query("UPDATE agent_news SET read_at=CASE event_id WHEN ? THEN 115 END")
+            .bind(read)
+            .execute(&db.pool)
+            .await
+            .unwrap();
+        assert_eq!(read_places(&db.pool, "d", 120).await.unwrap().len(), closed);
+    }
+}

@@ -530,14 +530,18 @@ pub async fn unread_at_place(
     .await?)
 }
 
-/// The places on `device` where everything sent in the last day has been read on the
-/// Notifications page since. A question counts as over once it was read, an approval or a request for
-/// a person does not ([`recent_needs`]). A reminder names its entry in its own event id.
+/// The places on `device` where what the last day's notification shows has been read on the
+/// Notifications page since: everything sent in an agent's shared place, the newest elsewhere. A
+/// question counts as over once it was read, an approval or a request for a person does not
+/// ([`recent_needs`]). A reminder names its entry in its own event id.
 pub async fn read_places(pool: &SqlitePool, device: &str, now: i64) -> Result<Vec<String>> {
     Ok(sqlx::query_scalar(
         "SELECT j.place FROM push_job j LEFT JOIN agent_news n ON n.person=j.person \
          AND CASE j.kind WHEN 'push.reminder' THEN n.id=CAST(substr(j.event_id,8) AS INTEGER) \
          ELSE n.event_id=j.event_id END WHERE j.device_id=? AND j.state='sent' AND j.done_at>? \
+         AND (j.place GLOB 'agent:*' OR NOT EXISTS(SELECT 1 FROM push_job l \
+         WHERE l.device_id=j.device_id AND l.state='sent' AND l.place=j.place \
+         AND (l.done_at,l.id)>(j.done_at,j.id))) \
          GROUP BY j.place HAVING SUM(j.urgent=1 AND j.kind<>'push.completed')=0 \
          AND COUNT(*)=COUNT(n.read_at) \
          ORDER BY MAX(j.done_at) DESC LIMIT ?",
