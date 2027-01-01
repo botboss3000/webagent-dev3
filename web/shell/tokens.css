@@ -43,6 +43,11 @@
   --space-6: 32px;
   --space-7: 48px;
 
+  /* Opening, sliding and unfolding (components/motion/): config/web/motion.json replaces these once read. */
+  --motion-open: 250ms;
+  --motion-close: 200ms;
+  --motion-ease: cubic-bezier(0.1, 0.9, 0.325, 1);
+
   /* Roundness knob: every radius is a base size times --radius-scale */
   --radius-scale: 1;
   --r-xs: calc(4px * var(--radius-scale));
@@ -77,6 +82,11 @@
   /* The installed app's system-bar colour (manifest.webmanifest theme_color). The phone shows
      it past a view card's clipped corners; the shell reads the manifest over this fallback. */
   --system-bar: #000000;
+}
+
+/* Less motion asked for on the device: nothing takes time. !important wins over the settings file's inline values. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-open: 0ms !important; --motion-close: 0ms !important; }
 }
 
 

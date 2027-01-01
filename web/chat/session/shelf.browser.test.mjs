@@ -112,7 +112,7 @@ try {
       panelOpen: true,
       backdropShelf: true,
       position: 'fixed',
-      transition: '0.2s',
+      transition: '0.25s',
       panelSlide: true,
       backdropFade: true,
     }, 'the session shelf slides in on the shared component');

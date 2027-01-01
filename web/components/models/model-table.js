@@ -16,6 +16,7 @@ import { mountBridgeComputers, createPairingPrompt, confirmRevoke, computerState
 import { openPopover } from '../popover/popover.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
+import { motion, unfold } from '../motion/motion.js';
 import { fitDataTable } from '../data-table/data-table.js';
 import { createEffortSlider, modelEfforts } from './effort-slider.js';
 import { createSelectRow } from '../config-rows/config-rows.js';
@@ -1169,7 +1170,7 @@ export function mountModelTable(host, opts = {}) {
     else {
       // A close with no animation to wait for (reduced motion, or a missed transition end) still unjoins.
       clearTimeout(unjoinTimer);
-      unjoinTimer = setTimeout(() => { if (!addOpen) unified.classList.remove('is-joined'); }, 400);
+      unjoinTimer = setTimeout(() => { if (!addOpen) unified.classList.remove('is-joined'); }, motion().closeMs + 200);
     }
     addWrap.inert = !open;
     addWrap.setAttribute('aria-hidden', String(!open));
@@ -3230,6 +3231,7 @@ export function mountModelTable(host, opts = {}) {
         else _releaseModelFocus();
       }
       if (open) loadSavedDetail(p, body, usageStat, readOnly);
+      unfold(body, open);
     });
     rowWrap.appendChild(row); rowWrap.appendChild(body);
     saved.insertBefore(rowWrap, cfgAnchor);
@@ -3881,6 +3883,7 @@ export function mountModelTable(host, opts = {}) {
   advToggle.addEventListener('click', () => {
     const expanded = advRow.classList.toggle('expanded');
     if (expanded) void renderSavedCredentials();
+    unfold(advBody, expanded);
   });
 
   // ── load / reload ──

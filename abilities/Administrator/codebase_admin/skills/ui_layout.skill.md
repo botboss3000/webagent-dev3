@@ -81,6 +81,12 @@ These examples do not limit the properties or elements you can investigate.
   changes to v3-owned assets through the protected task workflow; bundled shared
   UI and v2 remain read-only inputs.
 
+### Opening and closing
+
+Anything that opens, slides or unfolds uses the app's shared motion, never its own numbers: styles take
+`--motion-open`, `--motion-close` and `--motion-ease`, scripts `motion()` and `unfold(body, open)` from
+`web/components/motion/motion.js`. Switch it off under reduced motion (`docs/motion.md`).
+
 ### Optional touch haptics
 
 - On a completed, enabled touch activation, request one brief pulse with

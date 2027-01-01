@@ -4,6 +4,7 @@
 // A bottom shelf (a sheet rising from the lower edge) is dragged down to close by its `grip`.
 
 import { addDrawer } from '../drawer-swipe/drawer-swipe.js';
+import { installMotion } from '../motion/motion.js';
 import { band, springTransition } from '../rubber-band/rubber-band.js';
 
 const SIDES = new Set(['left', 'right', 'bottom']);
@@ -28,6 +29,7 @@ const DRAG_LOCK_PX = 6;
  */
 export function createShelf({ side = 'right', panel, backdrop = null, container = null, home = null, swipe = null, grip = null, onDragClose = null }) {
   if (!SIDES.has(side)) throw new Error(`Shelf side "${side}" is not supported yet`);
+  void installMotion();
   const persistent = Boolean(home);
   let open = false;
   let closePending = null;

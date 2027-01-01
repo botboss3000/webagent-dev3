@@ -673,10 +673,10 @@ for (const viewport of VIEWPORTS) {
             sidebarInlineRadius: '',
             sidebarShelf: true,
             sidebarSide: 'left',
-            sidebarTransition: '0.2s',
+            sidebarTransition: '0.25s',
             backdropPosition: 'absolute',
             backdropShelf: true,
-            backdropTransition: '0.2s',
+            backdropTransition: '0.25s',
           }, 'the content panel contains and clips its drawer');
           // Click the backdrop to the right of the open drawer, not through the sidebar, and
           // watch the drawer slide back out while the backdrop fades.

@@ -176,7 +176,7 @@
 .cd-pop.shelf { z-index: 9940; }
 /* The app's menu slides over the page: what floats at its foot goes meanwhile. */
 body.menu-open > .cd-pop, body.menu-open > .cd-composer, body.menu-open > .save-pill.is-raised { visibility: hidden; }
-.cd-pop.is-sheet.is-animating { transition: transform .2s ease-out, height .22s ease, bottom .18s ease; }
+.cd-pop.is-sheet.is-animating { transition: transform var(--motion-open) var(--motion-ease), height var(--motion-open) var(--motion-ease), bottom var(--motion-open) var(--motion-ease); }
 /* The handle a swipe moves the sheet by (only on the sheet). */
 .cd-grip { display: none; }
 .cd-pop.is-sheet { overflow: hidden; }

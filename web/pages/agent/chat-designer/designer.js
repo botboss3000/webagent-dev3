@@ -22,6 +22,7 @@ import { brand } from '../../../shared-assets/brand/brand.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {diffPaths, draftEffective, draftPatch, getAt, isNone, isPair, setAt} from '../../../components/appearance/appearance-model.js';
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
+import {motion} from '../../../components/motion/motion.js';
 import {createShelf} from '../../../components/shelf/shelf.js';
 import {AGENT_FILES, loadChatConfig} from '../../../components/chat-config/chat-config.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
@@ -1888,7 +1889,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       if (!folded) sheetHeight = height <= lowHeight() + 20 ? 0 : height;
       panel.classList.toggle('is-animating', animate);
       place();
-      setTimeout(() => { panel.classList.remove('is-animating'); keepInView(); }, 240);
+      setTimeout(() => { panel.classList.remove('is-animating'); keepInView(); }, motion().openMs + 20);
     }
     // Fits the whole sample into the room above the sheet, so every change shows as it is made.
     function keepInView() {

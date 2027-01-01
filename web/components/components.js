@@ -252,6 +252,13 @@ export const components = [
     group: 'behaviour',
   },
   {
+    id: 'motion',
+    title: 'Motion',
+    summary: 'One speed and curve for everything that opens, slides or unfolds: --motion-open, --motion-close and --motion-ease for styles, motion() and unfold() for scripts; tuned in config/web/motion.json.',
+    js: 'motion/motion.js',
+    group: 'behaviour',
+  },
+  {
     id: 'narrow',
     title: 'Narrow',
     summary: 'The one width, 500px, at which a view counts as narrow, for parts that adapt to their own width instead of the window\'s: the data table, the usage chart, the Sessions table.',

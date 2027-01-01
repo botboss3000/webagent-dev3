@@ -934,7 +934,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   function toggleSection(key, head) {
     if (isOpen(key) && goToSection(list, head)) return;
     const hadFocus = document.activeElement === head;
-    moveRows(() => toggleOpenSection(key), { settle: () => {
+    moveRows(() => toggleOpenSection(key), { opened: isOpen(key) ? null : key, settle: () => {
       const now = list.querySelector('.chat-shelf-section-head[data-section="' + key + '"]');
       if (!now) return;
       keepHeaderInView(list, now, { expanded: isOpen(key) });
@@ -943,19 +943,18 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     if (isOpen(key) && !groups[key]?.rows) void loadMore(key);
   }
   /** Changes the rows, redraws, and lets every row glide from its old place to the new one. */
-  function moveRows(change, { settle = () => {}, over = null } = {}) {
+  function moveRows(change, { settle = () => {}, over = null, opened = null } = {}) {
     const play = watchPlaces(list);
     change();
     draw();
     settle();
-    play({
-      over,
-      into: (place) => {
-        const item = findItem(place);
-        const key = item && groupsOf(item).find((group) => sectionKeys().includes(group));
-        return key ? 'section:' + key : null;
-      },
-    });
+    play({ over, into: headingOf, opened: opened && 'section:' + opened });
+  }
+  /** The place key of the heading a session's row belongs under. */
+  function headingOf(place) {
+    const item = findItem(place);
+    const key = item && groupsOf(item).find((group) => sectionKeys().includes(group));
+    return key ? 'section:' + key : null;
   }
   let drawn = '';
   let waiting = false;
@@ -1071,14 +1070,18 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       // Dropped when the shelf was read again meanwhile; the line, watched again below, asks anew.
       if (run === generation && groups[key] === group) {
         if (!answer?.rows) throw Error('The sessions could not be read.');
+        const first = !group.rows;
         const known = new Set((group.rows || []).map((item) => item.id));
         const added = answer.rows.filter((item) => !known.has(item.id));
         status.remove();
         Object.assign(group, { count: answer.count, rows: (group.rows || []).concat(added), next: answer.next });
         controls = { ...page.controls, ...controls };
         const line = list.querySelector(`.chat-shelf-more[data-group="${key}"]`);
+        // The first rows of a section opened before they were read come out of its heading too.
+        const play = first && line ? watchPlaces(list) : null;
         line?.before(...added.map(frame));
         if (answer.next === null) line?.remove();
+        play?.({ into: headingOf, opened: 'section:' + key });
         if (line) drawn = lookOf();
       }
     } catch (error) {

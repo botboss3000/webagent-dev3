@@ -9,6 +9,7 @@
 
 import { icon } from '../../../components/icon/icon.js';
 import { openPopover } from '../../../components/popover/popover.js';
+import { motion } from '../../../components/motion/motion.js';
 import { createShelf } from '../../../components/shelf/shelf.js';
 import { backAnswered, pushBackHandler } from '../../../shell/history-back.js';
 
@@ -123,7 +124,6 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
   // Swaps the shown view. In the sheet a step is a quick swipe: the old view slides out one way
   // while the new one slides in from the other (forward from the right, back from the left), and
   // the sheet's height glides to the new view's.
-  const ease = 'cubic-bezier(0.22, 1, 0.36, 1)';
   let sheetHeight = 0;
   // One height glide at a time. The observer below sees the content resize on every frame of a glide,
   // so a height read then is not the view's own: it is measured once the glide has ended.
@@ -138,7 +138,7 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     const now = sheet.offsetHeight;
     const before = sheetHeight;
     sheetHeight = now;
-    if (now && before && now !== before && !reducedMotion()) glideHeight(sheet, before, now, { duration: 220, easing: ease });
+    if (now && before && now !== before && !reducedMotion()) glideHeight(sheet, before, now, { duration: motion().openMs, easing: motion().easing });
   };
   const show = (view, direction = 0) => {
     const sheet = kind === 'sheet' ? content.closest('.chat-options-sheet') : null;
@@ -164,7 +164,7 @@ export async function openOptionsPanel({ anchor, label, build, onClose = () => {
     if (scroller) scroller.scrollTop = 0;
     const after = sheet.offsetHeight;
     sheetHeight = after;
-    const timing = { duration: 260, easing: ease };
+    const timing = { duration: motion().openMs, easing: motion().easing };
     if (after !== before) glideHeight(sheet, before, after, timing);
     view.animate([{ transform: `translateX(${direction * 100}%)` }, { transform: 'none' }], timing);
     old.animate([{ transform: 'none', opacity: 1 }, { transform: `translateX(${-direction * 35}%)`, opacity: 0 }], timing)

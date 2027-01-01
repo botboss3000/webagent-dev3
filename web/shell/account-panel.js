@@ -5,6 +5,7 @@
 import { brand } from '../shared-assets/brand/brand.js';
 import { icon } from '../components/icon/icon.js';
 import { api } from './api.js';
+import { motion } from '../components/motion/motion.js';
 import { createAccountSignIn } from '../components/account-sign-in/account-sign-in.js';
 
 const THEMES = [
@@ -12,8 +13,6 @@ const THEMES = [
   { value: 'dark', label: 'Dark', iconName: 'moon' },
   { value: 'system', label: 'System', iconName: 'monitor' },
 ];
-// How long the section takes to shrink closed (shell.css, .account-panel transition).
-const CLOSE_MS = 260;
 
 function element(tag, className, text) {
   const node = document.createElement(tag);
@@ -191,7 +190,7 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     closing = setTimeout(() => {
       host.hidden = true;
       feedback.reset();
-    }, CLOSE_MS);
+    }, motion().closeMs + 10);
   }
 
   // `immediate` shows it open at once, without the grow.

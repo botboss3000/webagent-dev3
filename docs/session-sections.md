@@ -64,7 +64,8 @@ read each second for up to 20 seconds instead of showing that error, and never a
 ## Changes show at once
 
 Settle, archive, pin and rename change the shelf before the server answers: the row glides to its
-new place, or into the heading of a closed section (`row-motion.js`; nothing moves with reduced
+new place, or into the heading of a closed section, and the rows of a section just opened come out
+of its heading (`row-motion.js`, at the app's shared [motion](motion.md); nothing moves with reduced
 motion). A row on its way passes behind the headings. A refusal takes it back and shows why.
 
 A long press or right-click on a section's heading offers **Settle all** and **Archive all**, on

@@ -8,6 +8,7 @@ import {tipBadge} from '../../../components/tooltip/tooltip.js';
 import {createSelect} from '../../../components/config-controls/config-controls.js';
 import {createActionRow, createConfigList, createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {_flashSaveCheck, _markDrafted, _markSaving} from '../../../components/models/dom-utils.js';
+import {unfold} from '../../../components/motion/motion.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {saveSlot, slotOptions} from './pickers.js';
 import {addModeField, MODE_FIELDS, modeChange, modeTitle, modesOf} from './mode-fields.js';
@@ -164,7 +165,7 @@ export function createModes(host, {request, agentId, identity, draft, canManage,
     const text = node('span', 'mode-text');
     text.append(row.name, row.description);
     row.button.append(chevron, text);
-    row.button.addEventListener('click', (event) => { requestTouchVibration(event); toggle(id); });
+    row.button.addEventListener('click', (event) => { requestTouchVibration(event); toggle(id); unfold(row.body, open.has(id)); });
     row.model = createSelect({options: [], disabled: !canEditModels, onChange: (value) => pickModel(id, value, row.model)});
     row.model.input.dataset.modelSlot = 'mode:' + id;
     const slot = node('div', 'list-control mode-model');

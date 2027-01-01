@@ -8,6 +8,7 @@ import { mountDraftShelf, draftedEntries } from './draft-shelf.js';
 import { createModelLevels } from './levels.js';
 import { createModes } from './modes.js';
 import { _markDrafted } from '../../../components/models/dom-utils.js';
+import { unfold } from '../../../components/motion/motion.js';
 import { createRowCompaction } from './compaction.js';
 import { mountCompactionCard } from './compaction-slider.js';
 import { cardSection, renderPickers, SYSTEM_SLOTS } from './pickers.js';
@@ -133,7 +134,7 @@ export async function mountSelectionTable(host,{request,agentId,onAssignment}) {
     fetchFn:bridge.blockedFetch,onRoster:p=>analytics?.setModelLabels(p),onModelFocus:m=>analytics?.setModelFocus(m),onModelChange:()=>{analytics?.reload();},
     advancedExtra:body=>{
       const row=document.createElement('div');row.className='list-item';row.dataset.ownUsage='';row.innerHTML='<div class="list-row"><span class="list-text"><span class="list-title">Reset Usage Counters</span><span class="list-hint">Clear your own usage with this agent: the tokens and cost in the table and graph above. Other users\' usage is unchanged.</span></span></div><div class="list-body cfr-form-bar"><span class="cfr-form-state" role="status"></span><select class="ac-input ctl-select" aria-label="What to clear"><option value="all">All (input + output + cost)</option><option value="input">Input Tokens only</option><option value="output">Output Tokens only</option><option value="cost">Cost only</option></select> <button type="button" class="btn" style="color:var(--danger)">Reset</button></div>';
-      row.firstElementChild.onclick=()=>row.classList.toggle('expanded');
+      row.firstElementChild.onclick=()=>unfold(row.lastElementChild,row.classList.toggle('expanded'));
       const [status,select,button]=row.querySelectorAll('[role=status],select,button');
       button.onclick=async()=>{
         if(!await confirmDialog({title:'Reset your usage counters for this agent?',text:'Clears: '+select.selectedOptions[0].textContent+'. You can undo it right after.',approveLabel:'Reset',danger:true}))return;

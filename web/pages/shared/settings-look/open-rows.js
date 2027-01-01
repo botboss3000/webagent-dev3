@@ -2,6 +2,7 @@
 // Rows of the settings look that open in place, as the chat modes do: a chevron, a title and a hint
 // in the head, the body built on first opening. Used by the chat modes, the final response and
 // message review on Modes and Models, the Levels and limits card and the record lists (records.js).
+import {unfold} from '../../../components/motion/motion.js';
 import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 
 export const CHEVRON = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
@@ -42,6 +43,6 @@ export function createOpenRow(list, {id, title, hint, build}) {
     element.classList.toggle('expanded', next);
     button.setAttribute('aria-expanded', String(next));
   };
-  button.addEventListener('click', (event) => { requestTouchVibration(event); show(!element.classList.contains('expanded')); });
+  button.addEventListener('click', (event) => { requestTouchVibration(event); show(!element.classList.contains('expanded')); unfold(body, element.classList.contains('expanded')); });
   return {element, head, body, open: () => show(true)};
 }

@@ -43,12 +43,16 @@ textarea {
 /* The desktop column eases its width; while the shared shelf is active the shelf's transform
    transition applies instead. */
 #sidebar:not(.shelf) {
-  transition: flex-basis 0.18s ease, width 0.18s ease;
+  transition: flex-basis var(--motion-open) var(--motion-ease), width var(--motion-open) var(--motion-ease);
 }
 
 body.sidebar-collapsed #sidebar {
   flex-basis: var(--sidebar-rail);
   width: var(--sidebar-rail);
+}
+
+body.sidebar-collapsed #sidebar:not(.shelf) {
+  transition-duration: var(--motion-close);
 }
 
 .sidebar-top {
@@ -1105,7 +1109,7 @@ body.page-full-bleed .content-body {
 
 .nav-group-toggle svg {
   flex-shrink: 0;
-  transition: transform 0.15s ease;
+  transition: transform var(--motion-open) var(--motion-ease);
 }
 
 .nav-group-toggle[aria-expanded="true"] svg {
@@ -1130,13 +1134,14 @@ body.page-full-bleed .content-body {
   grid-template-rows: 0fr;
   opacity: 0;
   transition:
-    grid-template-rows 0.25s cubic-bezier(0.2, 0.65, 0.3, 0.9),
-    opacity 0.2s;
+    grid-template-rows var(--motion-close) var(--motion-ease),
+    opacity var(--motion-close) var(--motion-ease);
 }
 
 .account-panel.is-open {
   grid-template-rows: 1fr;
   opacity: 1;
+  transition-duration: var(--motion-open);
 }
 
 .account-panel-clip {
@@ -1222,7 +1227,7 @@ body.page-full-bleed .content-body {
 }
 
 .account-chev svg {
-  transition: transform 0.25s ease;
+  transition: transform var(--motion-open) var(--motion-ease);
 }
 
 .account-button[aria-expanded="true"] .account-chev svg {

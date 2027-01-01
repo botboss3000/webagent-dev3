@@ -65,6 +65,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Model health](model-health.md) | Shared model health records, inactive model skipping, failure rules, the probe schedule, in-app notices and model-problem push | living |
 | [Model providers](model-providers.md) | Adding a model provider with one settings file, its fields, a person's own Custom provider, testing, the "Not tested" mark, and which address a saved key belongs to | living |
 | [Model usage](model-usage.md) | Which model each call counts under (compaction and Run status calls), model usage totals and analytics routes, batched totals, one report at a time, one record per Model catalog call | living |
+| [Shared motion](motion.md) | One shared speed and curve for everything that opens, slides or unfolds in the pages, tuned in config/web/motion.json | current |
 | [V3 orchestration API](orchestration-api.md) | Admin/orchestration API routes and auth | API reference |
 | [Dev 3 outbound notifications — Phase 1](outbound-notifications.md) | Outbound notifications contract, including per-session callbacks | contract |
 | [Build plan: outside agents use a WebAgent agent (MCP and A2A)](outside-agents.md) | Outside agents use a WebAgent agent over MCP and A2A - overview, decisions, risks | current |

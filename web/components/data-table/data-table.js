@@ -29,6 +29,7 @@
 // A table that draws its own rows (web/components/models/model-table.js) uses fitDataTable alone.
 
 import { isNarrow } from '../narrow/narrow.js';
+import { unfold } from '../motion/motion.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
 
 const GAP = 2;          // --dt-gap
@@ -145,7 +146,7 @@ export function createDataTable({label = '', columns = [], rows = [], rowKey = r
         const button = el('button', 'datatable-open');
         button.type = 'button';
         fill(button, value);
-        button.addEventListener('click', event => { requestTouchVibration(event); toggle(!open.has(key)); });
+        button.addEventListener('click', event => { requestTouchVibration(event); toggle(!open.has(key)); unfold(body, open.has(key)); });
         box.append(button);
       } else fill(box, value);
       if (typeof value === 'string') box.title = value;

@@ -24,7 +24,7 @@
 .xl-task[data-status="in-progress"] > .xl-head .xl-pill, .xl-sub[data-status="in-progress"] .xl-pill { background: rgba(var(--brand-rgb), .15); color: var(--brand); }
 .xl-task[data-status="need-help"] > .xl-head .xl-pill, .xl-sub[data-status="need-help"] .xl-pill { background: rgba(var(--warning-rgb), .15); color: var(--warning); }
 .xl-task[data-status="failed"] > .xl-head .xl-pill, .xl-sub[data-status="failed"] .xl-pill { background: rgba(var(--danger-rgb), .15); color: var(--danger); }
-.xl-chevron { display: inline-flex; flex: none; color: var(--fg-3); transition: transform .25s cubic-bezier(.2,.65,.3,.9); }
+.xl-chevron { display: inline-flex; flex: none; color: var(--fg-3); transition: transform var(--motion-open) var(--motion-ease); }
 .xl-chevron svg { width: 14px; height: 14px; }
 .xl-head[aria-expanded="true"] .xl-chevron { transform: rotate(90deg); }
 
@@ -47,10 +47,10 @@ button.xl-icon:active { transform: scale(.9); }
 /* Expand/collapse: a grid row from 0fr to 1fr animates to the content's own height. The content is cut with
    clip, not hidden: a hidden box still scrolls to reach a focused button and slides back while the row grows,
    so a press on that button missed it (#556). */
-.xl-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows .25s cubic-bezier(.2,.65,.3,.9), opacity .2s; }
-.xl-collapse[data-open="true"] { grid-template-rows: 1fr; opacity: 1; }
+.xl-collapse { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows var(--motion-close) var(--motion-ease), opacity var(--motion-close) var(--motion-ease); }
+.xl-collapse[data-open="true"] { grid-template-rows: 1fr; opacity: 1; transition-duration: var(--motion-open); }
 .xl-collapse > * { min-height: 0; overflow: clip; }
-.xl-collapse[data-open="false"] > * { visibility: hidden; transition: visibility 0s .25s; }
+.xl-collapse[data-open="false"] > * { visibility: hidden; transition: visibility 0s var(--motion-close); }
 
 .xl-body { position: relative; padding: 0 4px 6px 0; }
 .xl-body::before { content: ""; position: absolute; top: 0; bottom: 8px; left: 18px; border-left: 2px dashed color-mix(in oklab, var(--fg-3) 45%, transparent); }

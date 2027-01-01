@@ -1,0 +1,7 @@
+{
+  "_instructions": "The one motion of everything that opens, slides or unfolds in web/ (web/components/motion/): the shelves and bottom sheets, the sidebar, the session list's section headings and the rows that open in place. speed_ms is how long opening takes; closing takes closing_faster_percent less. start_percent is how gently it sets off (0 = at full speed at once, 100 = slowly) and stop_percent how long and soft the stop is (0 = abrupt, 100 = softest); neither overshoots. Button presses have press.json, and stretching and springing back have rubber-band.json. Nothing moves for a person whose device asks for less motion.",
+  "speed_ms": 250,
+  "closing_faster_percent": 20,
+  "start_percent": 0,
+  "stop_percent": 90
+}

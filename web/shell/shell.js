@@ -20,6 +20,7 @@ import { waveColours } from './colour-wave.js';
 import { installEnvironment } from './environment.js';
 import { installViewport } from './viewport.js';
 import { installPress } from '../components/press/press.js';
+import { installMotion, unfold } from '../components/motion/motion.js';
 import { installSelectLists } from '../components/select-list/select-list.js';
 import { installHighlightRelease } from '../components/highlight-release/highlight-release.js';
 import { installHoverTips } from '../components/tooltip/tooltip.js';
@@ -337,6 +338,7 @@ function navGroup(title, items, { open, action, key = title } = {}) {
   heading.addEventListener('click', () => {
     const value = group.classList.contains('is-closed');
     set(value);
+    unfold(list, value);
     try { localStorage.setItem(GROUPS_KEY, JSON.stringify({ ...groupChoices(), [key]: value })); } catch { /* not remembered */ }
   });
   group.append(heading, list);
@@ -939,6 +941,7 @@ async function boot() {
   drawLucideIcons();
   installHighlightRelease();
   void installPress();
+  void installMotion();
   installSelectLists();
   installHoverTips();
   // Fetch the style recipes before any surface mounts, so a recipe never lands a frame late.

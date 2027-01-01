@@ -152,8 +152,8 @@ test('shared shelf slides left and right inside a clipped card and removes ephem
       assert.equal(opened.stageRadius, '27px', 'the container keeps its configured corners');
       assert.equal(opened.stageBorder, '2px', 'the container keeps its configured border');
       assert.equal(opened.panelPosition, 'absolute', `${label} is contained by the card`);
-      assert.equal(opened.panelTransition, '0.2s', `${label} carries the slide transition`);
-      assert.equal(opened.backdropTransition, '0.2s', 'the backdrop carries its fade transition');
+      assert.equal(opened.panelTransition, '0.25s', `${label} carries the slide transition`);
+      assert.equal(opened.backdropTransition, '0.25s', 'the backdrop carries its fade transition');
       assert.equal(opened.panelRadius, '0px', `${label} draws no radius of its own`);
       assert.equal(opened.backdropPosition, 'absolute');
       assert.equal(opened.backdropOpacity, '1');
@@ -240,7 +240,7 @@ test('a bottom shelf rises inside the card, springs back from a short drag and c
     assert.equal(opened.side, 'bottom');
     assert.ok(opened.bottomGap <= 1, 'the sheet rests on the card\'s lower edge');
     assert.ok(Math.abs(opened.width - opened.inner) <= 1, 'the sheet spans the card\'s width');
-    assert.equal(opened.duration, '0.28s', 'the sheet eases in over its longer slide');
+    assert.equal(opened.duration, '0.25s', 'the sheet rises at the shared motion');
 
     const grip = await page.locator('#grip-bottom').boundingBox();
     const x = grip.x + grip.width / 2;

@@ -4,6 +4,7 @@
 // private billing service keeps every amount; this page shows them and sends changes, each with a
 // Save of its own. Only "Administrators only" belongs to the catalog and waits for the page's Save.
 import {createActionRow, createConfigForm, createConfigList, createSelectRow, createTextRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
+import {unfold} from '../../../components/motion/motion.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {centsOf, dollars, markupOf, markupText, priceOf, priceText, withMarkup} from '../../billing-money.js';
 
@@ -143,7 +144,7 @@ export function createCatalogBilling(host, {request, nameOf}) {
     label.append(el('span', 'list-title', money(payment) + ' · ' + what + ' · ' + day(payment.received_at)),
       el('span', 'list-hint', (HELD[payment.reason] || payment.reason) + '. Payment ' + payment.payment_ref + ' (' + payment.method + ')'));
     head.append(label, el('span', 'list-chevron', '›'));
-    head.onclick = () => { const open = item.classList.toggle('expanded'); head.setAttribute('aria-expanded', open); if (open && !body.childElementCount) decide(payment, body); };
+    head.onclick = () => { const open = item.classList.toggle('expanded'); head.setAttribute('aria-expanded', open); if (open && !body.childElementCount) decide(payment, body); unfold(body, open); };
     item.append(head, body);
     return item;
   }

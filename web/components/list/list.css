@@ -203,7 +203,7 @@
   flex-shrink: 0;
   margin-left: 8px;
   color: var(--fg-3);
-  transition: transform 0.2s;
+  transition: transform var(--motion-open) var(--motion-ease);
 }
 .list-item.expanded > .list-row .list-chevron {
   transform: rotate(90deg);

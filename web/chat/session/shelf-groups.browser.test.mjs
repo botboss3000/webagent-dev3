@@ -281,7 +281,21 @@ try {
     assert.equal(leaving.over, 0, 'no leaving row covers a heading');
     await page.evaluate(() => { for (const row of document.querySelectorAll('.chat-shelf-leaving > *')) for (const motion of row.getAnimations()) motion.finish(); });
     await page.waitForFunction(() => !document.querySelector('.chat-shelf-leaving'));
-    await head('open').evaluate((el) => el.click());
+    // Opened again, they come out of the heading: each starts at its middle, unseen, at the shared motion.
+    const coming = await page.evaluate(() => {
+      document.querySelector('.chat-shelf-section-head[data-section="open"]').click();
+      const heading = document.querySelector('.chat-shelf-section-head[data-section="open"]').getBoundingClientRect();
+      const middle = (box) => box.top + box.height / 2;
+      return [...document.querySelectorAll('.chat-shelf-section-rows[data-section="open"] [data-place]')].flatMap((row) => row.getAnimations().filter((one) => one instanceof Animation && !(one instanceof CSSTransition)).map((one) => {
+        one.pause();
+        one.currentTime = 0;
+        const seen = { off: Math.abs(middle(row.getBoundingClientRect()) - middle(heading)), opacity: getComputedStyle(row).opacity, ms: one.effect.getTiming().duration };
+        one.finish();
+        return seen;
+      }));
+    });
+    assert.ok(coming.length > 0, 'the rows move');
+    for (const row of coming) assert.deepEqual({ ...row, off: row.off <= 1 }, { off: true, opacity: '0', ms: 250 }, `out of the heading (${row.off} px off)`);
     await page.waitForTimeout(400);
     if (!touch) {
       // Two fingers on a touchpad: left shows a row's buttons, right hides them, up-down scrolls.

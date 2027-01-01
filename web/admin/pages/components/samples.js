@@ -273,6 +273,14 @@ const SPECIMENS = {
     box.addEventListener('pointercancel', end);
     body.append(box);
   },
+  // A row opened in place at the shared motion.
+  motion: (body) => live(body, '../../../components/motion/motion.js', ({ unfold }) => {
+    const box = node('div', 'list'), item = node('div', 'list-item'), inside = node('div', 'list-body');
+    inside.textContent = 'It grows open quickly with a soft stop, and closes a little faster.';
+    item.append(pressable('Open or close', () => unfold(inside, item.classList.toggle('expanded'))), inside);
+    box.append(item);
+    body.append(box);
+  }),
   // The gesture works on the app's own drawers, so the specimen says where to try it.
   'drawer-swipe': `
     <p class="card-note">On a phone (or at phone width), swipe in from the left edge: the sidebar follows your finger.
