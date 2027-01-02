@@ -162,18 +162,18 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   its handle and heading, and closes to them with every pick, so the message box and the sample have the room; a tap or a
   swipe up on either opens it low, with a picked action's row in view. Closed it is one line tall (68 px), with the save pill
   at the heading's right; where the whole heading, the level and Save don't fit on that line, only Save shows there and the level
-  is back once the sheet opens or nothing waits. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
-  room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
+  is back once the sheet opens or nothing waits. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sheet lies over the page: the sample keeps its
+  size at every height, and the page scrolls just enough to bring the picked part into the room above the sheet, with room at its end for the rest. A swipe on its handle
   or title makes it tall or low again, and a swipe down from low closes it; each tap on the handle
   takes the next height: closed, low, tall, and closed again. In a narrow page column on a wider screen the sheet keeps to that column, starts
   low instead of closed and stays as the person left it. With room for both the options stand beside the sample, clear of the save pill.
 - **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
-  colours. It follows the part through the resize and any scroll; over a message it is cut at the
-  header's lower edge and the message box's upper edge, and once the sample has resized the
+  colours. It follows the part through any scroll; over a message it is cut at the
+  header's lower edge and the message box's upper edge, and the
   transcript scrolls so the picked message shows whole in the room between them. When the pick
   moves to another part the old glow shrinks to nothing and the new one grows from nothing where
   it lands; a redraw of the sample moves it without either. Reduced motion keeps the glow still,
-  the move and the resize immediate. Presses in the sample show no tap flash and select no text.
+  the move and the scroll immediate. Presses in the sample show no tap flash and select no text.
 - **Drag and pinch**: the picked part can be changed in the sample itself. A part with a
   `margin_px` (messages, the header's band, the message box, the field, the chips, the chat card,
   each control) moves with a drag in any direction, once the press has moved a few pixels. The

@@ -163,7 +163,6 @@ try{
   assert.equal(await page.locator('.cd-part-select').inputValue(),'','closing clears the drop-down');
   // A press on a message picks it: a soft pulsing, colour-turning glow, cut to the room between
   // the header and the message box, and the message is scrolled into that room.
-  assert.match(await page.locator('.cd-device').evaluate(n=>getComputedStyle(n).transition),/height 0\.2s/,'the sample eases to its new height');
   const message=page.locator('.cd-host .bubble-user').last();
   await still(message);await message.scrollIntoViewIfNeeded();await still(message);await message.click();await until(async()=>await pop.getAttribute('data-part')==='bubble-user');
   const glowNow=()=>page.evaluate(()=>{const clip=document.querySelector('.cd-clip');const c=clip.getBoundingClientRect();
@@ -236,17 +235,20 @@ try{
    assert.ok(await pop.evaluate(n=>Math.abs(n.getBoundingClientRect().bottom-innerHeight)<1),'the sheet reaches the foot');
    assert.ok(await pop.locator('.cd-pop-body').evaluate(n=>{const at=n.scrollTop;n.scrollTop=n.scrollHeight;const last=n.lastElementChild.getBoundingClientRect().bottom;n.scrollTop=at;
     return last<=document.querySelector('.save-pill').getBoundingClientRect().top;}),'the last option clears the pill');
-   const device=await page.locator('.cd-device').boundingBox();const sheetBox=await pop.boundingBox();
-   assert.ok(device.y>=0&&device.y+device.height<=sheetBox.y+1,'the whole sample shows above the low sheet');
+   // The sheet lies over the sample, which keeps its size at every height; the picked message box is scrolled clear of it.
+   const tall=()=>page.locator('.cd-device').evaluate(n=>[Math.round(n.getBoundingClientRect().height),Math.round(innerHeight*.7),n.style.height]);
+   const whole=async when=>{const [now,css,own]=await tall();assert.ok(Math.abs(now-css)<=1&&!own,'the sample keeps its size, '+when+': '+now+' '+css);};
+   await whole('low');const foot=await still(page.locator('.cd-host footer.composer')),sheetBox=await pop.boundingBox();
+   assert.ok(foot.y>=0&&foot.y+foot.height<=sheetBox.y+1,'the picked part shows above the low sheet');
    // A swipe up on the handle makes the sheet tall; a swipe down brings it back; another closes it.
    // (The 25 ms steps pace the finger: the sheet reads its speed from them.)
    const swipe=async dy=>{const g=await still(pop.locator('.cd-grip'));const x=g.x+g.width/2,y=g.y+g.height/2;
     await page.mouse.move(x,y);await page.mouse.down();for(let i=1;i<=8;i++){await page.mouse.move(x,y+dy*i/8);await wait(25);}await wait(120);await page.mouse.up();};
-   await swipe(-320);await until(async()=>await pop.getAttribute('data-snap')==='tall');assert.equal(await pop.getAttribute('data-snap'),'tall');
+   await swipe(-320);await until(async()=>await pop.getAttribute('data-snap')==='tall');assert.equal(await pop.getAttribute('data-snap'),'tall');await whole('tall');
    await swipe(300);await until(async()=>await pop.getAttribute('data-snap')==='low');assert.equal(await pop.getAttribute('data-snap'),'low');
    // Night is the saved look: Save goes with the draft before the swipe.
    await still(pop);await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor({state:'hidden'});
-   await swipe(400);await until(async()=>await pop.getAttribute('data-snap')==='folded','a swipe down from low closes the sheet');
+   await swipe(400);await until(async()=>await pop.getAttribute('data-snap')==='folded','a swipe down from low closes the sheet');await whole('closed');
    assert.equal(await parts.inputValue(),'composer|','the part stays picked');
    await page.keyboard.press('Escape');await shut();
   }else{

@@ -1383,16 +1383,22 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   }
   // Scrolls the transcript, gently, so the picked message shows whole between header and message
   // box (its top, if it is taller than that room).
+  const calm = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+  // Returns how far the message moves up.
   function reveal(element) {
-    if (!element?.isConnected) return;
+    if (!element?.isConnected) return 0;
     const room = region(element);
-    if (!room.scroller) return;
+    if (!room.scroller) return 0;
     const a = element.getBoundingClientRect();
     const gap = 12;
     let delta = 0;
     if (a.top < room.top + gap) delta = a.top - room.top - gap;
     else if (a.bottom > room.bottom - gap) delta = Math.min(a.bottom - room.bottom + gap, a.top - room.top - gap);
-    if (Math.abs(delta) > 1) room.scroller.scrollBy({top: delta, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth'});
+    const {scrollTop, scrollHeight, clientHeight} = room.scroller;
+    delta = Math.max(-scrollTop, Math.min(scrollHeight - clientHeight - scrollTop, delta));
+    if (Math.abs(delta) <= 1) return 0;
+    room.scroller.scrollBy({top: delta, behavior: calm()});
+    return delta;
   }
 
   let savedFiles = null;
@@ -1861,7 +1867,6 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         markGrab();
         askBox.hidden = true;
         unfollow();
-        device.style.height = '';
         if (!api.sync()) return;
         api.refresh(true);
         place();
@@ -1911,23 +1916,24 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       place();
       setTimeout(() => { panel.classList.remove('is-animating'); keepInView(); }, motion().openMs + 20);
     }
-    // Fits the whole sample into the room above the sheet, so every change shows as it is made.
+    // The sheet lies over the page and the sample keeps its size: the page scrolls just enough to bring the picked part
+    // into the room above the sheet, and not at all where it is in view, or where a tall sheet leaves no room for it.
     function keepInView() {
       if (!api.current) return;
-      if (!sheet() || panel.hidden) { reveal(api.where()); return; }
+      const moved = reveal(api.where());
+      if (!sheet() || panel.hidden) return;
+      const element = api.focus();
+      if (!element?.isConnected || !element.getClientRects().length) return;
+      const scroller = pageScroller(), gap = 12;
+      const ceiling = (scroller === document.scrollingElement ? 0 : Math.max(0, scroller.getBoundingClientRect().top)) + gap;
+      const floor = window.innerHeight - panel.offsetHeight - (askBox.hidden ? 0 : askBox.offsetHeight + 8) - gap;
+      if (floor - ceiling < 60) return;
+      // Where the part will be once its own scroller has brought it into the chat's view.
+      const box = element.getBoundingClientRect(), top = box.top - moved, bottom = box.bottom - moved;
+      const delta = top < ceiling ? top - ceiling : bottom > floor ? Math.min(bottom - floor, top - ceiling) : 0;
+      if (Math.abs(delta) <= 2) return;
       hover.hidden = true; // the sample moves under it
-      const top = pageScroller();
-      const room = window.innerHeight - (top === document.scrollingElement ? 0 : Math.max(0, top.getBoundingClientRect().top)) - panel.offsetHeight - (askBox.hidden ? 0 : askBox.offsetHeight + 8);
-      // The widget's launcher sits under the sample, so with it picked the sample leaves it room too.
-      const under = api.current?.part === 'launcher' && launcherSlot.firstElementChild
-        ? Math.max(0, launcherSlot.getBoundingClientRect().bottom - device.getBoundingClientRect().bottom) + 12 : 0;
-      device.style.height = Math.max(160, room - 24 - under) + 'px';
-      const scroller = pageScroller();
-      const ceiling = Math.max(0, scroller === document.scrollingElement ? 0 : scroller.getBoundingClientRect().top);
-      const delta = device.getBoundingClientRect().top - ceiling - 12;
-      if (Math.abs(delta) > 2) scroller.scrollBy({top: delta, behavior: 'smooth'});
-      // Once the sample has eased to its new height, the picked message is scrolled into the room left.
-      setTimeout(() => reveal(api.where()), 230);
+      scroller.scrollBy({top: delta, behavior: calm()});
     }
     // A swipe on the handle or the title moves the sheet; letting go settles it low or tall, and a
     // swipe down from low folds it to its title; a swipe up or a tap on the handle opens it again.
@@ -2015,7 +2021,6 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         return;
       }
       // With room for them the options stand beside the sample.
-      device.style.height = '';
       pill.raise(false);
       if (slide.isOpen()) slide.destroy();
       if (panel.parentNode !== side) side.append(panel);
