@@ -185,6 +185,72 @@ class BootTests(unittest.TestCase):
     def test_unhealthy_has_real_grace_deadline(self):
         self.docker.state[self.names[0]]["health"]="unhealthy";self.host.reconcile(100)
         self.assertGreater(self.host.deadline,100);self.assertEqual(self.docker.effects,[])
+class ActionLogTests(unittest.TestCase):
+    """2027-01-02: the app was stopped at night and nothing recorded who or what had done it."""
+    def setUp(self):
+        BootTests.setUp(self);self.proc=Path(self.tmp.name)/"proc";self.proc.mkdir();self.name=self.names[0]
+        real=m.PROC;m.PROC=self.proc;self.addCleanup(setattr,m,"PROC",real)
+    def add(self,pid,parent,argv,device=0,name="fixture",unit="session-9.scope"):
+        root=self.proc/str(pid);root.mkdir();(root/"cmdline").write_bytes("\0".join(argv).encode()+b"\0")
+        (root/"stat").write_text(f"{pid} ({name}) S {parent} 1 1 {device} 1");(root/"cgroup").write_text("0::/user.slice/"+unit+"\n")
+    def lines(self):return [json.loads(line) for line in (self.host.home/"actions.jsonl").read_text().splitlines()]
+    def test_a_stop_from_the_servers_screen_is_named(self):
+        self.add(1,0,["/sbin/init"]);self.add(50,1,["bash","/usr/local/bin/webagent-boot-dashboard"],device=1025)
+        self.add(51,50,["/home/ar/.venv/bin/python","/home/ar/webagent-boot/app.py","--key","private-value"],device=1025)
+        self.host.manual(self.name,"stop",m.origin(51))
+        entry=self.lines()[-1]
+        self.assertEqual((entry["kind"],entry["container"],entry["action"],entry["result"]),("control",self.name,"stop","done"))
+        self.assertEqual(entry["from"]["text"],"app.py on the server's own screen (tty1)")
+        self.assertEqual(entry["from"]["programs"],["app.py","webagent-boot-dashboard","init"])
+        self.assertNotIn("private-value",(self.host.home/"actions.jsonl").read_text())
+        # The Builds page's reason says it too, also after the boot host starts again.
+        restored=m.Host(self.cfg,self.host.home,self.docker,self.engine)
+        reason=restored.recovery()["services"][self.name]["reason"]
+        self.assertRegex(reason,r"^stopped by an administrator at \d{4}-.*, from app.py on the server's own screen \(tty1\)$");self.assertLess(len(reason),200)
+    def test_a_remote_login_is_named_by_its_address(self):
+        self.add(60,0,["tailscaled","be-child","ssh","--remote-user=someone","--remote-ip=100.1.2.3","--cmd=python3 - private-value"])
+        self.add(61,60,["python3","-c","print('/private-value.py')"])
+        found=m.origin(61)
+        self.assertEqual((found["text"],found["address"]),("python3 in a login from 100.1.2.3","100.1.2.3"));self.assertNotIn("private",json.dumps(found))
+        self.assertEqual(m.origin(999)["text"],"a process that had already ended")
+    def test_refused_and_failed_controls_are_logged_and_still_raise(self):
+        with self.assertRaises(ValueError):self.host.manual("webagent","stop")
+        def broken(*_):raise RuntimeError("Docker effect failed or uncertain")
+        self.docker.action=broken
+        with self.assertRaises(RuntimeError):self.host.manual(self.name,"restart")
+        self.assertEqual([e["result"] for e in self.lines()],["refused: Boot control denied","failed: Docker effect failed or uncertain"])
+    def test_a_plain_docker_command_and_the_lock_holder_are_named(self):
+        self.add(70,1,["python3","/releases/x/host.py"],unit="build.service");self.add(71,70,["docker","stop","--time","2",self.name])
+        self.add(72,1,["docker","logs",self.name]);self.add(73,1,["docker","stop","another"])
+        (self.proc/"locks").write_text("1: POSIX  ADVISORY  WRITE 5 00:01:1 0 EOF\n2: FLOCK  ADVISORY  WRITE 70 fd:01:%d 0 EOF\n"%self.host.lock_path.stat().st_ino)
+        event={"Action":"kill","Actor":{"ID":"abcdef1234567890","Attributes":{"name":self.name,"signal":"15","label":"private-value"}}}
+        self.host.container_changed(event)
+        entry=self.lines()[-1]
+        self.assertEqual((entry["event"],entry["signal"],entry["command"]["text"],entry["command"]["programs"]),("kill","15","docker stop in session-9.scope",["docker stop","host.py"]))
+        self.assertEqual(entry["lock_held_by"],"host.py in build.service");self.assertNotIn("private-value",json.dumps(entry))
+        (self.proc/"71/cmdline").write_bytes(b"docker\0stop\0abcdef12\0");self.assertEqual(m.docker_client(self.name,"abcdef1234567890")["pid"],71)
+        # A program that talks to Docker itself cannot be named; the event is logged all the same.
+        (self.proc/"71/cmdline").write_bytes(b"");(self.proc/"locks").write_text("");self.host.container_changed(event)
+        self.assertIsNone(self.lines()[-1]["command"]);self.assertNotIn("lock_held_by",self.lines()[-1])
+    def test_automatic_recovery_is_logged(self):
+        self.docker.state[self.name]["running"]=False;self.host.reconcile(100)
+        entry=self.lines()[-1];self.assertEqual((entry["kind"],entry["action"],entry["result"],entry["was"]["running"]),("recovery","start","done",False))
+    def test_the_log_is_bounded_and_never_stops_an_action(self):
+        log=self.host.log;log.BYTES=10;log.write(kind="a");log.write(kind="b")
+        self.assertEqual([e["kind"] for e in self.lines()],["b"]);self.assertIn('"a"',(self.host.home/"actions.jsonl.1").read_text())
+        log.path=self.host.home/"missing/actions.jsonl";self.host.manual(self.name,"stop");self.assertEqual(self.docker.effects,[(self.name,"stop")])
+    def test_the_event_stream_logs_changes_and_wakes_only_as_before(self):
+        from unittest.mock import MagicMock,patch
+        event=lambda action,name,at:json.dumps({"Action":action,"timeNano":at,"Actor":{"ID":"i","Attributes":{"name":name}}}).encode()+b"\n"
+        stream=[event("kill",self.name,1),event("stop",self.name,2),event("stop",self.name,2),event("health_status: healthy",self.name,3),event("die",self.name+"-worker",4),event("stop","another",5),b""]
+        response=MagicMock(status=200);response.readline.side_effect=stream;connection=MagicMock();connection.getresponse.return_value=response
+        seen=[];wakes=[];docker=m.Docker(self.names)
+        class Stop(Exception):pass
+        with patch.object(docker,"connection",return_value=connection),patch.object(m.time,"sleep",side_effect=Stop),self.assertRaises(Stop):
+            docker.watch(lambda:wakes.append(1),lambda e:seen.append((e["Action"],e["Actor"]["Attributes"]["name"])))
+        self.assertEqual(seen,[("kill",self.name),("stop",self.name),("die",self.name+"-worker")])
+        self.assertEqual(len(wakes),5)  # connected, stop twice, health, stream lost
+
 class NetworkTests(unittest.TestCase):
     def observe(self,mode="bridge",networks=None,bindings=None,ports=None,running=True):
         from unittest.mock import MagicMock,patch

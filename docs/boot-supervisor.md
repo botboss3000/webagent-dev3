@@ -54,6 +54,23 @@ switches and container deployment/rollback, closing the admission race. Host ada
 are installed as reviewed immutable broker modules; their permissions and root run
 authority remain outside independently replaceable implementation packages.
 
+## Who stopped, started or restarted a container
+The boot host logs each such change as one JSON line in `boot-supervisor/actions.jsonl` (readable by root and the operator
+account's group; at 4 MB it becomes `actions.jsonl.1`, replacing the older one) and in its journal:
+`journalctl -u webagent-boot-<instance> | grep "container action"`. Times are UTC. `kind` is one of:
+
+- `control`: a Start, Stop or Restart sent to the boot host, with its `result` (`done`, `refused: ...`, `failed: ...`).
+  `from` names the program that sent it, the programs that started it, its terminal, the address of its remote login and
+  its systemd unit, for example "app.py on the server's own screen (tty1)".
+- `recovery`: the boot host's own start or restart, with the state (`was`) that led to it.
+- `docker`: Docker's events (kill, oom, die, stop, start, restart, destroy) for the API, loop, worker and browser
+  containers, whoever caused them. `command` names the docker command behind it in the same way, and `lock_held_by` who held
+  the effects lock, such as the broker during a release. Docker does not say who asked, so `command` is null for a
+  program that talks to Docker's socket itself, and for a change nobody ordered, such as a crash.
+
+Only program names are kept, never their other arguments. A Stop's time and origin are also kept with the desired state and
+shown as the reason on the Boot recovery card. A failed write to the log never stops the action.
+
 The console only shows status and sends Start, Stop and Restart. Host startup, Docker-native exit recovery
 and bounded health recovery go on without it.
 Broker log writes do not wake a healthy host. A fault that the effects lease keeps from being repaired is kept

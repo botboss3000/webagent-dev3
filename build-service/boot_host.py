@@ -5,7 +5,7 @@ probes are accepted. Config: protected build-service.json fixes all target names
 the live file config/engine/engine-components.json owns disabled/revision. Host state owns manual
 and uncertain pauses. Healthy idle has no scan timer.
 """
-import ctypes,hashlib,http.client,json,os,selectors,socket,stat,struct,subprocess,threading,time
+import ctypes,datetime,hashlib,http.client,ipaddress,json,os,re,selectors,socket,stat,struct,subprocess,threading,time
 from pathlib import Path
 from urllib.parse import quote
 import config,engine_components,uuid,fcntl,contextlib,signal
@@ -51,6 +51,88 @@ def keep(target,body):
             stream.write(body);stream.flush();os.fchmod(stream.fileno(),0o555);os.fsync(stream.fileno())
         os.replace(temporary,target)
     finally:temporary.unlink(missing_ok=True)
+
+PROC=Path("/proc")
+DOCKER_CHANGES={"stop","kill","restart","start","rm"}
+
+def program(argv):
+    """What a process runs, without its other arguments: they can hold private values."""
+    if not argv or not argv[0]:return ""
+    name=os.path.basename(argv[0])
+    if name=="docker":return " ".join([name,*[a for a in argv[1:] if a in DOCKER_CHANGES][:1]])[:120]
+    script=next((a for a in argv[1:] if not a.startswith("-")),"")
+    if not re.fullmatch(r"[\w./+-]+",script):script=""
+    return ((os.path.basename(script) if name.startswith("python") and script.endswith(".py") or name in{"sh","bash"} and script.startswith("/") else "") or name)[:120]
+
+def process(pid):
+    """One process as {pid, parent, runs, user, terminal, address}; None once it is gone."""
+    try:
+        root=PROC/str(pid);argv=(root/"cmdline").read_bytes().decode("utf-8","replace").split("\0")
+        line=(root/"stat").read_text();name=line[line.index("(")+1:line.rindex(")")];fields=line[line.rindex(")")+2:].split()
+        parent,device=int(fields[1]),int(fields[4]);major,minor=device>>8&0xfff,device&0xff|device>>12&0xfff00
+        terminal="tty%d"%minor if major==4 and minor<64 else "pts/%d"%((major-136)*256+minor) if 136<=major<=143 else None
+        address=None
+        for item in argv:
+            if item.startswith("--remote-ip="):
+                with contextlib.suppress(ValueError):address=str(ipaddress.ip_address(item.partition("=")[2]))
+        return {"pid":int(pid),"parent":parent,"runs":program(argv) or name[:40],"user":root.stat().st_uid,"terminal":terminal,"address":address}
+    except (OSError,ValueError,IndexError):return None
+
+def origin(pid):
+    """Who a process is, for the action log: what it and the programs above it run, its terminal, the address of its
+    remote login and its systemd unit or login session."""
+    chain=[];seen=set()
+    while pid and pid not in seen and len(chain)<12:
+        seen.add(pid);item=process(pid)
+        if item is None:break
+        chain.append(item);pid=item["parent"]
+    if not chain:return {"text":"a process that had already ended"}
+    try:unit=(PROC/str(chain[0]["pid"])/"cgroup").read_text().strip().splitlines()[-1].rpartition("/")[2][:120]
+    except (OSError,IndexError):unit=""
+    terminal=chain[0]["terminal"];address=next((i["address"] for i in chain if i["address"]),None)
+    place=(" on the server's own screen ("+terminal+")" if terminal and terminal.startswith("tty") else
+           " in a login from "+address if address else " in terminal "+terminal if terminal else " in "+unit if unit else "")
+    return {"text":chain[0]["runs"]+place,"pid":chain[0]["pid"],"user":chain[0]["user"],"terminal":terminal,"address":address,
+            "unit":unit,"programs":[i["runs"] for i in chain]}
+
+def docker_client(name,identity):
+    """The docker command now changing this container; it waits until Docker is done, so it still runs at the first event.
+    None for a program that talks to Docker's socket itself: Docker does not say who asked."""
+    for entry in PROC.iterdir():
+        if not entry.name.isdigit():continue
+        try:argv=(entry/"cmdline").read_bytes().decode("utf-8","replace").split("\0")
+        except OSError:continue
+        if os.path.basename(argv[0])!="docker" or not DOCKER_CHANGES.intersection(argv[1:]):continue
+        if any(a==name or len(a)>=4 and identity.startswith(a) for a in argv[1:]):return origin(int(entry.name))
+    return None
+
+def lock_holder(path):
+    """The pid that holds the effects lock, read from the kernel's list, so looking never takes the lock itself."""
+    try:
+        inode=str(path.stat().st_ino)
+        for line in (PROC/"locks").read_text().splitlines():
+            part=line.split()
+            if len(part)>5 and part[1]=="FLOCK" and part[3]=="WRITE" and part[5].rpartition(":")[2]==inode:return int(part[4])
+    except (OSError,ValueError):pass
+    return None
+
+class ActionLog:
+    """Every stop, start, restart and removal of an app container: one JSON line each in actions.jsonl and the journal.
+    Writing it never stops or delays the action itself."""
+    BYTES=4*1024*1024
+    def __init__(self,home,group=None):
+        self.path=home/"actions.jsonl";self.group=group;self.lock=threading.Lock()
+    def write(self,**entry):
+        entry={"at":datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="milliseconds"),**entry}
+        line=json.dumps(entry,separators=(",",":"))
+        with self.lock,contextlib.suppress(OSError):
+            print("container action: "+line,flush=True)
+        with self.lock,contextlib.suppress(OSError):
+            if self.path.exists() and self.path.stat().st_size>self.BYTES:os.replace(self.path,self.path.with_suffix(".jsonl.1"))
+            fd=os.open(self.path,os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o640)
+            with os.fdopen(fd,"w",encoding="utf-8") as stream:
+                if self.group is not None and os.geteuid()==0:os.fchown(stream.fileno(),0,self.group)
+                stream.write(line+"\n")
 
 class Docker:
     """Fixed-target Docker Unix transport; never evaluates commands from component replies."""
@@ -107,10 +189,12 @@ class Docker:
             response=connection.getresponse();response.read(4096)
             if response.status not in {204,304}:raise RuntimeError("Docker effect failed or uncertain")
         finally:connection.close()
-    def watch(self,wake):
-        """Block on lifecycle/health transitions; reconnect only after actual transport failure."""
-        filters=json.dumps({"type":["container"],"container":list(self.names),
-            "event":["start","stop","die","destroy","create","restart","health_status"]},separators=(",",":"))
+    def watch(self,wake,changed=None):
+        """Block on lifecycle/health transitions; reconnect only after actual transport failure.
+        changed(event) is told every stop, start, kill and removal, also of the worker and browser containers."""
+        logged={*self.names,self.names[0]+"-worker",self.names[0]+"-browser"} if changed else set();last=0
+        filters=json.dumps({"type":["container"],"container":sorted({*self.names,*logged}),
+            "event":["start","stop","die","destroy","create","restart","health_status",*(["kill","oom"] if changed else [])]},separators=(",",":"))
         while True:
             try:
                 connection=self.connection(timeout=None)
@@ -122,7 +206,12 @@ class Docker:
                     raw=response.readline(65537)
                     if not raw or len(raw)>65536:raise OSError("Docker event stream lost")
                     event=json.loads(raw)
-                    if event.get("Actor",{}).get("Attributes",{}).get("name") in self.names:wake()
+                    name=event.get("Actor",{}).get("Attributes",{}).get("name");action=str(event.get("Action"))
+                    moment=event.get("timeNano") or 0
+                    if name in logged and action in {"kill","oom","die","stop","start","restart","destroy"} and (not moment or moment>last):
+                        last=moment or last
+                        with contextlib.suppress(OSError,ValueError,KeyError,TypeError):changed(event)
+                    if name in self.names and action not in {"kill","oom"}:wake()
             except (OSError,ValueError,http.client.HTTPException):
                 wake();time.sleep(30)
             finally:
@@ -212,7 +301,7 @@ class Host:
         self.cfg=cfg;self.home=home;home.mkdir(parents=True,exist_ok=True);home.chmod(0o755)
         self.names=tuple(cfg[k] for k in ("api_container","loop_container"))
         self.docker=docker or Docker(self.names);self.engine=engine or Engine(cfg,home)
-        self.path=home/"state.json"
+        self.path=home/"state.json";self.log=ActionLog(home,cfg.get("source_uid"))
         self.lock_path=home/"effects.lock";self.receipt_cache={}
         fd=os.open(self.lock_path,os.O_RDONLY|os.O_CREAT|os.O_NOFOLLOW,0o644)
         os.close(fd)
@@ -242,6 +331,8 @@ class Host:
                 atomic(self.path,self.state)
                 try:self.docker.action(name,operation,observation);rt["uncertain"]=False
                 except (OSError,RuntimeError,http.client.HTTPException):pass
+                self.log.write(kind="recovery",container=name,action=operation,result="uncertain" if rt["uncertain"] else "done",
+                    was={k:observation.get(k) for k in ("running","health","network_fault")})
         except BlockingIOError:
             # A real fault was ready while deployment held its lease: one bounded retry.
             self.waiting=self.deploying()
@@ -277,7 +368,9 @@ class Host:
     def recovery(self):
         """Why automatic recovery would or would not act now, for Host Admin."""
         def one(rt,o,wall):
-            if not rt["desired"]:return "off","stopped by an administrator"
+            if not rt["desired"]:
+                last=rt.get("last_control") or {}
+                return "off","stopped by an administrator"+(" at "+last["at"]+", from "+last["from"] if last.get("action")=="stop" else "")
             if self.paused:return "paused","boot planner unavailable"
             if rt["uncertain"]:return "guarded","last action uncertain: use Start or Restart"
             if len([t for t in rt["attempts"] if wall-t<3600000])>=3:return "guarded","3 recoveries in the last hour: use Start or Restart"
@@ -363,7 +456,22 @@ class Host:
     def needs_job_refresh(self):
         """Job writes matter only for retained faults; healthy idle ignores compiler log churn."""
         return self.state["pending"] and not self.paused
-    def manual(self,name,operation):
+    def container_changed(self,event):
+        """Log one Docker event with the docker command behind it and who holds the effects lock (a release, for one)."""
+        actor=event.get("Actor") or {};attributes=actor.get("Attributes") or {};name=attributes["name"];action=event["Action"]
+        holder=lock_holder(self.lock_path);entry={"kind":"docker","container":name,"event":action,"id":str(actor.get("ID"))[:12]}
+        for key in ("signal","exitCode"):
+            if attributes.get(key) is not None:entry[key]=str(attributes[key])[:20]
+        if action!="destroy":entry["command"]=docker_client(name,str(actor.get("ID")))
+        if holder:entry["lock_held_by"]="this boot host" if holder==os.getpid() else origin(holder)["text"]
+        self.log.write(**entry)
+    def manual(self,name,operation,source=None):
+        """One Start, Stop or Restart, logged with who asked and how it ended."""
+        source=source or {"text":"an unnamed caller"};result="failed"
+        try:self.control(name,operation,source);result="done"
+        except (OSError,ValueError,RuntimeError,http.client.HTTPException) as error:result=("refused: " if isinstance(error,ValueError) else "failed: ")+str(error)[:200];raise
+        finally:self.log.write(kind="control",container=str(name)[:80],action=str(operation)[:20],result=result,**{"from":source})
+    def control(self,name,operation,source):
         """Authenticated host UI control never accepts names outside protected v3 configuration."""
         if name not in self.names or operation not in {"start","stop","restart"}:raise ValueError("Boot control denied")
         # Only the effects lease fences a manual action: the broker holds it from deploy admission through its
@@ -372,7 +480,8 @@ class Host:
         try:lease=self.effect_lease();lease.__enter__()
         except BlockingIOError:raise ValueError("A release is deploying ("+self.deploying()+"); try again when it ends") from None
         try:
-            rt=self.state["services"][name];rt.update(desired=operation!="stop",uncertain=True,attempts=[],after=0)
+            rt=self.state["services"][name];rt.update(desired=operation!="stop",uncertain=True,attempts=[],after=0,
+                last_control={"action":operation,"at":time.strftime("%Y-%m-%d %H:%M:%S %Z"),"from":source["text"][:100]})
             atomic(self.path,self.state);expected=self.docker.inspect(name)
             self.docker.action(name,operation,expected);rt["uncertain"]=False;atomic(self.path,self.state)
         finally:lease.__exit__(None,None,None)
@@ -389,7 +498,7 @@ def serve(cfg):
     def wake():
         try:wake_write.send(b"x")
         except BlockingIOError:pass
-    threading.Thread(target=host.docker.watch,args=(wake,),daemon=True).start()
+    threading.Thread(target=host.docker.watch,args=(wake,host.container_changed),daemon=True).start()
     libc=ctypes.CDLL(None,use_errno=True);fd=libc.inotify_init1(os.O_NONBLOCK|os.O_CLOEXEC)
     if fd<0:raise OSError("Boot event watch unavailable")
     watches={}
@@ -411,14 +520,14 @@ def serve(cfg):
                 if key.fileobj is listener:
                     connection,_=listener.accept();connection.settimeout(1)
                     try:
-                        _,uid,_=struct.unpack("3i",connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
+                        pid,uid,_=struct.unpack("3i",connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,12))
                         if uid not in {0,cfg["source_uid"],cfg["service_uid"]}:raise PermissionError("Boot peer denied")
                         raw=connection.makefile("rb").readline(LIMIT+1)
                         if len(raw)>LIMIT or not raw.endswith(b"\n"):raise ValueError("Boot UI bounds")
                         request=json.loads(raw)
                         if request.get("operation")=="manual":
                             if uid not in {0,cfg["source_uid"]}:raise PermissionError("Boot control peer denied")
-                            host.manual(request["name"],request["action"]);changed=True
+                            host.manual(request["name"],request["action"],origin(pid));changed=True
                         elif request.get("operation")!="status":raise ValueError("Boot operation denied")
                         connection.sendall(json.dumps({"status":"success","output":host.snapshot()}).encode()+b"\n")
                     except (OSError,ValueError,KeyError,PermissionError,RuntimeError) as error:
