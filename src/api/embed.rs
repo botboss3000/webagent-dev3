@@ -1312,7 +1312,8 @@ pub(crate) async fn widget_trial_service(app: App) {
 }
 /// One pass at `now`: each owner whose row is due is read again (tier, trial start) and gets
 /// the notice now due, if any; the row then moves to the next notice or goes. A notice that
-/// cannot be written, or whose owner's record cannot be read, is tried again in an hour. Returns how many notices were sent.
+/// cannot be written, because the owner's record or own database cannot be read or does not open,
+/// is tried again in an hour and holds up no other owner. Returns how many notices were sent.
 pub(crate) async fn widget_trial_notices(app: &App, now: u64) -> anyhow::Result<usize> {
     let pool = &app.store.app_pool;
     let mut sent = 0;
@@ -1339,17 +1340,13 @@ pub(crate) async fn widget_trial_notices(app: &App, now: u64) -> anyhow::Result<
         let (notice, mut next) = widget_trial::due_visit(&limits, started, now);
         if let (Some(notice), Some(started)) = (notice, started) {
             let ends = widget_trial::trial_end(started, limits.widget_trial_days.unwrap_or(0));
-            match app
-                .store
-                .for_user(&owner)
-                .await?
-                .add_notice(
-                    notice.kind(),
-                    notice.severity(),
-                    &widget_trial_message(notice, ends),
-                )
-                .await
-            {
+            let text = widget_trial_message(notice, ends);
+            let written = async {
+                let own = app.store.for_user(&owner).await?;
+                let added = own.add_notice(notice.kind(), notice.severity(), &text);
+                added.await
+            };
+            match written.await {
                 Ok(()) => sent += 1,
                 Err(error) => {
                     tracing::warn!(%error, "Widget trial notice not written; trying again later");
@@ -4147,6 +4144,39 @@ mod tests {
         assert_eq!(trial_due(&app, &odd).await, retry);
         // No trial started, so nothing is left to tell.
         assert_eq!(trial_due(&app, &whole).await, None);
+    }
+
+    /// An owner's own database that does not open holds up no other owner's notice (#1058).
+    #[tokio::test]
+    async fn a_database_that_does_not_open_holds_up_no_other_trial_notice() {
+        const NOW: u64 = 40 * 86_400;
+        let (root, app) = crate::runtime_tests::fixture().await;
+        let mut free = app.store.entitlement_tier("free").await.unwrap().unwrap();
+        let revision = free.revision;
+        free.owner_limits.widgets = Some(Widgets::Trial);
+        free.owner_limits.widget_trial_days = Some(30);
+        app.store
+            .save_entitlement_tier(free, revision)
+            .await
+            .unwrap();
+        let shut = widget_member(&app, "shut-owner").await;
+        let next = widget_member(&app, "next-owner").await;
+        for (owner, at) in [(&shut, 1_000), (&next, 1_001)] {
+            set_trial_start(&app, owner, 1).await;
+            webagent_engine::due::set(&app.store.app_pool, owner, WIDGET_TRIAL_DUE, Some(at))
+                .await
+                .unwrap();
+        }
+        app.store.user_states.write().await.remove(&shut);
+        let folder = root.path().join("user_data").join(&shut);
+        let _ = std::fs::remove_dir_all(&folder);
+        // A folder where the file belongs: it opens as no database.
+        std::fs::create_dir_all(folder.join(format!("{shut}.db"))).unwrap();
+        assert!(app.store.for_user(&shut).await.is_err());
+        assert_eq!(widget_trial_notices(&app, NOW).await.unwrap(), 1);
+        let retry = Some(NOW + WIDGET_TRIAL_RETRY);
+        assert_eq!(trial_due(&app, &shut).await, retry);
+        assert_eq!(trial_due(&app, &next).await, None);
     }
 
     /// Free owners get one 30-day widget trial covering all their agents, starting at the first
