@@ -2109,6 +2109,11 @@ of them stopped it is `incomplete`: the API and loop are back and the release is
 job's reason name what is down, and `browser_sync` or `worker_sync` says why. The next release that builds
 images replaces a stopped browser or worker container.
 
+`/health/ready` reads neither of the two: pages and chat work without them, and a release waits for that answer before it
+replaces them. The broker looks at both every minute instead (`Runner.followers_down`). One that is stopped, missing or not healthy
+for 2 minutes opens the Steward problem `container_down` on the Builds page, which closes when it is healthy again. Not
+counted: a worker container while the API runs its own, and the moments a release swaps containers.
+
 A `build_deploy` also starts two pieces of work the build does not feed: saving
 the live images for rollback and running the candidate's selected UI fixtures.
 At deployment the early rollback archive is used only if the live images are

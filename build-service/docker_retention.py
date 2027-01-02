@@ -8,7 +8,7 @@ DONE={"completed","cancelled"}
 TERMINAL=DONE|{"failed"}
 PINNED_JOB="4f605f3b-4444-4447-a511-3a9d4b9677df"  # kept for recovery, as in host.py and artifact_prune.py
 # Stopped containers deploys leave behind: the previous live set (pre-build) and failed candidates.
-ROLLBACK=r"webagent-dev-v3(?:-loop|-browser)?-(?:pre|failed)-build-("+UUID+r")"
+ROLLBACK=r"webagent-dev-v3(?:-loop|-browser|-worker)?-(?:pre|failed)-build-("+UUID+r")"
 ARCHIVE_FILES={"container-config.json","manifest.json","rollback-images.tar"}
 FLOORS={"compile_test":6*1024**3,"compile_linked":6*1024**3,"compile_release":6*1024**3,"package":8*1024**3}
 # Root-owned exact-artifact retention and disk admission. Config: build-service/scheduler-defaults.json -> disk_min_free_bytes, disk_grace_seconds, disk_cleanup_batch, disk_image_max_age_seconds.

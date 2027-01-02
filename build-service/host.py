@@ -2523,6 +2523,8 @@ def capacity_role(name):
 # Looked up in the app's containers after a release and every few minutes (#994); either one is enough.
 OUTSIDE_NAMES = ("example.com", "iana.org")
 NAMES_EVERY_SECONDS, NAMES_LASTING_SECONDS = 300, 900
+# The worker and browser containers: looked at on every minute tick (not more often when an app event runs the detector too).
+CONTAINERS_EVERY_SECONDS, CONTAINERS_LASTING_SECONDS = 50, 120
 
 
 def outside_names_note(job):
@@ -5556,6 +5558,25 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         finally:
             connection.close()
 
+    def followers_down(self):
+        """{container: what is wrong} for the worker and browser containers that should run and are not healthy. The app's health
+        check reads neither, and a release must not wait on them: it replaces them after the API is ready. The worker is
+        left out while the API runs its own, a browser container that does not exist always."""
+        down = {}
+        for name in (WORKER, BROWSER):
+            if name == WORKER and "V3_EXTERNAL_WORKER=1" not in (self.inspect(TARGETS[0]).get("Config", {}).get("Env") or []):
+                continue
+            found = self.inspect_recovery(name)
+            if found is None:
+                if name == WORKER:
+                    down[name] = "missing"
+                continue
+            state = found["State"]
+            health = (state.get("Health") or {}).get("Status", "healthy")
+            if state["Status"] != "running" or health != "healthy":
+                down[name] = state["Status"] if state["Status"] != "running" else "running but not healthy"
+        return down
+
     def outside_names(self):
         """Look up outside names in every running app container. {"failed": [which], "host": whether this server itself can},
         "host" only after a failure. A container that can't be asked is left out: its health check covers that."""
@@ -7431,6 +7452,7 @@ class Broker:
                 # the list and the silent excepts hid it, so these three never showed. Each runs on its own: a failing
                 # one is logged by name and the others still show.
                 for name,attr in (("uncertain_hold","_uncertain_incidents"),("helper_outdated","_helper_incidents"),("app_offline","_offline_incidents"),
+                                  ("container_down","_container_incidents"),
                                   ("install_uncommitted","_install_incidents"),("audit_paused","_audit_incidents"),
                                   ("late_audit_fault","_late_audit_incidents"),("test_by_chance","_chance_incidents"),
                                   ("release_fault","_release_fault_incidents"),("closeout_stuck","_closeout_incidents")):
@@ -17664,6 +17686,38 @@ class Broker:
         return {key: {"rule": "app_offline", "key": key, "since": since, "task": None, "session_name": None, "session_id": None,
                       "timer": None, "waiting_on_user": True, "detail": watch["found"], "summary": outside_names_text(watch["found"]) + "."}}
 
+    def _swapping_containers(self):
+        """A release is replacing the app's containers now. One that is live and waits for its last tests is not."""
+        with self.lock:
+            return any(job.get("status") == "running" and job.get("effects_started") and job.get("phase") != "confirming_tests"
+                       for job in self.jobs.values())
+
+    def _container_incidents(self, now):
+        """The Steward incident for a worker or browser container that stays down for CONTAINERS_LASTING_SECONDS. Looked up on
+        a thread of its own, as in _offline_incidents; while a release swaps containers the last answer stands."""
+        if not hasattr(self.runner, "followers_down"):
+            return {}
+        watch = self.__dict__.setdefault("_containers_watch", {"at": 0, "since": None, "found": {}})
+        if now - watch["at"] >= CONTAINERS_EVERY_SECONDS and not self._swapping_containers():
+            watch["at"] = now
+            def look():
+                try:
+                    found = self.runner.followers_down()
+                except Exception as error:  # noqa: BLE001 - asked again at the next turn
+                    broker_log("worker and browser containers not looked at: " + type(error).__name__)
+                    return
+                watch.update(found=found, since=(watch["since"] or now) if found else None)
+            threading.Thread(target=look, name="followers-down", daemon=True).start()
+        since, found = watch["since"], watch["found"]
+        if since is None or now - since < CONTAINERS_LASTING_SECONDS:
+            return {}
+        what = {WORKER: "The tool worker (agents' files, commands and terminals)", BROWSER: "The browser container (agents' browser tools)"}
+        text = " ".join("%s is down: %s is %s." % (what[name], name, state) for name, state in sorted(found.items()))
+        key = "container_down:" + str(int(since))
+        return {key: {"rule": "container_down", "key": key, "since": since, "task": None, "session_name": None, "session_id": None,
+                      "timer": None, "waiting_on_user": True, "detail": found,
+                      "summary": text + " The next release that builds images replaces it; `docker start` brings a stopped one back at once."}}
+
     def _helper_incidents(self, now):
         """The Steward incident for a running host helper older than this broker release (Builds page Steward card)."""
         drift = self.helper_drift()
@@ -26842,6 +26896,8 @@ class Broker:
                 return False
             runner.start(WORKER)
             if not runner.healthy(WORKER, worker["Image"]):
+                runner.stop(WORKER, 15)  # running, _sync_worker would take it for current
+                broker_log("worker container not healthy after the restore; making a new one")
                 return False
             job["worker_sync"] = {"status": "restored", "image": worker["Image"]}
             return True
@@ -26876,9 +26932,10 @@ class Broker:
                 # auto_restore_backend puts promoted settings back first (ui_publication._reconcile).
                 result = self.ui_publication.auto_restore_backend(job)
                 outcome = {"status": "restored", "restored_release_id": result.get("restored_release_id")}
-                self._restore_browser(job)
+                # The worker first: its release must not serve the restored API while a browser takes up to 90 s.
                 if not self._restore_worker(job):
                     self._sync_worker(job)
+                self._restore_browser(job)
                 note = "; the captured predecessor containers were restored automatically and the candidates quarantined"
                 stopped = self._stopped_containers(job)
                 if stopped:
