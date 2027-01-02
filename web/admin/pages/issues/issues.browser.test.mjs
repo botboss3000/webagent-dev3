@@ -98,8 +98,13 @@ try{
   }
   // An unverified fix records the commit and only becomes resolved after confirmation.
   assert.equal(await page.getByRole('button',{name:'Unverified fix'}).count(),1);
+  // A false alarm needs only the reason; a fix also needs its commit (#991).
+  const closable=()=>page.evaluate(()=>[...document.querySelectorAll('.it-detail button')].filter(b=>/^(Resolve|Unverified fix|Won’t fix.*)$/.test(b.textContent)&&!b.disabled).map(b=>b.textContent));
+  assert.deepEqual(await closable(),[]);
   await page.locator('[aria-label="Resolution note"]').fill('Released');
+  assert.deepEqual(await closable(),['Won’t fix or false alarm']);
   await page.locator('[aria-label="Commit or release"]').fill('abc456');
+  assert.equal((await closable()).length,3);
   const unverifiedButton=page.getByRole('button',{name:'Unverified fix'});
   const unverifiedPoint=await unverifiedButton.evaluate(b=>{b.scrollIntoView({block:'center'});const r=b.getBoundingClientRect();return {x:r.x+r.width/2,y:r.y+r.height/2};});
   assert.equal(await unverifiedButton.evaluate(b=>{const r=b.getBoundingClientRect();const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);return hit===b||b.contains(hit);}),true,'the Unverified fix button is the element at its own centre');

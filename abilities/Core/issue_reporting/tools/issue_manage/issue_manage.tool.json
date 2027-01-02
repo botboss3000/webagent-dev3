@@ -135,19 +135,19 @@
       "status": {
         "type": "string",
         "enum": ["resolved", "wontfix", "unverified", "open", "in_progress", "deferred", "expected"],
-        "description": "resolve: resolved (default), wontfix or unverified; set_status: open, deferred or unverified (with commit). An unverified fix becomes resolved only after confirmation. resolve_cause: resolved (default, fixed by a commit) or expected (a refusal working as designed)."
+        "description": "resolve: resolved (default), unverified, or wontfix (nothing to fix, also a false alarm: note instead of commit); set_status: open, deferred or unverified (with commit). An unverified fix becomes resolved only after confirmation. resolve_cause: resolved (default, fixed by a commit) or expected (a refusal working as designed)."
       },
       "commit": {
         "type": "string",
         "minLength": 1,
         "maxLength": 200,
-        "description": "resolve or set_status unverified: commit or release that delivered the fix; verify: the commit the premise was checked against; resolve_cause: the fixing commit (optional)."
+        "description": "resolve (not for wontfix) or set_status unverified: commit or release that delivered the fix; verify: the commit the premise was checked against; resolve_cause: the fixing commit (optional)."
       },
       "note": {
         "type": "string",
         "minLength": 1,
         "maxLength": 2000,
-        "description": "resolve or set_status unverified: the note stored on each entry; resolve_cause: optional note."
+        "description": "resolve or set_status unverified: the note stored on each entry, for wontfix the reason; resolve_cause: optional note."
       }
     },
     "required": ["action"],

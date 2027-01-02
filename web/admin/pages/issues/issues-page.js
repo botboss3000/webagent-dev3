@@ -119,7 +119,7 @@ export async function mountIssues(host) {
     if (entry.status === 'unverified') {
       // A fix shipped in a commit but not confirmed: resolving it is the confirmation step.
       const note = el('input', 'ac-input'); note.placeholder = 'Confirmation note'; note.setAttribute('aria-label', 'Confirmation note'); note.maxLength = 2000; note.value = entry.resolution_note || '';
-      const commit = el('input', 'ac-input'); commit.placeholder = 'Commit, release or none'; commit.setAttribute('aria-label', 'Confirmation commit or release'); commit.maxLength = 200; commit.value = entry.resolution_commit || '';
+      const commit = el('input', 'ac-input'); commit.placeholder = 'Commit or release'; commit.setAttribute('aria-label', 'Confirmation commit or release'); commit.maxLength = 200; commit.value = entry.resolution_commit || '';
       const confirm = button('Mark resolved', () => manage({action: 'resolve', entries: [entry.entry], status: 'resolved', note: note.value.trim(), commit: commit.value.trim()}));
       const ready = () => { confirm.disabled = !note.value.trim() || !commit.value.trim(); };
       note.oninput = commit.oninput = ready; ready();
@@ -146,15 +146,15 @@ export async function mountIssues(host) {
           if (reply && reply.revised === false) status.textContent = '#' + entry.entry + ' was not revised: ' + reply.reason;
         }));
       actions.append(reviseRow);
-      // The issue_manage rules need both: the note says why, the commit or release what fixed
-      // it ("none" when nothing did).
+      // The issue_manage rules: the note says why; a fix also names its commit or release. Won't
+      // fix, also for a false alarm, needs only the note.
       const note = el('input', 'ac-input'); note.placeholder = 'Resolution note'; note.setAttribute('aria-label', 'Resolution note'); note.maxLength = 2000;
-      const commit = el('input', 'ac-input'); commit.placeholder = 'Commit, release or none'; commit.setAttribute('aria-label', 'Commit or release'); commit.maxLength = 200;
+      const commit = el('input', 'ac-input'); commit.placeholder = 'Commit or release'; commit.setAttribute('aria-label', 'Commit or release'); commit.maxLength = 200;
       // Over someone's live attempt the note doubles as the reason for ending it.
       const resolve = (state) => manage({action: 'resolve', entries: [entry.entry], status: state, note: note.value.trim(), commit: commit.value.trim(),
         ...(live ? {force: true, reason: note.value.trim()} : {})});
-      const close = [button('Resolve', () => resolve('resolved')), button('Unverified fix', () => resolve('unverified')), button('Won’t fix', () => resolve('wontfix'))];
-      const ready = () => { for (const b of close) b.disabled = !note.value.trim() || !commit.value.trim(); };
+      const close = [button('Resolve', () => resolve('resolved')), button('Unverified fix', () => resolve('unverified')), button('Won’t fix or false alarm', () => resolve('wontfix'))];
+      const ready = () => { close.forEach((b, i) => { b.disabled = !note.value.trim() || (i < 2 && !commit.value.trim()); }); };
       note.oninput = commit.oninput = ready; ready();
       const resolveRow = el('div', 'it-action'); resolveRow.append(el('span', 'it-label', 'Close'), note, commit, ...close);
       actions.append(resolveRow);

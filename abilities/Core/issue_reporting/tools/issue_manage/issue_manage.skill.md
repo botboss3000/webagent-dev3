@@ -1,7 +1,7 @@
 ---
 id: issue_manage
 title: Audit and edit the shared issue tracker
-when_to_use: Triage tracker rows and their relations, verify premises against code, park deferred work, mark fixes unverified, resolve entries with the delivering commit.
+when_to_use: Triage tracker rows and their relations, verify premises against code, park deferred work, mark fixes unverified, resolve entries with the delivering commit, close false alarms with a reason.
 default_mode: on_request
 owner_tier: [administrator]
 minimum_access: administrator
@@ -33,8 +33,10 @@ Work the queue in this order, and write what you actually verified.
   commit and note). The commit is stored in `resolution_commit` but `resolved_at` stays
   unset; duplicate intake links later reports `regards`, not `suggested`.
 - Mark an unverified fix `resolved` only after confirmation with `resolve` (`status:
-  resolved`, the commit and a note recording what was confirmed). Use `resolve` for
-  `wontfix` too; both store the commit and note on every entry they change.
+  resolved`, the commit and a note recording what was confirmed). `resolve`
+  stores the commit and note on every entry it changes.
+- Close what needs no fix, also a false alarm, with `resolve` (`status: wontfix`) and a `note`
+  that says why. It takes no `commit`: never name an unrelated one.
 - An entry's occurrences are grouped into `causes` by `issue_read` `get` (error text up to
   its first clause, ids, numbers and paths masked). A counter usually mixes several causes, so
   close them one by one with `resolve_cause` (`entry`, `cause` copied exactly, `status:
@@ -54,9 +56,8 @@ Work the queue in this order, and write what you actually verified.
   `confirm: true`. It refuses entries a person
   or agent filed, deletes nothing, and the cleared notes' causes merge into one. Only on the
   administrator's instruction.
-- `resolve` needs a `commit`. A resolved entry is never reopened: later occurrences file a
-  new entry, so resolving every entry starts a fresh baseline. When nothing was fixed, the
-  note must say so and the commit is only the baseline point.
+- `resolved` and `unverified` need the `commit` that fixed it. A resolved entry is never reopened: later occurrences file a
+  new entry, so resolving every entry starts a fresh baseline.
 - Correct wording or a misfiled entry with `revise` (`entry` plus any of `title`, `body`,
   `detail`, `error_signature`, `feature` to move it, `kind`): the replaced text is kept as a comment, so a correction never
   erases history. A closed row can still be refiled with `feature` or `kind` only; its text

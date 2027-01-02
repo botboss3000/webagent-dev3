@@ -406,7 +406,8 @@ pub struct ManageArgs {
     /// `open`, `deferred` or `unverified` (`in_progress` only comes from `claim`).
     #[serde(default)]
     pub status: Option<String>,
-    /// `resolve` or `set_status` `unverified`: the note stored on each entry.
+    /// `resolve` or `set_status` `unverified`: the note stored on each entry; for `wontfix` the
+    /// reason, in place of a commit.
     #[serde(default)]
     pub note: Option<String>,
     /// `resolve` or `set_status` `unverified`: the commit hash or broker release id that
@@ -600,7 +601,23 @@ pub fn check_manage(args: &ManageArgs) -> Option<String> {
             .or_else(|| optional_bounded(args.broker_id.as_deref(), COMMIT_LIMIT, "broker_id")),
         "resolve" => required_entries(entries).or_else(|| {
             match args.status.as_deref().unwrap_or("resolved").trim() {
-                "resolved" | "wontfix" | "unverified" => {
+                // Nothing was fixed, so there is no commit to name; why must be said (#991).
+                "wontfix" => {
+                    let note = args.note.as_deref().unwrap_or("");
+                    if note.trim().is_empty() {
+                        return Some(
+                            "wontfix, also for a false alarm, needs a note that says why nothing \
+                             is fixed; it needs no commit"
+                                .to_owned(),
+                        );
+                    }
+                    let commit = args.commit.as_deref();
+                    bounded(note, NOTE_LIMIT, "note").or_else(|| {
+                        let named = commit.filter(|commit| !commit.trim().is_empty());
+                        optional_bounded(named, COMMIT_LIMIT, "commit")
+                    })
+                }
+                "resolved" | "unverified" => {
                     bounded(args.commit.as_deref().unwrap_or(""), COMMIT_LIMIT, "commit")
                         .or_else(|| bounded(args.note.as_deref().unwrap_or(""), NOTE_LIMIT, "note"))
                 }
@@ -4508,14 +4525,33 @@ mod tests {
             entries: Some(vec![only_entry(&first)]),
             status: Some("wontfix".to_owned()),
             note: Some("Paging is expected here".to_owned()),
-            commit: Some("none".to_owned()),
             ..ManageArgs::default()
         };
-        assert!(check_manage(&resolve).is_none());
+        assert_eq!(check_manage(&resolve), None);
+        // The Issues page sends an empty commit; only a reason is needed, and a fix needs both.
+        let with = |status: &str, note: &str, commit: &str| {
+            check_manage(&ManageArgs {
+                action: "resolve".to_owned(),
+                entries: Some(vec![1]),
+                status: Some(status.to_owned()),
+                note: Some(note.to_owned()),
+                commit: Some(commit.to_owned()),
+                ..ManageArgs::default()
+            })
+        };
+        assert_eq!(with("wontfix", "False alarm", ""), None);
+        assert!(with("wontfix", " ", "abc")
+            .unwrap()
+            .contains("needs a note"));
+        for status in ["resolved", "unverified"] {
+            assert!(with(status, "Fixed", "").unwrap().starts_with("commit "));
+        }
         issues.manage(&resolve, "admin").await.unwrap();
         let entry = issues.get(only_entry(&first)).await.unwrap().unwrap();
         assert_eq!(entry["entry"]["priority"], "high");
         assert_eq!(entry["entry"]["status"], "wontfix");
+        assert_eq!(entry["entry"]["resolution_commit"], "");
+        assert_eq!(entry["entry"]["resolution_note"], "Paging is expected here");
     }
 
     #[tokio::test]
