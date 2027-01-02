@@ -4,7 +4,7 @@
   "lessons": [
     {
       "id": "setting-needs-description",
-      "hint": "New live config file or value? Describe each value in the owner's .settings.json (its \"excluded\" object must exclude /schema_version), or give the file an excluded_files reason in settings-catalog.json. Run check=test test_filter=catalog.",
+      "hint": "New live config file or value? Describe each value in the owner's .settings.json (exclude /schema_version), list a new config file in live-files.json, and exclude its *.settings.json in settings-catalog.json. Run test_filter=catalog.",
       "moments": [
         "edit",
         "failure"
@@ -26,7 +26,8 @@
         "job:d10cdc54",
         "job:aa479d9a",
         "job:319bfbd5",
-        "job:02aaf44f"
+        "job:02aaf44f",
+        "job:10dfc15f"
       ],
       "state": "active",
       "approved_by": "user",
@@ -1719,6 +1720,22 @@
       ],
       "state": "active",
       "approved_by": "Account databases: step 1",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "test-filter-path-list-exact",
+      "hint": "A test filter list with '::' in every name matches full test paths exactly: 'proof::tests' matches nothing. Give bare test function names, or one name ending in '::'.",
+      "moments": [
+        "failure"
+      ],
+      "errors": [
+        "the filter matched no Rust test"
+      ],
+      "evidence": [
+        "job:7d7febf8"
+      ],
+      "approved_by": "Messaging apps build",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
     }
