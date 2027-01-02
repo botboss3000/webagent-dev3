@@ -436,7 +436,7 @@ pub(crate) async fn result(
     let outcome = match input["error"].as_str() {
         Some(error) => json!({
             "state":"failed","error":error.chars().take(500).collect::<String>(),
-            "started":input["started"] == true,
+            "started":input["started"] == true,"kind":rules::own::trouble(&input["kind"]),
         }),
         None if serde_json::to_vec(&input["output"]).map_or(0, |b| b.len()) > 200_000 => {
             return Err(ApiError(
@@ -3332,7 +3332,7 @@ async fn outcome(
                 // The error text can quote the page, so it is labelled like a result.
                 let mut failed = json!({"status":status,"output":format!("Browser: {error}"),
                     "source_kind":"untrusted_browser_observation"});
-                // The page says in one fixed word why; an extension does not.
+                // The page or the extension says in one fixed word why.
                 if status == "failed" && doc["kind"].is_string() {
                     failed["error_kind"] = doc["kind"].clone();
                 }
@@ -3776,6 +3776,7 @@ mod tests {
             ),
             (4, json!({"pin":{"device":id,"boot":"first"}})),
             (5, json!({})),
+            (6, json!({"state":"claimed","device":id,"claimed":now()})),
         ] {
             queue_read(&app, n).await;
             let key = format!("{CALLS}admin:{n:064x}");
@@ -3785,8 +3786,14 @@ mod tests {
             }
             app.store.put(&key, &call).await.unwrap();
         }
-        let offered = next(State(app.clone()), device).await.unwrap().0;
+        let offered = next(State(app.clone()), device.clone()).await.unwrap().0;
         assert_eq!(offered["call"]["id"], format!("{:064x}", 5));
+        // A failure names its cause in one fixed word.
+        let failed = json!({"id":format!("{:064x}", 6),"error":"Tab 2 is gone","started":false,
+            "kind":"extension_no_tab"});
+        let _ = result(State(app.clone()), device, Json(failed))
+            .await
+            .unwrap();
         let cancel = CancellationToken::new();
         let ended = |n: u64| {
             let (app, cancel) = (&app, &cancel);
@@ -3798,6 +3805,8 @@ mod tests {
         };
         assert_eq!(ended(2).await["status"], "uncertain");
         assert_eq!(ended(3).await["error_kind"], "browser_dropped");
+        let named = ended(6).await;
+        assert_eq!(named["error_kind"], "extension_no_tab", "{named}");
         let gone = ended(4).await;
         assert_eq!(
             (&gone["status"], &gone["error_kind"]),

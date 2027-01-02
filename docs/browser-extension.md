@@ -55,6 +55,18 @@ only way an agent reaches the extension: the Browser Extension ability and its `
 `browser_extension_action` tools are gone (see docs/roadmap/browser-control-merge.md, part 2b). Linked devices,
 consents, the install page and the Manage account page did not depend on the ability and are unchanged.
 
+## Failures, lost answers and tabs that are gone (0.21.0)
+
+- **Cause**: a failed action names it in one fixed word beside its text (`failure` in `core.js`; `kind` in `/result`). The server takes only the words
+  of `own::trouble` and gives them as `error_kind`, so the issue list tells failures apart without text of a website. An older extension gives
+  `extension_unknown`. `extension_taken_over` and `extension_not_agreed` are the person's choice and count as no fault.
+- **Lost answers** (`told` in `core.js`): while the app can't be reached, or fails for a moment as in a short lock of its database, the extension says again
+  that it took an action (5 times in about 5 seconds) and how it ended (7 times in about 40 seconds, 15 seconds for each answer). The server accepts the same browser twice (`ack`), and a result counts
+  once. No action is done again for it: without the server's yes it is not begun, and the app hears so. An outcome over 200 KB is told as `extension_too_large`.
+- **A tab that is gone**: the person closed it, the page closed itself, the person took it out of the agent's tabs, or its draft check ended (`goneText` in `guard.js`).
+  A call for it is refused with that reason. So is a call without `tab` when the tab the agent last worked in is gone: before 0.21.0 it silently went on in another of its
+  tabs, on a page the agent had not meant. When the agent closed its tab itself, its newest other tab is next. The extension closes no tab to make room.
+
 ## Packaging
 
 `node web/browser-extension/build.mjs chrome OUT` and `… firefox OUT` write the folder and archive.

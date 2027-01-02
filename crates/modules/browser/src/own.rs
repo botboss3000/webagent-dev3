@@ -13,6 +13,37 @@ pub const SHARED_MIN: (u32, u32, u32) = (0, 10, 0);
 /// check's view-only sign-in (`draft.js`, 0.19.0).
 pub const DRAFT_MIN: (u32, u32, u32) = (0, 19, 0);
 
+/// Why an action failed in the extension (`failure` in `core.js`, since 0.21.0), in one fixed word for
+/// the result's `error_kind`: the error's own text can quote a website and never reaches the issue
+/// list. `extension_taken_over` and `extension_not_agreed` are the person's own choice.
+const TROUBLES: [&str; 16] = [
+    "extension_arguments",
+    "extension_changed",
+    "extension_draft",
+    "extension_failed",
+    "extension_no_picture",
+    "extension_no_tab",
+    "extension_not_agreed",
+    "extension_not_appeared",
+    "extension_not_loaded",
+    "extension_not_started",
+    "extension_refused",
+    "extension_setting",
+    "extension_site",
+    "extension_taken_over",
+    "extension_too_large",
+    "extension_unknown",
+];
+
+/// The one of them an extension's answer names with `kind`; `extension_unknown` for anything else,
+/// as from an older extension.
+pub fn trouble(kind: &Value) -> &'static str {
+    TROUBLES
+        .into_iter()
+        .find(|known| kind == known)
+        .unwrap_or("extension_unknown")
+}
+
 /// Where the draft check in the own browser of `user` with `agent` is noted, as in
 /// [`crate::page::draft`].
 pub fn draft(user: &str, agent: &str) -> String {
@@ -232,6 +263,40 @@ pub fn keep_open(minutes: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words of the extension itself are all known here, and nothing else gets through.
+    #[test]
+    fn a_failure_in_the_extension_has_one_fixed_word() {
+        for known in TROUBLES {
+            assert_eq!(trouble(&json!(known)), known);
+        }
+        for other in [
+            Value::Null,
+            json!("page_site"),
+            json!("https://a.test/?code=1"),
+        ] {
+            assert_eq!(trouble(&other), "extension_unknown");
+        }
+        let core = include_str!("../../../../web/browser-extension/core.js");
+        let mut used = 0;
+        for line in core.lines().filter_map(|line| line.split_once("failure(")) {
+            let line = line.1;
+            for (at, _) in line.match_indices(", '") {
+                let Some((word, rest)) = line[at + 3..].split_once('\'') else {
+                    continue;
+                };
+                if !word.is_empty()
+                    && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    && (rest.starts_with(')') || rest.starts_with(", "))
+                {
+                    let word = format!("extension_{word}");
+                    assert_eq!(trouble(&json!(word)), word, "{line}");
+                    used += 1;
+                }
+            }
+        }
+        assert!(used > 20, "{used}");
+    }
 
     #[test]
     fn a_task_preview_opens_only_with_navigate() {

@@ -304,7 +304,14 @@ pub fn user_side(result: &Value) -> bool {
         "failed" => {
             result["app_closed"] == true
                 || result["moved_to"] == "server"
-                || matches!(kind, "page_held" | "page_not_agreed" | "browser_cancelled")
+                || matches!(
+                    kind,
+                    "page_held"
+                        | "page_not_agreed"
+                        | "extension_taken_over"
+                        | "extension_not_agreed"
+                        | "browser_cancelled"
+                )
         }
         _ => false,
     }
@@ -323,6 +330,8 @@ mod user_side_tests {
         for (kind, theirs) in [
             ("page_held", true),
             ("page_not_agreed", true),
+            ("extension_taken_over", true),
+            ("extension_no_tab", false),
             ("browser_cancelled", true),
             ("page_engine", false),
         ] {

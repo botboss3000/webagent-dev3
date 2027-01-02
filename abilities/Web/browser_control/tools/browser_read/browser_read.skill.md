@@ -98,6 +98,7 @@ steps never run in a script.
 - `app_signed_in` in a result of the server browser is only about this app: whether the browser is signed in to it. For another website
   `site_login` says what became of a saved sign-in (`restored`, `signed_in_again`, `expired`); without it, the page's own text tells.
 - `browser_closed` in a result of the server browser: the chat's earlier browser was closed because it was not used for a while, and why. Navigate again.
+- In the person's own browser a call whose tab is gone is refused with the reason (`extension_no_tab`), also when you name no tab. Call `tabs` and name the one to go on in, or `open` the address again.
 - In the browser inside the app, `closed_tabs` in a result names tabs that closed without you, and why. Open the address again only if you still need it.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`

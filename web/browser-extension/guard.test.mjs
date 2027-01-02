@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {selectorRefusal, SCREEN_PRESETS, emulationLabel, emulationOf, nextEmulation, samplePixels, testRefusal, ACTIONS, BLOCKED_MARK, COMMANDS, NO_EFFECT_COMMANDS, effectTracker, addWindow, agentWindow, pinchWay, blockedSite, blockedSites, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, shownDialogs,
+import {selectorRefusal, SCREEN_PRESETS, emulationLabel, emulationOf, nextEmulation, samplePixels, testRefusal, ACTIONS, BLOCKED_MARK, COMMANDS, NO_EFFECT_COMMANDS, effectTracker, addWindow, agentWindow, pinchWay, blockedSite, blockedSites, consentRefusal, exclusive, frameInputIsPerson, pinchPath, pinchReach, reloadForUpdate, describeTab, dialogAnswer, forbiddenHost, frameRefusal, newTabVerdict, pickTab, goneText, GONE, refusalKind, shownDialogs,
   overlayGate, siteAllowed, tabRefusal} from './guard.js';
 
 const APP = ['dev.webagent.live'];
@@ -160,7 +160,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.20.0', browser);
+    assert.equal(manifest.version, '0.21.0', browser);
     // The version the server is told is this code's own, equal to both manifests (0.17.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
@@ -806,7 +806,8 @@ test('no refusal in core.js forces started=true: the tracker alone decides (#810
   const core = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   assert.deepEqual(core.match(/failure\([^;]*,\s*true\)/g) || [], []);
   // The four driver calls pass on only a started flag the driver itself set.
-  assert.equal(core.match(/throw failure\(String\(error\.message \|\| error\), error\.started === true\);/g).length, 4);
+  assert.equal(core.match(/throw passOn\(error\);/g).length, 4);
+  assert.match(core, /const passOn = error => failure\([^;]*, error\.started === true\);/);
 });
 
 test('a bar with no room or a take-over at the announcement is refused before the first Input command (#810 round 1)', () => {
@@ -893,4 +894,17 @@ test('pixels outside the visible page get no colour', () => {
   const out = samplePixels([{x: 1300, y: 5}, {x: 5, y: 720}, {x: 5, y: 5}], 1, [], (x, y) => { read.push([x, y]); return [1, 2, 3]; }, '#8a8a8a', {width: 1280, height: 720});
   assert.deepEqual(out, [{x: 1300, y: 5, outside: true}, {x: 5, y: 720, outside: true}, {x: 5, y: 5, color: '#010203', rgb: [1, 2, 3]}]);
   assert.deepEqual(read, [[5, 5]]);
+});
+
+test('the agent hears why a tab is gone, and every refusal of a tab has a cause in one word', () => {
+  const gone = [[3, GONE.moved], [3, GONE.closed], [4, GONE.draft]];
+  assert.match(goneText(3, gone, true), /^Tab 3 is gone: it was closed, by the person or .*Nothing was done/);
+  assert.match(goneText(4, gone, false), /^Tab 4, where the agent last worked, is gone: the draft check/);
+  assert.equal(goneText(9, gone, true), 'Tab 9 is not an agent tab; call tabs');
+  assert.match(goneText(9, [], false), /is no longer one of the agent's tabs/);
+  assert.equal(goneText(null, gone, false), 'No agent tab is open; use open first');
+  const word = (action, at, more = {}) => refusalKind(tabRefusal(action, at, {...rules, ...more}));
+  assert.equal(word('read', tab('https://example.com/', {groupId: 8})), 'no_tab');
+  assert.equal(word('read', tab('')), 'not_started');
+  assert.equal(word('read', tab('https://other.test/')), 'site');
 });
