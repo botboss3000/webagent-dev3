@@ -1919,6 +1919,26 @@
       "approved_by": "Broker restart fixes",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "failure-kind-other-readers",
+      "hint": "Giving a provider error another FailureKind? Summaries read it too: compaction_takeover pauses the chat on PolicyRejected but goes on in pieces on Protocol. Check role_model_failure and the message review for the new kind.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/models/src/transport/*.rs",
+        "crates/modules/engine/src/runtime/failure.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:5f55ea77"
+      ],
+      "state": "active",
+      "approved_by": "App issues and docs",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
