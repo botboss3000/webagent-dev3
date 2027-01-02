@@ -268,12 +268,29 @@ class PreviewTests(BrokerCase):
         after = json.loads((self.assets / "live-preview/state.json").read_text())
         self.assertEqual(after["views"], state["views"])
         self.assertIsNotNone(self.preview("view")["behind_since"])
-        # It may end before or after the request is written to it: two messages, the same outcome (issue 1053).
-        self.assertRegex(self.preview("view")["error"], "the helper process ended|it could not be started")
+        self.assertEqual("the helper process ended", self.preview("view")["error"])
         # A new broker goes on serving that copy until its first own one.
         again = live.LivePreview(self.broker, self.assets, self.broker._preview_rows)
         again.publish(time.time())
         self.assertEqual(json.loads((self.assets / "live-preview/state.json").read_text())["views"], state["views"])
+
+    def test_a_helper_that_dies_before_its_request_is_reported_as_ended(self):
+        preview = self.quiet()
+        self.draft("page-early", {"web/a.js": edit(0, b"one")})
+        self.preview("switch", on=True)
+        preview.command = ["/bin/false"]
+        real = live.subprocess
+
+        def ended(*args, **options):
+            process = real.Popen(*args, **options)
+            process.wait()  # gone before the request is written: the order that came up by chance
+            return process
+
+        # The broker loads its own copy of the module, so the one to change is the preview's, not `live`.
+        slow = places.types.SimpleNamespace(**{**vars(real), "Popen": ended})
+        with places.patch.dict(preview.send.__globals__, {"subprocess": slow}):
+            preview.tick()
+        self.assertEqual("the helper process ended", self.preview("view")["error"])
 
     def test_a_new_helper_that_fails_keeps_the_served_copy_and_leaves_no_half_one(self):
         preview = self.quiet()

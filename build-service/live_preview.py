@@ -599,6 +599,8 @@ class LivePreview:
             self.process.stdin.write(json.dumps({"id": self.numbers, **plan}).encode() + b"\n")
             self.process.stdin.flush()
             self.sent = (self.numbers, mark, now)
+        except BrokenPipeError:
+            self.failed("the helper process ended", now)  # it started, but was gone before it read the request
         except OSError as error:
             self.failed("it could not be started (" + type(error).__name__ + ")", now)
 
