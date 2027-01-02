@@ -396,6 +396,15 @@ class Host:
             "observation":self.observations.get(name,{})} for name in self.names},
             "artifact_sha256":self.engine.identity[0] if self.engine.identity else None,
             "recovery":self.recovery()}
+    def started_again(self,name,rt,o):
+        """A stopped container that runs again, by a release or a docker command, is wanted again: its recovery comes back
+        on (#1090: it stayed off, so nothing would have repaired the app after the release)."""
+        if rt["desired"] or o.get("unknown") or not o.get("running"):return
+        last=rt.get("last_control") or {}
+        # The very run that was to be stopped: the stop failed or is still on its way. Without a record, only a finished stop counts.
+        if (o.get("id"),o.get("started"))==(last.get("id"),last.get("started")) or not last.get("started") and rt["uncertain"]:return
+        rt.update(desired=True,uncertain=False,attempts=[],after=0)
+        self.log.write(kind="recovery",container=name,action="switched on",result="the stopped container was started again")
     def reconcile(self,now=None):
         """Retain pending input while unavailable; fresh host predicates fence restored effects."""
         now=time.monotonic()*1000 if now is None else now
@@ -411,6 +420,7 @@ class Host:
             try:o=self.docker.inspect(name)
             except (OSError,ValueError,http.client.HTTPException):o={"unknown":True}
             self.observations[name]=o
+            self.started_again(name,rt,o)
             health=o.get("health");unhealthy=health=="unhealthy"
             if health=="healthy" and rt["attempts"]:
                 if rt.get("healthy_since") is None:rt["healthy_since"]=wall
@@ -495,6 +505,7 @@ class Host:
             rt=self.state["services"][name];rt.update(desired=operation!="stop",uncertain=True,attempts=[],after=0,
                 last_control={"action":operation,"at":time.strftime("%Y-%m-%d %H:%M:%S %Z"),"from":source["text"][:100]})
             atomic(self.path,self.state);expected=self.docker.inspect(name)
+            rt["last_control"].update(id=expected.get("id"),started=expected.get("started"));atomic(self.path,self.state)
             self.docker.action(name,operation,expected);rt["uncertain"]=False;atomic(self.path,self.state)
         finally:lease.__exit__(None,None,None)
     def deploying(self):

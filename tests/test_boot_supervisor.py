@@ -76,6 +76,27 @@ class BootTests(unittest.TestCase):
         name=self.names[0];self.host.manual(name,"stop")
         restored=m.Host(self.cfg,self.host.home,self.docker,self.engine);restored.reconcile(100)
         self.assertFalse(restored.state["services"][name]["desired"]);self.assertEqual(self.docker.effects,[(name,"stop")])
+    def test_a_stopped_container_that_runs_again_is_recovered_again(self):
+        # 2027-01-02 (#1090): a release started the app again 25 minutes after a Stop, and recovery stayed off for over an hour.
+        name=self.names[0];rt=lambda:self.host.state["services"][name];self.host.manual(name,"stop");self.host.reconcile(100)
+        self.assertFalse(rt()["desired"])
+        self.docker.state[name]={"exists":False};self.host.reconcile(200);self.assertFalse(rt()["desired"])  # being replaced
+        self.docker.state[name]={"exists":True,"id":"new","running":True,"restarting":False,"started":"second","health":"starting"}
+        self.host.reconcile(300)
+        self.assertTrue(rt()["desired"]);self.assertEqual(self.host.recovery()["services"][name]["state"],"on")
+        self.assertEqual(json.loads(self.host.log.path.read_text().splitlines()[-1])["action"],"switched on")
+        self.docker.effects.clear();self.docker.state[name]["running"]=False;self.host.reconcile(400)
+        self.assertEqual(self.docker.effects,[(name,"start")])  # and it is repaired again
+    def test_the_run_a_failed_stop_left_behind_is_not_a_new_start(self):
+        name=self.names[0];rt=self.host.state["services"][name]
+        def fails(*_):raise RuntimeError("Docker effect failed or uncertain")
+        self.docker.action=fails
+        with self.assertRaises(RuntimeError):self.host.manual(name,"stop")
+        self.host.reconcile(100);self.assertFalse(rt["desired"])
+        self.docker.state[name]["started"]="second";self.host.reconcile(200);self.assertEqual((rt["desired"],rt["uncertain"]),(True,False))
+    def test_a_stop_recorded_before_this_rule_counts_when_it_finished(self):
+        name=self.names[0];rt=self.host.state["services"][name];rt.update(desired=False,uncertain=True);self.host.reconcile(100)
+        self.assertFalse(rt["desired"]);rt["uncertain"]=False;self.host.reconcile(200);self.assertTrue(rt["desired"])
     def test_manual_actions_ignore_queued_jobs_and_checks(self):
         jobs=Path(self.cfg["state_root"])
         (jobs/"q.json").write_text(json.dumps({"job_id":"queued-release","status":"queued","operation":"build_deploy"}))

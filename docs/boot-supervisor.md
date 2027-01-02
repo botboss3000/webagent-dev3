@@ -69,7 +69,8 @@ account's group; at 4 MB it becomes `actions.jsonl.1`, replacing the older one) 
   program that talks to Docker's socket itself, and for a change nobody ordered, such as a crash.
 
 Only program names are kept, never their other arguments. A Stop's time and origin are also kept with the desired state and
-shown as the reason on the Boot recovery card. `command` is also null for a docker command that ended at once and for `docker
+shown as the reason on the Boot recovery card. A stop keeps automatic recovery off only until the container runs again:
+a release or a docker command that starts it also switches recovery back on, logged as `recovery` `switched on` (#1090). `command` is also null for a docker command that ended at once and for `docker
 run` or compose. The address is known for Tailscale SSH logins only.
 
 A `docker` line `watching` marks each time the boot host starts to follow Docker's events, `not watching` each time it loses
