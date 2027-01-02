@@ -5,7 +5,9 @@
 // and it ignores pointer events except on its own buttons.
 (() => {
   if (window.__webagentOverlay) return;
-  const host = document.createElement('webagent-overlay');
+  // Made in a document without the page's custom elements: in Firefox a page that defines this name could
+  // otherwise open the closed layer with attachInternals, read it and rewrite it.
+  const host = document.implementation.createHTMLDocument('').createElement('webagent-overlay');
   host.setAttribute('aria-hidden', 'true');
   // !important: page CSS (`* {opacity: 0 !important}`) cannot hide or move it, the picture's cover
   // included (masked() checks its computed style too).
@@ -36,24 +38,37 @@
     [hidden]{display:none!important}
     .mask{position:fixed;background:#8a8a8a;pointer-events:auto}
     .shot{visibility:hidden!important}
+    .signin{position:fixed;inset:16px auto auto 50%;margin:0;border:0;transform:translateX(-50%);width:min(92vw,420px);box-sizing:border-box;padding:12px 14px;border-radius:12px;
+      background:#1f1d2b;color:#fff;font:13px/1.4 system-ui,sans-serif;box-shadow:0 4px 16px rgba(0,0,0,.35);pointer-events:auto}
+    .signin.waits{display:none}
+    .signin b{display:block;font-size:14px;overflow-wrap:anywhere}
+    .signin p{margin:4px 0 10px}
+    .signin div{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+    /* Fixed colours: a page can change the agent's (--ink and the others) and so hide what the card says. */
+    .signin button{color:#fff;border-color:#7c5cff}
+    .signin .save,.signin button:hover{background:#6a4be8;color:#fff}
   </style>
   <svg class="cursor" viewBox="0 0 24 24"><path d="M3 2l7 19 2.5-7.5L20 11z" style="fill:var(--accent)" stroke="#fff" stroke-width="1.5"/></svg>
   <div class="outline"></div>
   <div class="masks"></div>
-  <div class="bar"><span class="dot">W</span><span class="text">WebAgent is ready</span><span class="setting" hidden></span><button type="button" class="take" title="Stop the agent and use this page yourself">Take over</button><button type="button" class="back" hidden>Hand back to agent</button></div>`;
+  <div class="bar"><span class="dot">W</span><span class="text">WebAgent is ready</span><span class="setting" hidden></span><button type="button" class="take" title="Stop the agent and use this page yourself">Take over</button><button type="button" class="back" hidden>Hand back to agent</button></div>
+  <div class="signin" popover="manual" hidden><b></b><p></p><div><button type="button" class="no">Not now</button><button type="button" class="save">Save</button></div></div>`;
   const cursor = root.querySelector('.cursor'), outline = root.querySelector('.outline');
   const bar = root.querySelector('.bar'), text = root.querySelector('.text'), handBack = root.querySelector('.back');
   const take = root.querySelector('.take');
   // The agent's own input arrives as trusted events too; it announces each one first.
   // Each announcement is a window [from, until] (0.14.0): the person's input from before a later
   // announcement stays the person's, as guard.js agentWindow judges a frame's report.
+  let touched = false; // The person typed in a field of this page since they took over.
   let windows = [], userControl = false, agentName = 'WebAgent';
   const notify = message => { try { window.__webagentUser?.(message); } catch {} };
   const setUser = on => {
     userControl = on;
+    if (!on) touched = false;
     bar.classList.toggle('user', on);
     handBack.hidden = !on;
     take.hidden = on;
+    if (!on) { watchSignIn(false); showCard(null); }
     text.textContent = on ? `You have control. ${agentName} waits.` : `${agentName} is working here`;
   };
   // Judged by when the input happened, not when the page got round to it (0.14.0, as guard.js's
@@ -78,10 +93,107 @@
     take.blur();
     if (event.isTrusted && !userControl) { setUser(true); notify('took-over'); }
   });
+  // ---- The person's own sign-in (sign-ins.js, docs/browser-sign-ins.md) ----
+  // Only while they have control, on a page the background names, and only their own input counts. What
+  // the page shows of a sign-in goes to the extension's background, never to the page.
+  const card = root.querySelector('.signin');
+  let looking = null, typing = null, standing = null, fresh = false;
+  const tell = message => notify('sign-in:' + JSON.stringify(message));
+  // Their own typing in this page, or what their browser filled in: not what a page brings along.
+  const theirs = () => { try { return touched || !!document.querySelector('input:autofill'); } catch { return touched; } };
+  const lookNow = kind => {
+    try {
+      const status = performance.getEntriesByType('navigation')[0]?.responseStatus;
+      tell({kind, look: window.__webagentSignInLook(), mine: theirs(), fresh, status});
+      fresh = false;
+    } catch { /* the page is in no state to be read */ }
+  };
+  const flush = () => { if (typing) { clearTimeout(typing); typing = null; lookNow('typed'); } };
+  const byPerson = event => {
+    const at = Date.now() - (performance.now() - event.timeStamp);
+    return event.isTrusted && userControl && !windows.some(([from, until]) => at >= from - 5 && at <= until);
+  };
+  // On Android a key often has no name. A closed shadow root shows only the element it is in.
+  const WRITES = new Set(['Backspace', 'Delete', 'Dead', 'Process', 'Unidentified']);
+  const isField = el => !!el?.matches?.('input, textarea') || !!el?.localName?.includes('-');
+  const noticed = event => {
+    if (!byPerson(event) || event.composedPath().includes(host)) return;
+    if (event.type === 'paste' || (event.type === 'keydown' && (event.key.length === 1 || WRITES.has(event.key)))) touched ||= isField(event.composedPath()[0]);
+    if (!looking) return;
+    // Read before the page can send it away.
+    if (event.type === 'pointerdown') { if (typing) flush(); else lookNow('press'); }
+    else if (event.key === 'Enter') { clearTimeout(typing); typing = null; lookNow('typed'); }
+    else typing ||= setTimeout(() => { typing = null; if (looking) lookNow('typed'); }, 300);
+  };
+  for (const type of ['pointerdown', 'keydown', 'paste']) window.addEventListener(type, noticed, true);
+  function watchSignIn(on) {
+    if (Boolean(looking) === (on === true)) return;
+    clearInterval(looking); clearTimeout(typing);
+    typing = null;
+    fresh = on === true;
+    looking = on === true ? setInterval(() => lookNow('look'), 500) : null;
+  }
+  // Whether the person sees the card as it is. Chrome says so itself (`isVisible`: nothing over it, even what
+  // lets a press through). Firefox does not, so there Save only opens the extension's own window, which asks again.
+  const SEES = 'isVisible' in (window.IntersectionObserverEntry?.prototype || {});
+  let inSight = false, raised = 0;
+  const sight = SEES && new IntersectionObserver(list => { inSight = list.at(-1).isVisible; if (!inSight && standing) standing.clear = performance.now(); },
+    {threshold: 1, trackVisibility: true, delay: 100});
+  const place = () => { const r = card.getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map(Math.round).join(); };
+  const uncovered = () => inSight && document.documentElement.lastElementChild === host && drawnPlain() && !document.activeViewTransition
+    && [host, document.documentElement].every(el => { const its = getComputedStyle(el); return ['scale', 'rotate', 'translate'].every(name => !its[name] || its[name] === 'none'); });
+  // The topmost layer, above a toast or a dialog the website shows there, whose invisible backdrop also counts as cover.
+  const raise = () => {
+    if (performance.now() - raised < 1000 && card.matches(':popover-open')) return;
+    raised = performance.now();
+    try { card.hidePopover(); } catch { /* not shown yet */ }
+    try { card.showPopover(); } catch { /* the page is going */ }
+  };
+  const guard = () => {
+    if (!standing) return;
+    if (document.documentElement.lastElementChild !== host) document.documentElement.append(host);
+    // An open dialog of the website makes everything outside it deaf: the card waits until it is closed.
+    const dialog = !!document.querySelector(':modal');
+    if (dialog !== card.classList.contains('waits')) { card.classList.toggle('waits', dialog); raised = 0; }
+    if (dialog) { standing.clear = performance.now(); return; }
+    // Moving the layer above closed the card, in every browser; only Chrome also tells when something covers it.
+    if (!card.matches(':popover-open') || (SEES && !inSight)) raise();
+    const at = place();
+    // Moved under the pointer counts as new.
+    if (!uncovered() || at !== standing.place) Object.assign(standing, {clear: performance.now(), place: at});
+  };
+  const inPlainSight = () => uncovered() && place() === standing.place && performance.now() - standing.clear >= 600;
+  function showCard(its) {
+    clearInterval(standing?.timer);
+    standing = its && {id: its.id, clear: performance.now(), timer: setInterval(guard, 150)};
+    card.hidden = !its;
+    if (sight) { sight.disconnect(); inSight = false; if (its) sight.observe(card); }
+    if (!its) { if (card.matches(':popover-open')) card.hidePopover(); return; }
+    raised = 0;
+    raise();
+    guard();
+    card.querySelector('b').textContent = its.update ? `Update the saved sign-in for ${its.site}?` : `Save this sign-in for ${its.site}?`;
+    card.querySelector('p').textContent = `The user name ${String(its.user).slice(0, 80)} and its password go to your account, so that ${agentName} can go on there when this browser is closed. You can remove them under Signed-in sites.`;
+  }
+  // Only the person's own press counts, on a card that stood in plain sight for a moment: not one that was on
+  // its way when the card came, or that a page drew for under a cover.
+  const answer = kind => event => {
+    event.currentTarget.blur();
+    if (!standing || !byPerson(event)) return;
+    if (kind === 'save' && SEES && !inPlainSight()) {
+      card.querySelector('p').textContent = 'Nothing was saved: this card only just appeared, or something on the page lies over it. Close what covers it and press Save again.';
+      return;
+    }
+    const {id} = standing;
+    showCard(null);
+    tell({kind, id});
+  };
+  card.querySelector('.save').addEventListener('click', answer('save'));
+  card.querySelector('.no').addEventListener('click', answer('refuse'));
   // ---- Screenshot cover (mask, masked, unmask below) ----
   const layer = root.querySelector('.masks');
   // While the picture is taken the agent's own bar, pointer and outline are hidden.
-  const hideOwn = on => root.querySelectorAll('.cursor,.outline,.bar,.ripple').forEach(el => el.classList.toggle('shot', on));
+  const hideOwn = on => root.querySelectorAll('.cursor,.outline,.bar,.ripple,.signin').forEach(el => el.classList.toggle('shot', on));
   let masked = null, maskTimer = null;
   const related = (a, b) => a === b || a.endsWith('.' + b);
   // `allowed`: {sites, blocked} where sites are the entries this agent may use and was agreed to.
@@ -245,6 +357,9 @@
     // The page settings browser_test turned on in this tab (core.js dress), '' when none.
     setting(label) { const tag = root.querySelector('.setting'); tag.textContent = String(label || ''); tag.title = tag.textContent; tag.hidden = !label; },
     user(on) { setUser(on); },
+    signInWatch(on) { watchSignIn(on && userControl); },
+    signInCard(its) { showCard(userControl ? its : null); },
+    said(message) { if (userControl) text.textContent = message; },
     get userControl() { return userControl; },
     // The overlay's own element, so a page read can leave it out.
     get host() { return host; },

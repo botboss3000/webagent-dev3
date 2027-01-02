@@ -13,13 +13,14 @@ import {ACTIONS, ANY_SITE, TEST_READS, TEST_SETTINGS, emulationLabel, emulationO
   tabRefusal, blockedSites} from './guard.js';
 import {DRAFT_ACTIONS, draftOf, draftRules, draftTabs, inDraft, LOOK_ONLY} from './draft.js';
 import {overlayLook} from './look.js';
+import {createSignInCards} from './sign-ins.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
 
 const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.21.0';
+const VERSION = '0.22.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -66,6 +67,8 @@ export function start(pageDriver) {
     markEffect: () => effects.mark()});
   chrome.tabs.onCreated.addListener(noteNewTab);
   chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (where.has(tabId) && change.url) where.set(tabId, {url: change.url, loaded: false});
+    if ((change.url || change.status === 'complete') && tabRules.has(tabId)) watchSignIn(tabId).catch(() => {});
     if (change.url && tabRules.has(tabId) && !siteAllowed(change.url, tabRules.get(tabId).sites, tabRules.get(tabId).blocked)) {
       undoEmulation(tabId, 'the tab left the agent\'s sites').catch(() => {});
     }
@@ -82,12 +85,14 @@ export function start(pageDriver) {
     await changeRecord(tabId, () => null).catch(() => {});
     await forgetUndone(tabId).catch(() => {});
     tabRules.delete(tabId);
+    where.delete(tabId);
+    signIns.drop(tabId);
     const popups = await session.get('popups') || [];
     if (popups.some(p => p.tab === tabId)) await session.set('popups', popups.filter(p => p.tab !== tabId));
   });
   chrome.runtime.onMessage.addListener(onMessage);
   chrome.alarms.create('poll', {periodInMinutes: 0.5});
-  chrome.alarms.onAlarm.addListener(() => { if (!running) { sweepEmulation().catch(() => {}); endDrafts().catch(() => {}); } poll(); });
+  chrome.alarms.onAlarm.addListener(() => { signIns.sweep(); if (!running) { sweepEmulation().catch(() => {}); endDrafts().catch(() => {}); } poll(); });
   chrome.runtime.onStartup.addListener(() => poll());
   chrome.runtime.onInstalled.addListener(() => poll());
   poll();
@@ -146,6 +151,8 @@ async function linkWith(code, origin) {
   });
   if (!response.ok) throw new Error('Link failed: ' + response.status);
   const linked = await response.json();
+  // What was typed for the account linked before is not this one's.
+  signIns.clear();
   await local.set('link', {origin, secret: linked.secret, user_id: linked.user_id, username: target.username,
     device_id: linked.device_id});
   await local.set('last_account', {user_id: linked.user_id, username: target.username, origin});
@@ -190,10 +197,12 @@ function confirmLink(details) {
 }
 
 async function unlink() {
+  signIns.clear();
   await undoAll('the browser was unlinked');
   const link = await local.get('link');
   if (link) await api(link, '/unlink').catch(() => {});
   await chrome.storage.local.remove('link');
+  signIns.clear();
   await session.set('chat', null);
 }
 
@@ -267,7 +276,7 @@ const poll = exclusive(async () => {
       let call = null;
       try {
         const response = await api(link, '/next');
-        if (response.status === 401) { await chrome.storage.local.remove('link'); return; }
+        if (response.status === 401) { signIns.clear(); await chrome.storage.local.remove('link'); return; }
         if (response.status === 426) {
           // Too old for this server: say so in the popup and ask again now and then.
           const {error} = await response.json().catch(() => ({}));
@@ -308,7 +317,7 @@ async function run(link, call) {
     const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean)),
       ...blockedSites(call.blocked_sites)];
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
-      look, confined: call.confined === true, chat: call.session || null, draft: draftOf(call, link.origin)})};
+      look, confined: call.confined === true, chat: call.session || null, call: call.id, draft: draftOf(call, link.origin)})};
   } catch (error) {
     // started=false only when proven (#810): nothing that can leave an effect was sent for this call.
     body = {id: call.id, error: String(error.message || error), kind: 'extension_' + (error.kind || 'failed'),
@@ -389,7 +398,7 @@ async function overlayBlocked(tabId, link) {
 const tabRules = new Map();
 
 function rememberRules(tabId, rules) {
-  tabRules.set(tabId, {sites: rules.sites, blocked: rules.blocked, consent: rules.consent});
+  tabRules.set(tabId, {sites: rules.sites, blocked: rules.blocked, consent: rules.consent, call: rules.call, look: rules.look});
 }
 
 // Whether the extension may change the page's own script world of `tabId` (Firefox's dialogs.js
@@ -614,14 +623,85 @@ async function openTab(url, agent, confined = false) {
   return tab;
 }
 
+// ---- A sign-in the person makes in an agent tab (sign-ins.js) -----------------------------
+
+// The address and state of each agent tab, as the browser has them, for what its page tells.
+const where = new Map();
+const signIns = createSignInCards({
+  async ask(call, body) {
+    const link = await local.get('link');
+    if (!link) throw new Error('not linked');
+    const response = await api(link, '/sign-in', {...body, call});
+    return {status: response.status, body: await response.json().catch(() => null)};
+  },
+  show: (tabId, card) => { driver.overlay(tabId, 'signInCard', card).catch(() => {}); },
+  stop: tabId => { driver.overlay(tabId, 'signInWatch', false).catch(() => {}); },
+  say: (tabId, text) => { driver.overlay(tabId, 'said', text).catch(() => {}); },
+  consent: mayStore,
+});
+
+// In Firefox nothing tells whether a page covers or imitates the card, so each Save is asked again in a window of
+// the extension, which no page can touch. From there Firefox also asks, once, whether the extension may send a
+// login. Versions that cannot ask never offer to save one.
+const LOGIN = {data_collection: ['authenticationInfo']};
+const canStore = async () => driver.name !== 'Firefox' || 'data_collection' in await chrome.permissions.getAll();
+async function mayStore(login) {
+  if (driver.name !== 'Firefox') return true;
+  if (!await canStore()) return false;
+  return confirmLink({store: true, ...login});
+}
+
+const WEB = /^https?:/;
+// As pageWorld, for the address just read: a second look could meet the tab between two pages.
+const siteFits = (tabId, tab) => {
+  const rules = tabRules.get(tabId);
+  return !!rules && siteAllowed(tab.url, rules.sites, rules.blocked) && !consentRefusal(tab.url, rules.sites, rules.consent);
+};
+
+// While the person has control: whether the page of `tabId` is watched for a sign-in. Never in a private
+// window, in a draft check, or where the last action's agent may not be; the server decides the rest.
+async function watchSignIn(tabId) {
+  const rules = tabRules.get(tabId);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  // Between two pages a tab has no web address for a moment: that is not leaving the website.
+  if (tab && !WEB.test(tab.url || '') && tab.status !== 'complete') return;
+  const may = tab && WEB.test(tab.url || '') && !tab.incognito && rules?.call && await session.get('paused') && await isAgentTab(tabId) && !await drafts.has(tabId)
+    && siteFits(tabId, tab) && await canStore().catch(() => false);
+  if (!may) { signIns.drop(tabId); return; }
+  where.set(tabId, {url: tab.url, loaded: tab.status === 'complete'});
+  if (!await signIns.arm(tabId, tab.url, rules.call) || !await session.get('paused')) return;
+  // A new page starts without knowing whose it is and that the person has control.
+  for (const [method, value] of [['agent', rules.look], ['user', true], ['signInWatch', true]]) {
+    await driver.overlay(tabId, method, value).catch(() => {});
+    // Handed back meanwhile, which a busy page may hear of first.
+    if (!await session.get('paused')) { await driver.overlay(tabId, 'user', false).catch(() => {}); return; }
+  }
+}
+
+async function signInSignal(tabId, message) {
+  if (!await session.get('paused') || !await isAgentTab(tabId)) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab && !WEB.test(tab.url || '') && tab.status !== 'complete') return;
+  if (!tab || !siteFits(tabId, tab)) { signIns.drop(tabId); return; }
+  where.set(tabId, {url: tab.url, loaded: tab.status === 'complete'});
+  await signIns.hear(tabId, message, () => where.get(tabId)?.url || '', tab.status === 'complete');
+}
+
 // The overlay's signal from an agent tab: the user took over, or handed control back.
 async function userSignal(tabId, payload) {
+  if (String(payload).startsWith('sign-in:')) {
+    let message = null;
+    try { message = JSON.parse(payload.slice('sign-in:'.length)); } catch { return; }
+    await signInSignal(tabId, message);
+    return;
+  }
   if (!['took-over', 'resume'].includes(payload) || !await isAgentTab(tabId)) return;
   await setPaused(payload === 'took-over');
 }
 
 async function setPaused(paused) {
   if (paused) dropCandidates();
+  else signIns.clear();
   // Paused first, so no further input goes out; then the page settings are put back.
   await session.set('paused', paused);
   // Marked before anything waits, so an action finishing meanwhile cannot keep its setting.
@@ -633,6 +713,7 @@ async function setPaused(paused) {
   // and the person's answer waits at most REPAINT_WAIT_MS for the bars.
   await Promise.race([sleep(REPAINT_WAIT_MS), Promise.all((await agentTabs()).filter(tab => driver.attached(tab.id))
     .map(tab => driver.overlay(tab.id, 'user', paused).catch(() => {})))]);
+  if (paused) for (const tab of await agentTabs()) watchSignIn(tab.id).catch(() => {});
 }
 
 

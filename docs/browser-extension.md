@@ -23,6 +23,10 @@ A site works only once it runs a release with the extension's API and pages.
 Adding a site changes the manifests (and `host_permissions` in Chrome). Chrome then normally turns the
 extension off until the person accepts the new permission, and each person links again there.
 
+Firefox asks for data consent by itself. What the extension always sends is `required` in the manifest (`websiteContent`,
+`browsingActivity`); a login the person saves (`authenticationInfo`, since 0.22.0) is `optional`, so an update turns nothing
+off and Firefox asks at the first Save (`docs/browser-extension-takeover.md` "Saving a sign-in").
+
 ## Renaming
 
 The packed name is the brand's name ([docs/branding.md](branding.md)); `builds.js` puts it in place of

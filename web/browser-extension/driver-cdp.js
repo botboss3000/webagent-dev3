@@ -85,7 +85,7 @@ async function attach(tabId, blocked = []) {
   }
   attached.add(tabId);
   // secret.js first: the overlay asks it what to cover.
-  overlaySource ??= (await Promise.all(['secret.js', 'overlay.js'].map(async file => (await fetch(chrome.runtime.getURL(file))).text()))).join('\n');
+  overlaySource ??= (await Promise.all(['secret.js', 'signin-look.js', 'overlay.js'].map(async file => (await fetch(chrome.runtime.getURL(file))).text()))).join('\n');
   probeSource ??= await (await fetch(chrome.runtime.getURL('probe.js'))).text();
   describeSource ??= await (await fetch(chrome.runtime.getURL('describe.js'))).text();
   testingSource ??= await (await fetch(chrome.runtime.getURL('testing.js'))).text();

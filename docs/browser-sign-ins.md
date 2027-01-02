@@ -50,7 +50,7 @@ One save is one step in the person's own store: all of it or nothing.
 
 ## From the person's own browser
 
-The server part is there. The card in the browser extension is in progress (broker task `extension-save-sign-in`), and the Browser setting it needs is planned (**My browser, then server**, stored as `own_server`); until an agent has that setting, no login is offered or taken.
+The extension shows the card from version 0.22.0 on (`docs/browser-extension-takeover.md`, "Saving a sign-in"). The Browser setting it needs is planned (**My browser, then server**, stored as `own_server`); until an agent has that setting, no login is offered or taken.
 `POST /api/v3/browser/sign-in` (`extension_sign_in` in `host/sign_ins.rs`) takes a login from a linked browser, with the device's secret:
 
 - Only the user name and the password, never cookies: the session of somebody's everyday browser stays there. The record has no cookies, so the server browser signs in with the saved steps on its

@@ -24,6 +24,7 @@
   <ul>
     <li><strong>Pages the agent works on.</strong> When the agent reads a page in one of its own tabs, the page’s address, title, text, and the names and values of its controls are sent to the WebAgent site you are linked to. If you are signed in to that page, this includes what you can see there. What stands in fields for passwords, one-time codes, PINs and cards is sent only as dots, as far as the extension recognises the field.</li>
     <li><strong>Pictures of a page, when the agent asks for one.</strong> The picture shows only the part of the agent’s own tab that is on screen, never your other tabs. Before it is taken, grey boxes are put over the password, one-time code, PIN and card fields it recognises, and over parts of the page that come from other sites or from sites you have not allowed the agent to use. If the extension cannot make sure those boxes are in place, it takes no picture. The extension does not keep the picture.</li>
+    <li><strong>A sign-in you choose to save.</strong> When you have taken over and sign in to a website in one of the agent’s own tabs, the extension may ask whether to save that sign-in, if your agent is set up to go on without this browser. To find out, it sends the address of the website (not of the page) to the WebAgent site. Until you answer, the user name and password you typed stay in the extension’s memory. Only when you press Save are they sent to your account on the WebAgent site, with the address of the sign-in page and where its fields are. After Not now, after five minutes, or when you leave the website or hand the tab back, they are forgotten. Your session and cookies are never read or sent. In Firefox the browser asks you once to allow this.</li>
     <li><strong>What the agent did,</strong> such as the button it clicked, and whether you took over.</li>
     <li><strong>About this browser:</strong> its kind and operating system (for example “Firefox on Linux”), the extension’s version and its internal address, and when it was last connected.</li>
   </ul>
@@ -34,6 +35,7 @@
   <ul>
     <li>A picture becomes an attachment of the agent’s reply in your chat. It is deleted when the chat is deleted, and it counts against the chat owner’s file space.</li>
     <li>What the agent read and did becomes part of your chat, and is kept with that chat until the chat is deleted or its history is trimmed. The people who run your WebAgent site may be able to review chats.</li>
+    <li>A saved sign-in is kept encrypted in your account until you remove it under Signed-in sites. The agent can sign in with it, but is not shown the password.</li>
     <li>The link to your browser is kept until you unlink it, sign out or change your password.</li>
     <li>In your browser, the extension keeps the link and the name of the account last linked. Removing the extension deletes both.</li>
   </ul>

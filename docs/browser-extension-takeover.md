@@ -1,7 +1,7 @@
 ---
 status: spec
-summary: Browser Extension take-over and safety checks: take-over, failed loads, wait_for, hover, wheel, covers, secret fields, the agent's bar, and whether a refused action started
-covers: web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/secret.js, web/browser-extension/secret*.test.mjs, web/browser-extension/guard.js, web/browser-extension/guard.test.mjs, web/browser-extension/popup.*, web/browser-extension/core.js, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js
+summary: Browser Extension take-over and safety checks: take-over, failed loads, wait_for, hover, wheel, covers, secret fields, the agent's bar, whether a refused action started, and saving a sign-in
+covers: web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/secret.js, web/browser-extension/secret*.test.mjs, web/browser-extension/guard.js, web/browser-extension/guard.test.mjs, web/browser-extension/popup.*, web/browser-extension/core.js, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/sign-ins*, web/browser-extension/signin-look.js, web/browser-extension/confirm.*
 ---
 
 # Browser Extension take-over and safety checks
@@ -202,3 +202,22 @@ field is secret, so a small board game with a box for each sign counts too.
 
 This decides what is shown, not what the agent may do: typing into a password or code field in the person's own browser
 follows the same approval as any typing there. What a page writes outside a field, such as a code in a message, is read.
+
+## Saving a sign-in (0.22.0)
+
+When the person has control and signs in to a website in an agent tab, the extension can ask **Save this sign-in?**
+What is saved, for which agents and what the server checks: `docs/browser-sign-ins.md` "From the person's own browser".
+
+- `sign-ins.js` (background) holds what was typed, with the rules of the browser inside the app (`signin.js`, without
+  sessions): in memory only, gone after Save, Not now, five minutes, leaving the website, handing back, closing the tab,
+  unlinking, and when the background stops. Cookies are never read.
+- `overlay.js` reads the page (`signin-look.js`) only while the person has control and the server said that a login may be
+  saved there. Only what the person typed, or their browser filled in, counts. A look counts for the address it was taken at.
+- The card stands in the overlay's closed layer and names the website and the user. In Chrome Save counts only as the
+  person's own press, on a card that stood still in plain sight for 0.6 seconds: Chrome says itself whether anything lies
+  over it (`IntersectionObserver`, `trackVisibility`). Otherwise nothing is saved and the card says so.
+- Firefox cannot tell that, so each Save is asked again in a window of the extension (`confirm.html`), which no page can
+  cover or imitate. The layer's element is made in an empty document: a page that defines `webagent-overlay` as its own
+  element could otherwise open the closed layer in Firefox.
+- Never in private windows, draft checks or the person's other tabs, and never after an answer of 400 or more.
+- From that window Firefox asks once whether the extension may send a login (`authenticationInfo`, optional). Versions that cannot ask (before 140, Android 142) show no card.
