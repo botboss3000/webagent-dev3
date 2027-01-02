@@ -150,11 +150,16 @@ pub fn away_run(record: &Value) -> Option<&str> {
     record["run"].as_str().filter(|_| moved_away(record))
 }
 
-/// Whether the chat record `record` says anything about the browser in use now: one of a run that
-/// moved does not once that run has ended or the setting changed.
+/// Whether the chat record `record` is why the chat uses its browser now, so that who chose it and
+/// the reason may be given. A move is while its run goes on there, not once that run ended or was
+/// brought back; a choice is under `both` only. Neither is after the setting changed.
 pub fn tells(visibility: &Value, record: &Value) -> bool {
-    away_run(record).is_none()
-        || (home(visibility).is_some() && effective(visibility) == Browser::Server)
+    let now = effective(visibility);
+    if home(visibility).is_some() {
+        moved_away(record) && now == Browser::Server
+    } else {
+        reads_chat_record(visibility) && !away_or_back(record) && record["browser"] == label(now)
+    }
 }
 
 /// Whether `record` lets `run` work in the server browser once it moved: only the run it
@@ -515,12 +520,40 @@ mod tests {
     }
 
     #[test]
+    fn a_reason_is_given_only_while_it_applies() {
+        let choice = |browser: &str, by: &str| json!({"browser":browser,"set_by":by,"reason":"x"});
+        let records = [
+            choice("server", "agent"),
+            choice("own", "person"),
+            away_record("r", 5),
+            back_record("r", Browser::Own, 6),
+            back_record("r", Browser::Page, 6),
+            Value::Null,
+        ];
+        for setting in ["server", "own", "page", "both", PAGE_SERVER, OWN_SERVER] {
+            for record in &records {
+                let mut v = with(Some(setting), None);
+                decorate(&mut v, Some(record.clone()));
+                let by = record["set_by"].as_str();
+                let applies = match setting {
+                    "both" => matches!(by, Some("agent" | "person")),
+                    PAGE_SERVER | OWN_SERVER => by == Some("away"),
+                    _ => false,
+                };
+                assert_eq!(tells(&v, record), applies, "{setting}: {record}");
+                // A record that is no longer read, as once the run that moved has ended.
+                let ended = with(Some(setting), None);
+                assert!(!tells(&ended, record), "{setting}, ended: {record}");
+            }
+        }
+    }
+
+    #[test]
     fn a_run_whose_app_was_closed_has_the_server_browser() {
         let moved = |setting: &str| {
             let mut v = with(Some(setting), None);
             let record = away_record("r", 5);
             assert!(!tells(&v, &record), "{setting}: the run that moved ended");
-            assert!(tells(&v, &back_record("r", Browser::Own, 6)));
             decorate(&mut v, Some(record.clone()));
             let moves = [PAGE_SERVER, OWN_SERVER].contains(&setting);
             assert_eq!(tells(&v, &record), moves, "{setting}");

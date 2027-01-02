@@ -259,11 +259,10 @@ async fn chat_browser(app: &App, sid: &str) -> Result<(Value, Value), ApiError> 
     if home == Some(browser) {
         return Ok((Value::Null, leaves));
     }
-    // A run's move counts only under the setting that lets it, not after a change to Both.
-    let record = if choice::away_run(&record).is_some() && home.is_none() {
-        Value::Null
-    } else {
+    let record = if choice::tells(&visibility, &record) {
         record
+    } else {
+        Value::Null
     };
     let shown = json!({"browser":choice::label(browser),
         "chosen_by":record["set_by"],"reason":record["reason"]});
