@@ -84,7 +84,7 @@ try {
     await page.getByRole('button', { name: 'Add 1' }).click();
     await page.getByText('Press Save to keep it').waitFor();
     assert.equal(await page.evaluate(() => window.data.settings.browser_control.helper_sites), 'cdn.example');
-    assert.match(await row('Helper addresses').textContent(), /cdn\.example/);
+    assert.match(await row('Helper addresses').locator('textarea').inputValue(), /cdn\.example/);
     assert.match(await block.textContent(), /1 helper address,/);
     // Saved with a new site: the page is drawn again, and only that one is checked.
     await page.evaluate(() => { window.checked = []; window.draw({ browser: 'page', allow_sites: 'shop.example,new.example' }); });

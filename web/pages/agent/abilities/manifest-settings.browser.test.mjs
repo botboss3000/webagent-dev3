@@ -84,7 +84,7 @@ test('every declared ability setting is shown, editable only at the Operator lev
     assert.equal(await listed.evaluate(row => row.hidden), false);
     await flip();
     await page.waitForFunction(() => [...document.querySelectorAll('.list-row')].some(row => row.hidden), null, { timeout: 5000 });
-    assert.match(await listed.textContent(), /a\.example/);
+    assert.match(await listed.locator('textarea').inputValue(), /a\.example/);
     await flip();
     await page.waitForFunction(() => ![...document.querySelectorAll('.list-row')].some(row => row.hidden), null, { timeout: 5000 });
   } finally {

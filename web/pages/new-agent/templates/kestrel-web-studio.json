@@ -436,27 +436,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "rounded",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#17241d",
-                "light": "#17241d"
-              },
-              "ink": {
-                "dark": "#3ddc84",
-                "light": "#3ddc84"
-              },
-              "radius_px": 4,
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Site checks and fixes"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -546,6 +525,23 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "rounded",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#17241d",
+                "light": "#17241d"
+              },
+              "ink": {
+                "dark": "#3ddc84",
+                "light": "#3ddc84"
+              },
+              "radius_px": 4,
+              "style": "flat"
+            }
           }
         },
         "divider": {
@@ -562,10 +558,7 @@
         "rows": [
           {
             "center": [],
-            "left": [
-              "agent-avatar",
-              "agent-name"
-            ],
+            "left": [],
             "right": [
               "session-title"
             ]
@@ -598,9 +591,7 @@
           {
             "center": [],
             "left": [
-              "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "sidebar"
             ],
             "right": [
               "session-title"
@@ -628,9 +619,7 @@
           {
             "center": [],
             "left": [
-              "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "window-grip"
             ],
             "right": [
               "session-button",

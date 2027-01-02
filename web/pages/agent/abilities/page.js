@@ -584,7 +584,7 @@ export async function renderAbilities(host, send, options) {
       categories: [{ id: 'prompts', title: 'Prompts', hint: promptsHint(slots, failed, modes), lucide: 'file-text', figure: tokenFigure('prompts') }],
       onCategory: id => pageOpened(card, id && { prompts: true }) });
     createSubpage(promptsRegister.stage, { id: 'prompts', title: 'Prompts' }).body.append(buildPromptsList({ slots, failed, figureFor: tokenFigure, agentId, form: draft.promptForm,
-      modes, editModes: identity?.can_manage === true, savedMode: draft.modeSaved, writeMode: draft.writeMode,
+      modes, editModes: identity?.can_manage === true, writeMode: draft.writeMode,
       path: scope + '/slots', request,
       write: (name, content, revision) => request(scope + '/slots/' + encodeURIComponent(name), 'PUT', { content, expected_revision: revision }),
       added: () => rerender({ administratorNotice: '' }).catch(error => { status.textContent = error.message; }) }));

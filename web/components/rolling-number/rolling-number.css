@@ -1,0 +1,5 @@
+/* Rolling number (rolling-number.js): a count whose digits roll to their new values. It wears the text around it. */
+.rolling-number { --roll-line: 1.4em; display: inline-flex; line-height: var(--roll-line); font-variant-numeric: tabular-nums; white-space: pre; }
+.rolling-digit { display: block; box-sizing: border-box; width: 1ch; height: var(--roll-line); overflow: hidden; text-align: center; }
+.rolling-strip, .rolling-strip > span { display: block; }
+.rolling-strip > span { height: var(--roll-line); }

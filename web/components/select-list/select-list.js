@@ -193,6 +193,10 @@ export function joinList(input, {onRefused, action} = {}) {
       panel.append(row);
       return row;
     });
+    // The list stands outside the field's row, so the line and fill of a field in use come along.
+    const style = getComputedStyle(input), line = style.getPropertyValue('--field-focus').trim(), fill = style.getPropertyValue('--field-lit').trim();
+    if (line) panel.style.setProperty('--ctl-select-line', line);
+    if (line === 'transparent' && fill) { panel.style.setProperty('--ctl-select-fill', fill); panel.classList.add('is-filled'); }
     wearLook(panel, input, 'small');
     // Inside a dialog or a popover the list belongs to it: outside it would open behind it, and a
     // press in the list would close it. As a popover of its own it is above everything there.

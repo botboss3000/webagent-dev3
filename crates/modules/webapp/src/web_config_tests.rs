@@ -1,6 +1,6 @@
 use crate::web_config::{
-    base_from_files, check, contains, effective, look, look_of, looks_live, merge, registry,
-    resolve_file, validate, Look, LAYERS,
+    base_from_files, check, contains, described_line, effective, look, look_of, looks_live, merge,
+    registry, resolve_file, validate, Look, LAYERS,
 };
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -221,6 +221,7 @@ fn valid_overlays_pass() {
             "widget.launcher": {"common": {"launcher": {"icon": "none", "image": {"src": PICTURE}}}},
             "appearance": {"common": {"appearance": {"misc": {"image": {"src": PICTURE}}}}},
             "styles": {"paper": {"image": {"src": PICTURE}}}}),
+        json!({"sessions": {"common": {"views": {"first": "list", "shown": "both"}}, "widget": {"views": {"shown": "section"}}}}),
         json!({"composer": {"common": {"surface": {"fill": "hsl(210, 80%, 40%)"}}}}),
     ];
     // A single literal is refused in an overlay, so the corpus above uses pairs and tones; the
@@ -261,6 +262,14 @@ fn invalid_overlays_are_refused_with_a_reason() {
         (
             surface("shadows", json!([{"colour": "accent", "glow": 1}])),
             "not a shadow setting",
+        ),
+        (
+            json!({"sessions": {"common": {"views": {"first": "grid"}}}}),
+            "first must be one of section, list",
+        ),
+        (
+            json!({"sessions": {"common": {"views": {"shown": "none"}}}}),
+            "shown must be one of both, section, list",
         ),
         (
             surface("outline", json!({"offset_px": -40})),
@@ -660,6 +669,27 @@ fn a_header_layout_may_drop_controls() {
             {"left": [], "center": [], "right": ["share", "request-help", "people"]}
         ])
     );
+}
+
+#[test]
+fn a_description_is_given_only_where_the_header_shows_it() {
+    let line = |rows: Value, own: Value| {
+        let overlay =
+            json!({"header": {"widget": {"rows": rows, "controls": {"agent-details": own}}}});
+        let header = resolve_file(&real_base(), "chat-header.json", "widget", &overlay)
+            .unwrap()
+            .unwrap()
+            .document;
+        described_line(&header, "\n  Answers about orders. \nInternal.")
+    };
+    let placed = json!([{"left": ["agent-details"], "center": [], "right": []}]);
+    let shown = Some("Answers about orders.".to_owned());
+    assert_eq!(line(placed.clone(), json!({"dot": true})), shown);
+    assert_eq!(line(placed.clone(), json!({"description": false})), None);
+    assert_eq!(line(placed.clone(), json!({"subtitle": "Hello"})), None);
+    assert_eq!(line(placed, json!({"subtitle": {"$none": true}})), shown);
+    let other = json!([{"left": ["agent-name"], "center": [], "right": []}]);
+    assert_eq!(line(other, json!({"dot": true})), None);
 }
 
 #[test]

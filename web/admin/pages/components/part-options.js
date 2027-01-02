@@ -83,7 +83,7 @@ export function partOptionsList({ docs, part, sub = '', title = '', draft, onCha
     const row = (host, option) => {
       const { slot, row: line } = createControlRow(host, { title: option.title, hint: option.path.slice(0, -1).filter((key) => key !== sub && !IMPLIED.has(key)).join(' › ').replaceAll('_', ' ') });
       line.dataset.setting = option.id;
-      slot.classList.add('cd-control');
+      slot.classList.add('cfr-fields');
       const path = [option.component, 'common', ...option.path];
       const fill = () => {
         const own = getAt(draft, path);

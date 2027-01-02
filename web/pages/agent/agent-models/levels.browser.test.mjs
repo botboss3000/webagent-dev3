@@ -28,7 +28,7 @@ try{
    const host=document.querySelector('#host'),box=document.createElement('div');host.append(box);
    const names={operator:{name:'Operator'},member:{name:'Member'},visitor:{name:'Visitor'}},order=['operator','member','visitor'];
    const models={big:'Big model',small:'Small model',voice:'Voice model'};
-   window.dropShelf=()=>shelf.destroy();window.calls=[];let revision=0,overlay={};
+   window.dropShelf=()=>shelf.destroy();window.raiseShelf=(...at)=>shelf.raise(...at);window.calls=[];let revision=0,overlay={};
    const request=async(url,method='GET',body)=>{if(method==='PATCH'){calls.push(structuredClone(body));overlay=body.patch;revision++;}return {overlay:structuredClone(overlay),revision};};
    let shelf=null;
    const levels=createModelLevels(box,{request,agentId:'one',order,names,modes:[['plan','Plan']],changed:()=>shelf.set({changes:levels.changes()}),
@@ -52,6 +52,13 @@ try{
   assert.equal(await page.locator('.save-pill-count').textContent(),'1');
   await page.waitForTimeout(700);
   assert.equal(await page.evaluate(()=>{const p=document.querySelector('.save-pill').getBoundingClientRect(),s=document.querySelector('.save-pill-split').getBoundingClientRect();return s.width>60&&s.right<=p.right&&p.left>=0&&p.right<=innerWidth;}),true,'the pill widened to hold Save');
+  // On the line of a closed sheet's heading with no room for both, Save stands alone; with room the level is there too.
+  for(const [room,level] of [[150,false],[400,true]]){
+   await page.evaluate(room=>raiseShelf(true,0,room),room);await page.waitForTimeout(600);
+   assert.equal(await page.locator('.save-pill-level').isVisible(),level,'the level in '+room+' px');
+   assert.equal(await page.locator('.save-pill-save').isVisible(),true);assert.ok(await page.locator('.save-pill').evaluate(pill=>pill.offsetWidth)<=room);
+  }
+  await page.evaluate(()=>raiseShelf(false));
   // The app's round chat button stands above the Save pill and what it opens (#630).
   const clear=()=>page.evaluate(()=>{
    const a=document.querySelector('.wa-chat-launcher').getBoundingClientRect(),b=(document.querySelector('.save-pill-popover')||document.querySelector('.save-pill')).getBoundingClientRect();

@@ -129,7 +129,7 @@ export function createModes(host, {request, agentId, identity, draft, canManage,
     const mode = find(now, id);
     const stage = createConfigList(row.body, {plain: true});
     for (const field of MODE_FIELDS) {
-      const input = addModeField(stage, field, {value: mode[field.key] || '', saved: () => find(saved, id)?.[field.key], disabled: !canManage,
+      const input = addModeField(stage, field, {value: mode[field.key] || '', disabled: !canManage,
         change: (next) => { mode[field.key] = next; touched(); }});
       input.dataset.modeField = field.key;
       if (field.key === 'label') row.nameField = input;

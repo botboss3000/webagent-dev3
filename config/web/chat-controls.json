@@ -134,6 +134,14 @@
         "title": "People in this chat",
         "fixed": true
       },
+      "agent-details": {
+        "title": "Agent details",
+        "who": {
+          "full": "visitor",
+          "standard": "visitor",
+          "simple": "visitor"
+        }
+      },
       "agent-name": {
         "title": "Agent name",
         "who": {

@@ -24,8 +24,8 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
   choice('schedule_approval','Scheduling approval',[['tool','Follow tool permission'],['each','Every schedule'],['recurring','Recurring only'],['free','Never ask']]);
   // Texts from prompts/main_chat.json; {chat} and {notes} become the two names above.
   for(const [key,title,description]of [['contribute','Notes guidance','Sent before the notes in this agent’s working chats.'],['review','Main Chat prompt','Sent only in Main Chat.']]){
-    const row=createLongTextRow(list,{title,hint:description+' Leave empty for the default, shown in grey.',minHeight:160});
-    row.row.dataset.mainChatSkill=key;row.editor.area.dataset.mainChatSkillInput=key;
+    const row=createLongTextRow(list,{title,hint:description+' Leave empty for the default, shown in grey.',maxLength:65536,bytes:true,minHeight:160});
+    row.row.dataset.mainChatSkill=key;row.control.dataset.mainChatSkillInput=key;
     const warning=document.createElement('p');warning.className='main-chat-skill-warning';warning.style.color='var(--danger, #dc2626)';warning.setAttribute('role','alert');warning.textContent='The default text is missing. Enter your own, or ask the app administrator to fix it.';warning.hidden=true;
     row.row.append(warning);editors.set(key,{row,warning});fallbacks[key]='';
   }
@@ -54,8 +54,8 @@ export async function renderMainChat(host, request, {agentId,canManage=false}={}
     for(const [key,{row}]of editors){
       row.setValue(typeof data.skills[key]?.override==='string'?data.skills[key].override:'');
       fallbacks[key]=typeof data.skills[key]?.fallback==='string'?data.skills[key].fallback:'';
-      // The editor greys its default text in while the field is empty; it arrives with the settings.
-      row.editor.setDefaultText(fallbacks[key]);
+      // What applies while the field is empty arrives with the settings.
+      row.setDefaultText(fallbacks[key]);
     }
     const topics=Object.keys(data.topics||{}).length;
     size.textContent=topics?'Main Notes in every session’s context: '+topics+(topics===1?' topic':' topics')+', about '+Number(data.notes_context_tokens||0).toLocaleString()+' tokens.':'Main Notes are empty. Once agents add notes, every session carries them in its context.';

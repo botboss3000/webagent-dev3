@@ -45,10 +45,10 @@ export function createFinalResponse(host, {request, agentId, identity, draft, ca
   let text = null;
   const guidance = createOpenRow(list, {id: 'final-response-guidance', title: 'Notification guidance', hint: 'What the statement should say. Optional.',
     build: (body) => {
-      text = createLongTextRow(createConfigList(body, {plain: true}), {title: 'Guidance for the statement', value: now.guidance, maxLength: 4096, minHeight: 80,
+      text = createLongTextRow(createConfigList(body, {plain: true}), {title: 'Guidance for the statement', value: now.guidance, maxLength: 4096, bytes: true, minHeight: 80,
         disabled, hover: false, placeholder: 'Optional guidance for the private short notification.', key: 'guidance',
         form: {register() {}, set: (_, next, first) => { if (!first) { now.guidance = next; paint(); changed(); } }}});
-      text.editor.area.dataset.finalKey = 'guidance';
+      text.control.dataset.finalKey = 'guidance';
     }});
 
   function paint() {

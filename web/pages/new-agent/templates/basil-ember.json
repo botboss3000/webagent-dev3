@@ -442,10 +442,6 @@
           }
         },
         "controls": {
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Tables, menu and pickup"
-          },
           "session-button": {
             "surface": {
               "border_style": "solid",
@@ -548,9 +544,7 @@
         },
         "rows": [
           {
-            "center": [
-              "agent-name"
-            ],
+            "center": [],
             "left": [],
             "right": [
               "session-title"
@@ -583,9 +577,7 @@
         },
         "rows": [
           {
-            "center": [
-              "agent-name"
-            ],
+            "center": [],
             "left": [
               "sidebar"
             ],
@@ -613,9 +605,7 @@
         },
         "rows": [
           {
-            "center": [
-              "agent-name"
-            ],
+            "center": [],
             "left": [
               "window-grip"
             ],

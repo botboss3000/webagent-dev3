@@ -566,6 +566,23 @@ async fn widget_files(
     }
     Ok((widget, Value::Object(files)))
 }
+/// The line of the agent's description that the chat drawn from `files` shows in its header, else null:
+/// a description nobody sees there never leaves the server.
+async fn shown_description(
+    app: &App,
+    agent: &str,
+    files: &Value,
+) -> std::result::Result<Value, ApiError> {
+    let description: Option<String> =
+        sqlx::query_scalar("SELECT description FROM agents WHERE id=?")
+            .bind(agent)
+            .fetch_optional(&admin_agent_view(app, agent).await?.store.agent_pool)
+            .await
+            .map_err(anyhow::Error::from)?;
+    Ok(json!(description.and_then(|text| {
+        webagent_webapp::web_config::described_line(&files["chat-header.json"], &text)
+    })))
+}
 pub(super) async fn descriptor(
     State(app): State<App>,
     Path(id): Path<String>,
@@ -600,6 +617,7 @@ pub(super) async fn descriptor(
     // chat-widget.json and of each chat file, resolved for this agent. No chat_common, so server
     // behaviour such as the execution mode never reaches an anonymous visitor.
     let (widget, web_chat) = widget_files(&app, &id, &Viewer::visitor()).await?;
+    let description = shown_description(&app, &id, &web_chat).await?;
     // The page events this widget turns into suggestions (public by design: no secrets). On the
     // app's own pages the rules would watch the person's other chats and pages, so there they
     // come only from agents an administrator owns (PERSONAL-REACH, docs/widget-triggers.md).
@@ -646,7 +664,7 @@ pub(super) async fn descriptor(
         // Under what name the browser keeps the guest it has on this website: one for all agents
         // with the same accounts. It says nothing about the group.
         "guest_scope": guest_scope,
-        "agent": {"id": id, "name": name, "avatar_color": avatar_color, "avatar_image": avatar_image},
+        "agent": {"id": id, "name": name, "description": description, "avatar_color": avatar_color, "avatar_image": avatar_image},
         "config": config["config"],
         "triggers": {
             "revision": triggers["revision"],
@@ -951,11 +969,12 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     } else {
         widget_files(app, agent, &viewer).await?.1
     };
+    let description = shown_description(app, agent, &web_chat).await?;
     // Whether the chat has the browser: nothing of it is loaded for anybody else.
     let browser = webagent_browser_relay::available(&app.store, user, agent)
         .await
         .unwrap_or(false);
-    let mut answer = json!({"browser":browser,"web_chat":web_chat,"token":token,"credential_id":id,"expires_at":expires,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}});
+    let mut answer = json!({"browser":browser,"web_chat":web_chat,"description":description,"token":token,"credential_id":id,"expires_at":expires,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}});
     if let Some((token, expires)) = resume {
         answer["resume_token"] = json!(token);
         answer["resume_expires_at"] = json!(expires);
@@ -4061,6 +4080,28 @@ mod tests {
             "Hi! I answer questions about orders."
         );
         assert_eq!(body["welcome"]["starters"][0], "Where is my order?");
+        // The agent's description is public only once the widget's header shows it.
+        sqlx::query("UPDATE agents SET description=? WHERE id='shared_default'")
+            .bind("Answers about orders.\nInternal: ask Kim.")
+            .execute(&agent.agent_pool)
+            .await
+            .unwrap();
+        let before = read("https://example.com".into()).await;
+        assert!(before["agent"]["description"].is_null());
+        assert!(!before.to_string().contains("Answers about orders."));
+        let header = json!({"header":{"widget":{"rows":[{"left":["agent-details"],"center":[],"right":[]}]}}});
+        let change = json!({"patch":header,"expected_revision":0});
+        let _ = crate::chat_config::patch(
+            Extension(app.clone()),
+            Path(("shared_default".into(), "web".into())),
+            Json(serde_json::from_value(change).unwrap()),
+        )
+        .await
+        .map_err(|error| error.1)
+        .unwrap();
+        let after = read("https://example.com".into()).await;
+        assert_eq!(after["agent"]["description"], "Answers about orders.");
+        assert!(!after.to_string().contains("ask Kim"));
     }
     /// PERSONAL-REACH: on the app's own pages page-trigger rules come only from agents an
     /// administrator owns, since they would watch the person's other chats and pages there;

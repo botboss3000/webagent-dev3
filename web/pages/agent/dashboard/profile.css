@@ -116,16 +116,11 @@ legend.profile-label {
   color: var(--danger);
 }
 .profile-box {
-  --field-bg: var(--bg-tint);
-  --field-border: transparent;
-  --field-radius: calc(12px * var(--radius-scale, 1));
+  --field-radius: 6px;
   position: relative;
   display: block;
   min-width: 0;
   border-radius: var(--field-radius);
-}
-.profile-box:hover {
-  --field-border: var(--border);
 }
 .profile-box > .ac-input {
   display: block;
@@ -133,14 +128,8 @@ legend.profile-label {
   margin: 0;
   font-size: 14px;
 }
-.profile-box > textarea.ac-input {
-  height: auto;
-  min-height: 62px;
-  max-height: 320px;
-  padding-block: 9px;
-  line-height: 1.5;
-  resize: none;
-  field-sizing: content;
+.profile-box textarea {
+  font-size: 14px;
 }
 .profile-part-name .ac-input {
   height: 48px;

@@ -1,6 +1,7 @@
 'use strict';
 
-// A Markdown text editor: a bordered frame, a formatting toolbar, and a writing
+// A Markdown text editor: a box with the look of the setting rows' fields (a soft fill, small corners, no
+// border; a stronger fill while it is in use), a formatting toolbar, and a writing
 // area that takes formatting and undo like a rich editor. Plain DOM and CSS,
 // no framework or editor library, so any page can mount it.
 
@@ -10,9 +11,9 @@ import { BULLET, normalizeTrigger, continueList, removeMarker, typedInsertion, t
 
 const STYLE_ID = 'rte-styles';
 const CSS = `
-.rte{position:relative;display:flex;flex-direction:column;min-width:0;width:100%;border:var(--border-width) solid var(--border);border-radius:10px;background:color-mix(in srgb, var(--fg-1) 3%, transparent);transition:border-color .18s ease}
-.rte:focus-within{border-color:var(--accent)}
-.rte-bar{display:flex;align-items:center;gap:2px;padding:4px;border-bottom:var(--border-width) solid var(--border)}
+.rte{position:relative;display:flex;flex-direction:column;min-width:0;width:100%;border:0;border-radius:var(--field-radius, 6px);background:var(--field-bg, var(--bg-tint));transition:background-color .15s ease}
+.rte:not([data-readonly]):focus-within{background:var(--field-lit, color-mix(in oklab, var(--fg-1) 10%, var(--bg-tint)))}
+.rte-bar{display:flex;align-items:center;gap:2px;padding:4px}
 .rte > .carousel-host{min-width:0}
 .rte:not([data-bar-open]) .rte-bar,.rte:not([data-bar-open]) > .carousel-host{display:none}
 .rte[data-bar-open] .rte-bar{padding-top:8px}

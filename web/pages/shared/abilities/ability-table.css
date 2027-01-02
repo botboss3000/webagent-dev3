@@ -710,13 +710,6 @@ body.light-mode .list.ac-config-settings {
 .ab-prompt-field .ac-input {
   margin: 0;
 }
-.ab-prompt-field textarea.ac-input {
-  height: auto;
-  min-height: 120px;
-  padding: 8px 12px;
-  line-height: 1.5;
-  resize: vertical;
-}
 .ab-prompt-field small {
   color: var(--fg-3);
   font-size: 12px;

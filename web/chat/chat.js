@@ -10,6 +10,7 @@ import { mountComposer } from './composer/composer.js';
 import { mountMessages } from './messages/messages.js';
 import { connectSession } from './session/session.js';
 import { api } from '../shell/api.js';
+import { readMode } from './session/sections.js';
 import { isLive, setFlagCatalog } from './controls/session-dropdown/row.js';
 import { bindSessionMenu, mutateSession, renameInline } from '../components/session-menu/session-menu.js';
 import { windowMenuRows } from './controls/window/window.js';
@@ -160,12 +161,12 @@ async function resolveProfile(mount, agent) {
   return config.narrow_follows_mobile === true ? 'mobile' : mount;
 }
 
-/** The roster's stored name and avatar for one agent, or null when unavailable. */
+/** The roster's stored name, description and avatar for one agent, or null when unavailable. */
 async function agentIdentity(request, agent) {
   try {
     const body = await request('/models/agents');
     const found = (Array.isArray(body) ? body : body.agents || []).find((item) => item.id === agent);
-    if (found) return { name: found.name || agent, avatar_color: found.avatar_color || '', avatar_image: found.avatar_image || '' };
+    if (found) return { name: found.name || agent, description: found.description || '', avatar_color: found.avatar_color || '', avatar_image: found.avatar_image || '' };
   } catch {
     // Signed out, the roster is refused: the agent that greets visitors goes by the app's name, as in the sidebar.
     if (window.__webagentSignedOut?.agent === agent) return { name: brand.name };
@@ -316,7 +317,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const agentId = mountAgent || 'shared_default';
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);
-  // The header's agent name and avatar controls show the mounted agent.
+  // The header's agent details (or name and avatar) show the mounted agent.
   for (const element of host.querySelectorAll('.chat-panel-head [data-chat-control]')) element.showAgent?.(meta);
   // The Chat options button shows this agent's avatar; one mounted later reads it from the host.
   host.chatAgentMeta = meta;
@@ -363,13 +364,15 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   let live = false;
   // Redraws the header title only when the row it shows actually changed.
   let shownRow = '';
+  // Which session list views this agent shows (`views` in chat-sessions.json), once read.
+  let listViews = null;
   const showRow = () => {
     const title = host.querySelector('.chat-session-title');
     const drawn = JSON.stringify(row);
     if (!title?.showSession || (drawn === shownRow && title.dataset.shown === '1')) return;
     shownRow = drawn;
     title.dataset.shown = '1';
-    title.showSession(row, meta);
+    title.showSession(row, meta, listViews);
   };
   // A summary has every list-row field but the run state, which the runs keep current.
   const adopt = (summary) => {
@@ -394,10 +397,11 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     if (!next?.id || next.id !== agentId) return;
     if (!meta) return;
     meta.name = next.name || meta.name;
+    meta.description = next.description ?? meta.description;
     meta.avatar_color = next.avatar_color || meta.avatar_color;
     meta.avatar_image = next.avatar_image ?? meta.avatar_image;
     host.chatAgentMeta = meta;
-    for (const mark of host.querySelectorAll('.composer-btn-chat-options, .chat-agent-avatar')) mark.showAgent?.(meta);
+    for (const mark of host.querySelectorAll('.composer-btn-chat-options, .chat-panel-head [data-chat-control]')) mark.showAgent?.(meta);
     // With no session open yet there is no title row to redraw.
     if (row) showRow();
   }, { signal });
@@ -414,6 +418,8 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   // any right-click or long press inside the header's area, but not in a session shelf lying over it.
   const head = host.querySelector('.chat-panel-head');
   const sessionLists = await loadChatConfig('chat-sessions.json', { agent: configAgent, profile });
+  listViews = sessionLists.views || null;
+  if (listViews && row) { shownRow = ''; showRow(); }
   bindSessionMenu(host, {
     rowAt: (event) => {
       if (event.target.closest?.('.chat-shelf, .chat-shelf-backdrop')) return null;
@@ -424,6 +430,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     itemFor: () => (row?.id ? row : {}),
     leadFor: (head) => windowMenuRows(head),
     orderFor: () => sessionLists.menu?.order || null,
+    modeFor: () => readMode(listViews),
     actionsFor: (item, title) => ({
       pin: () => mutate(item, 'patch', { pinned: !item.pinned }),
       rename: () => {
@@ -483,6 +490,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
       agents: startAgent ? () => request('/models/agents') : null,
       startAgent,
       agentMeta: meta,
+      views: listViews,
       // The corner chat's window keeps its shelf inside the window; elsewhere it opens inside the
       // card, so the card's corners, border and margin frame it like the rest of the chat.
       container: host.dataset.chatLockAgent ? host : host.querySelector(':scope > .chat-surface'),
@@ -493,7 +501,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const prefetchShelf = () => {
     if (signal.aborted) return;
     void import('./session/shelf.js').then(({ prefetchShelf }) => prefetchShelf({
-      agentId, request: transport?.request, profile: transport ? profile : undefined, agents: startAgent ? () => request('/models/agents') : null,
+      agentId, views: listViews, request: transport?.request, profile: transport ? profile : undefined, agents: startAgent ? () => request('/models/agents') : null,
     })).catch(() => {});
   };
   if (window.requestIdleCallback) requestIdleCallback(prefetchShelf, { timeout: 5000 });

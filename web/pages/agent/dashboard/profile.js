@@ -5,6 +5,7 @@
 import {agentAvatarElement, agentBackground, agentColor, agentLetter} from '../../../components/agent-avatar/agent-avatar.js';
 import {keepsName} from '../../../shell/built-in-agents.js';
 import {openColourPicker} from '../../../components/colour-picker/colour-picker.js';
+import {createTextArea} from '../../../components/config-controls/config-controls.js';
 import {confirmDialog} from '../../../components/confirm-dialog/confirm-dialog.js';
 import {icon} from '../../../components/icon/icon.js';
 import {imageLibrary, imagePicker} from '../../../components/image-picker/image-picker.js';
@@ -79,20 +80,20 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
   const boxes = {}; // field -> the element its draft tint marks
   const draw = {}; // field -> shows now[field]
   const set = (key, value) => { now[key] = value; refresh(); };
-  function field(key, control, {label, shown = true, hint = '', clean = value => value.trim()}) {
+  function field(key, control, {label, shown = true, hint = '', clean = value => value.trim(), element = control, put = value => { control.value = value; }}) {
     const wrap = node('label', 'profile-part profile-part-' + key.replaceAll('_', '-'));
     const box = node('span', 'profile-box');
     control.classList.add('ac-input');
     control.dataset.field = key;
     if (shown) wrap.append(node('span', 'profile-label', label));
     else control.setAttribute('aria-label', label);
-    box.append(control);
+    box.append(element);
     wrap.append(box);
     const note = node('span', 'profile-hint', hint);
     if (hint) wrap.append(note);
     boxes[key] = box;
-    draw[key] = () => { if (clean(control.value) !== now[key]) control.value = now[key]; };
-    control.value = now[key];
+    draw[key] = () => { if (clean(control.value) !== now[key]) put(now[key]); };
+    put(now[key]);
     control.addEventListener('input', () => set(key, clean(control.value)));
     return {wrap, note};
   }
@@ -124,18 +125,11 @@ function drawEditor(host, card, request, {agentId, path, agent}) {
     if (popover === opened) { content.querySelector('.cd-image-tile').click(); requestAnimationFrame(() => opened.place()); }
   });
 
-  const about = document.createElement('textarea');
-  Object.assign(about, {rows: 2, maxLength: 2000, placeholder: 'What this agent is for'});
+  const about = createTextArea({maxLength: 2000, bytes: true, minHeight: 62, maxHeight: 320, placeholder: 'What this agent is for'});
   const fixedName = keepsName(agentId);
   const name = field('name', line({maxLength: 200, placeholder: 'Name', disabled: fixedName}), {label: 'Name', shown: false,
     hint: fixedName ? 'This agent keeps its name: builds refer to it.' : ''});
-  const description = field('description', about, {label: 'Description', shown: false, clean: value => value.trimEnd()});
-  // Without field-sizing the description grows to its text here.
-  if (!globalThis.CSS?.supports?.('field-sizing', 'content')) {
-    const grow = () => { about.style.height = 'auto'; if (about.scrollHeight) about.style.height = about.scrollHeight + 'px'; };
-    about.addEventListener('input', grow);
-    requestAnimationFrame(grow);
-  }
+  const description = field('description', about.input, {label: 'Description', shown: false, clean: value => value.trimEnd(), element: about.element, put: about.setValue});
   let shortName = agent.short_name || '';
   const short = node('div', 'profile-part profile-part-short-name');
   const shown = node('code', 'profile-short-name', shortName);

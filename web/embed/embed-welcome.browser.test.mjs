@@ -102,6 +102,39 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
   });
 }
 
+test('the header on a website shows the description the server gives', async () => {
+  const header = { rows: [{ left: ['agent-details'], center: [], right: [] }], controls: { 'agent-details': { avatar: true, name: true, description: true } } };
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const json = (status, value) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
+    if (url.pathname.endsWith('/descriptor')) return json(200, { ...DESCRIPTOR, agent: { ...DESCRIPTOR.agent, description: 'Answers about orders.' }, web_chat: { 'chat-header.json': header } });
+    if (url.pathname.endsWith('/access-mode')) return json(200, { guest_access: true });
+    if (url.pathname.startsWith('/api/')) return json(404, {});
+    try {
+      const file = path.join(ROOT, path.normalize(url.pathname === '/embed/agent-a' ? '/web/embed/embed.html' : url.pathname));
+      if (!file.startsWith(ROOT + path.sep + 'web' + path.sep)) throw new Error('outside');
+      const bytes = await readFile(file);
+      response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      response.end(bytes);
+    } catch { json(404, {}); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser = null;
+  try {
+    const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    await page.goto(`${origin}/embed/agent-a?origin=${encodeURIComponent(origin)}`);
+    await page.locator('.chat-agent-details').waitFor({ timeout: 20000 });
+    assert.equal(await page.locator('.chat-agent-details .chat-agent-name-text').textContent(), 'Shop helper');
+    assert.equal(await page.locator('.chat-agent-details .chat-agent-name-sub').textContent(), 'Answers about orders.');
+  } finally {
+    await browser?.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
+
 test('a visitor whose first message is refused reads why once, until Dismiss (#604)', async () => {
   const reason = "This agent can't reply right now. Contact the administrator.";
   const server = createServer(async (request, response) => {

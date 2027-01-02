@@ -64,6 +64,9 @@ try{
     if(Date.now()>end)assert.fail(message+' never held: '+(last instanceof Error?last.message:JSON.stringify(last)));await new Promise(r=>setTimeout(r,25));}};
   const pop=page.locator('.cd-pop'),parts=page.locator('.cd-part-select');
   await page.waitForSelector('.cd-host .bubble-user',{timeout:15000});
+  // A phone's closed sheet is one line: the save pill, here with its level, stands beside the heading.
+  if(touch)await until(()=>page.evaluate(()=>{const at=selector=>document.querySelector(selector).getBoundingClientRect(),title=at('.cd-heading'),pill=at('.save-pill'),sheet=at('.cd-pop');
+   return pill.width>40&&pill.top>=sheet.top&&pill.left>=title.left+1&&Math.abs(pill.top+pill.height/2-title.top-title.height/2)<2&&title.right<=pill.left+1;}),'the pill stands on the heading\u2019s line');
   const content=async title=>{
    if(await parts.inputValue()){await page.keyboard.press('Escape');await until(async()=>await parts.inputValue()==='','nothing is picked');}
    const value=title.includes('|')?title:await parts.locator('option',{hasText:title}).first().getAttribute('value');
@@ -74,6 +77,43 @@ try{
   const add=id=>pop.locator(`.cd-addlist [data-control="${id}"]`);
   const placed=id=>pop.locator(`.cd-placed-row[data-control="${id}"]`);
   const press=locator=>locator.evaluate(b=>b.click());
+
+  // The open session shelf: a plain row, one swiped aside, then plain rows, which carry on behind the third one's menu.
+  const shelfTick=page.locator('.cd-screen-tick input[data-screen="sessions"]');
+  await until(async()=>await shelfTick.isEnabled(),'the boxes can be ticked');await press(shelfTick);
+  await page.locator('.cd-screen-menu').waitFor();
+  // It slides in as the app's shelf does, and glows only once it is fully open.
+  await press(shelfTick);await page.locator('.cd-screen').waitFor({state:'detached'});
+  await page.emulateMedia({reducedMotion:'no-preference'});
+  const motion=await page.evaluate(async()=>{
+   const tick=document.querySelector('.cd-screen-tick input[data-screen="sessions"]'),seen=[],look=()=>{const panel=document.querySelector('.cd-screen [data-screen-body]'),clip=document.querySelector('.cd-clip');
+    if(!panel)return seen.push({gone:true});const box=panel.getBoundingClientRect(),room=panel.parentElement.getBoundingClientRect();seen.push({off:box.right-room.right,glow:!clip.hidden&&!clip.querySelector('.is-out')});};
+   const run=async ms=>{const end=performance.now()+ms;while(performance.now()<end){await new Promise(r=>requestAnimationFrame(r));look();}return seen.splice(0);};
+   tick.click();const opened=await run(900);tick.click();const closed=await run(1100);return {opened,closed};});
+  // The glow is timed, and a busy machine starts the slide late: it may come on over the slide's last, slow pixels.
+  assert.ok(motion.opened.some(one=>one.off>20),'it slides in');assert.ok(motion.opened.every(one=>!one.glow||one.off<24),'no glow on the way');assert.ok(motion.opened.at(-1).glow&&motion.opened.at(-1).off<1);
+  assert.ok(motion.closed.some(one=>one.off>20),'it slides out');assert.ok(motion.closed.every(one=>one.gone||!one.glow||one.off<24),'the glow went first');assert.ok(motion.closed.at(-1).gone);
+  await page.emulateMedia({reducedMotion:'reduce'});
+  await press(shelfTick);await page.locator('.cd-screen-menu').waitFor();await page.waitForTimeout(400);
+  // The section view first, as the app opens it; its button and headings work and pick nothing.
+  const shelfMode=page.locator('.cd-screen .chat-shelf-mode'),shelfHeads=page.locator('.cd-screen .chat-shelf-section-head'),pickedBefore=await page.locator('.cd-part-select').inputValue();
+  assert.equal(await shelfHeads.count(),6);assert.deepEqual(await page.locator('.cd-screen .chat-shelf-swipe .btn-label').allTextContents(),['Settle','Archive','Rename']);
+  const putAway=page.locator('.cd-screen .chat-shelf-section-rows[data-section="settled"]');
+  await press(shelfHeads.nth(4));await putAway.waitFor();await press(shelfHeads.nth(4));await putAway.waitFor({state:'detached'});
+  await press(shelfMode);assert.equal(await shelfHeads.count(),0);assert.equal(await page.locator('.cd-part-select').inputValue(),pickedBefore);
+  const shelfRows=await page.locator('.cd-screen .chat-shelf-sections').evaluate(box0=>{const list=box0.parentElement,all=[...box0.children],menu=list.querySelector('.cd-screen-menu').getBoundingClientRect(),box=one=>one.getBoundingClientRect();
+   return {kinds:all.slice(0,4).map(one=>one.classList[0]),even:all.slice(1).every((one,i)=>Math.abs(box(one).top-box(all[i]).bottom)<2),behind:all.slice(3).filter(one=>box(one).top<menu.bottom).length,past:box(all.at(-1)).bottom>menu.bottom,wide:list.scrollWidth<=list.clientWidth};});
+  assert.deepEqual(shelfRows.kinds,['chat-shelf-row','chat-shelf-swipe','cd-screen-held','chat-shelf-row']);
+  assert.ok(shelfRows.even&&shelfRows.past&&shelfRows.wide&&shelfRows.behind>=2,'rows stand behind the menu: '+JSON.stringify(shelfRows));
+  // The view it opens in, and a view taken out: the button goes, and the last view stays.
+  // A phone's sheet may be closed here, which hides them.
+  const viewRow=name=>pop.locator('.cfr-row').filter({hasText:name}).first();
+  await press(viewRow('Opens in').getByRole('radio',{name:'List',includeHidden:true}));await until(async()=>await shelfHeads.count()===0&&await shelfMode.count()===1,'the sample opens in the list');
+  await press(viewRow('List view').locator('input'));await until(async()=>await shelfMode.count()===0&&await shelfHeads.count()===6,'only the sections');
+  assert.ok(await viewRow('Section view').locator('input').isDisabled());
+  await press(viewRow('List view').locator('input'));await until(async()=>await shelfMode.count()===1,'the button is back');
+  await press(viewRow('Opens in').getByRole('radio',{name:'Sections',includeHidden:true}));await until(async()=>await shelfHeads.count()===6,'as the app has it');
+  await press(page.locator('.cd-screen [data-screen-act="close"]'));await page.locator('.cd-screen').waitFor({state:'detached'});assert.equal(await shelfTick.isChecked(),false);
 
   // Chat options holds Tasks; the message box takes it over, and Chat options has it no more.
   await content('Chat Options');

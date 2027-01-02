@@ -9,7 +9,7 @@ import path from 'node:path';
 import assert from 'node:assert/strict';
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 const root=path.resolve(new URL('../../../..',import.meta.url).pathname);
-const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/subpage-list/subpage-list.css','components/config-rows/config-rows.css','chat/chat.css','chat/header/header.css','chat/composer/composer.css'];
+const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','components/list/list.css','components/subpage-list/subpage-list.css','components/config-rows/config-rows.css','chat/chat.css','chat/header/header.css','chat/composer/composer.css'];
 const LOOKS={looks:[{id:'night',label:'Night',patch:{composer:{common:{surface:{style:'glass'}}}}}]};
 const server=http.createServer(async(req,res)=>{
  try{
@@ -68,6 +68,11 @@ try{
   const shelf=page.locator('.save-pill.has-changes:not([hidden])');
   const pop=page.locator('.cd-pop');
   const parts=page.locator('.cd-part-select');
+  // On a phone each name and its dropdown share one line, and the longest name is not cut. Without the controls
+  // document, as here, the Controls row stays hidden.
+  const was=page.viewportSize();await page.setViewportSize({width:360,height:800});
+  const pickers=await page.evaluate(()=>[...document.querySelectorAll('.cd-pickers .list-row:not([hidden])')].map(row=>{const name=row.querySelector('.list-title').getBoundingClientRect(),pick=row.querySelector('select').getBoundingClientRect();return [row.querySelector('.list-title').textContent,name.top<pick.bottom&&pick.top<name.bottom&&name.right<=pick.left,Math.round(pick.width)];}));
+  assert.deepEqual(pickers,[['Template',true,204],['Component',true,204]]);await page.setViewportSize(was);
   // Nothing picked: the options stay, showing the whole chat's.
   const shut=()=>until(async()=>await parts.inputValue()===''&&await pop.getAttribute('data-part')==='frame','nothing is picked');
   // A phone's sheet starts closed, and closes with every pick: its handle opens it.
@@ -99,8 +104,17 @@ try{
   }
 
   // The whole chat's options show from the start: beside the sample, or a phone's closed sheet, with no message box.
-  await until(async()=>await pop.locator('.cd-pop-titles').textContent()==='Whole chat');
+  await until(async()=>await pop.locator('.cd-pop-titles').textContent()==='Chat configurations');
   if(touch)assert.equal(await pop.getAttribute('data-snap'),'folded','the phone starts with the sheet closed');
+  // Closed, it is its handle and its heading's line. (The save pill on that line: content.browser.test.mjs, where it has a level to show.)
+  if(touch){
+   await still(pop);const sheetBox=await pop.boundingBox();
+   assert.ok(sheetBox.height<=70,'one line tall: '+sheetBox.height);
+   assert.equal(await pop.evaluate(n=>getComputedStyle(n).borderTopWidth),'0px','the shared shelf draws no border');
+   // A tap on the heading opens it, as the handle does.
+   await pop.locator('.cd-pop-titles').click();await until(async()=>await pop.getAttribute('data-snap')==='low','a tap on the heading opens the options');
+   await still(pop);
+  }
   assert.equal(await page.locator('.cd-composer').isVisible(),false,'no message box until something is picked');
   // Picking a component shows its options.
   await openPart('Your Messages');
@@ -111,7 +125,7 @@ try{
   // Every option starts as one Common row; ticking Mobile splits it into two rows.
   const fill=block('bubble.user:user.surface.fill');
   assert.equal(await fill.locator('.cd-row').count(),1);
-  await fill.locator('.cd-row').first().locator('input[data-layer="mobile"]').check();
+  await fill.locator('input[data-layer="mobile"]').first().check();
   await until(async()=>await fill.locator('.cd-row').count()===2);
   assert.equal(await fill.locator('.cd-row').count(),2,'Mobile gets its own row');
   await fill.locator('.cd-row').first().locator('select').first().selectOption('accent');
@@ -124,17 +138,17 @@ try{
   // Ticking Common on the Mobile row makes its value everyone's: Common takes it, Mobile's own goes.
   await openPart('Your Messages');
   assert.equal(await fill.locator('.cd-row').count(),2,'the saved split shows as its own row');
-  await fill.locator('.cd-row').first().locator('input[data-layer="common"]').check();
+  await fill.locator('.cd-row').first().locator('input[data-layer="common"]').click(); // the row is drawn anew, so check() would look for the box in vain
   await until(async()=>await fill.locator('.cd-row').count()===1);
   assert.equal(await fill.locator('.cd-row').count(),1);
   await page.keyboard.press('Escape');await shut();
-  assert.equal(await pop.locator('.cd-pop-titles').textContent(),'Whole chat','Escape goes back to the whole chat');
+  assert.equal(await pop.locator('.cd-pop-titles').textContent(),'Chat configurations','Escape goes back to the whole chat');
   await save();
   assert.deepEqual((await lastCall()).body.patch,{'bubble.user':{common:{user:{surface:{fill:'accent'}}},mobile:null}});
 
   // The parts drop-down sits over the sample; a pick lights the part and opens its options.
   assert.ok(await page.evaluate(()=>document.querySelector('.cd-part-select').getBoundingClientRect().bottom<=document.querySelector('.cd-canvas').getBoundingClientRect().top+1),'the parts drop-down is above the sample');
-  await openPart('Message Box Button: Send');
+  await openPart('Message Box: Send');
   assert.equal(await pop.getAttribute('data-part'),'composer-control');
   await idle();
   const litNow=()=>page.evaluate(()=>{const c=document.querySelector('.cd-clip');const o=document.querySelector('.cd-outline.is-picked').getBoundingClientRect();
@@ -148,7 +162,6 @@ try{
   assert.equal(await page.locator('.cd-part-select').inputValue(),'','closing clears the drop-down');
   // A press on a message picks it: a soft pulsing, colour-turning glow, cut to the room between
   // the header and the message box, and the message is scrolled into that room.
-  assert.match(await page.locator('.cd-device').evaluate(n=>getComputedStyle(n).transition),/height 0\.2s/,'the sample eases to its new height');
   const message=page.locator('.cd-host .bubble-user').last();
   await still(message);await message.scrollIntoViewIfNeeded();await still(message);await message.click();await until(async()=>await pop.getAttribute('data-part')==='bubble-user');
   const glowNow=()=>page.evaluate(()=>{const clip=document.querySelector('.cd-clip');const c=clip.getBoundingClientRect();
@@ -221,17 +234,20 @@ try{
    assert.ok(await pop.evaluate(n=>Math.abs(n.getBoundingClientRect().bottom-innerHeight)<1),'the sheet reaches the foot');
    assert.ok(await pop.locator('.cd-pop-body').evaluate(n=>{const at=n.scrollTop;n.scrollTop=n.scrollHeight;const last=n.lastElementChild.getBoundingClientRect().bottom;n.scrollTop=at;
     return last<=document.querySelector('.save-pill').getBoundingClientRect().top;}),'the last option clears the pill');
-   const device=await page.locator('.cd-device').boundingBox();const sheetBox=await pop.boundingBox();
-   assert.ok(device.y>=0&&device.y+device.height<=sheetBox.y+1,'the whole sample shows above the low sheet');
+   // The sheet lies over the sample, which keeps its size at every height; the picked message box is scrolled clear of it.
+   const tall=()=>page.locator('.cd-device').evaluate(n=>[Math.round(n.getBoundingClientRect().height),Math.round(innerHeight*.7),n.style.height]);
+   const whole=async when=>{const [now,css,own]=await tall();assert.ok(Math.abs(now-css)<=1&&!own,'the sample keeps its size, '+when+': '+now+' '+css);};
+   await whole('low');const foot=await still(page.locator('.cd-host footer.composer')),sheetBox=await pop.boundingBox();
+   assert.ok(foot.y>=0&&foot.y+foot.height<=sheetBox.y+1,'the picked part shows above the low sheet');
    // A swipe up on the handle makes the sheet tall; a swipe down brings it back; another closes it.
    // (The 25 ms steps pace the finger: the sheet reads its speed from them.)
    const swipe=async dy=>{const g=await still(pop.locator('.cd-grip'));const x=g.x+g.width/2,y=g.y+g.height/2;
     await page.mouse.move(x,y);await page.mouse.down();for(let i=1;i<=8;i++){await page.mouse.move(x,y+dy*i/8);await wait(25);}await wait(120);await page.mouse.up();};
-   await swipe(-320);await until(async()=>await pop.getAttribute('data-snap')==='tall');assert.equal(await pop.getAttribute('data-snap'),'tall');
+   await swipe(-320);await until(async()=>await pop.getAttribute('data-snap')==='tall');assert.equal(await pop.getAttribute('data-snap'),'tall');await whole('tall');
    await swipe(300);await until(async()=>await pop.getAttribute('data-snap')==='low');assert.equal(await pop.getAttribute('data-snap'),'low');
    // Night is the saved look: Save goes with the draft before the swipe.
    await still(pop);await pop.locator('.cd-template[data-template="night"]').click();await shelf.waitFor({state:'hidden'});
-   await swipe(400);await until(async()=>await pop.getAttribute('data-snap')==='folded','a swipe down from low closes the sheet');
+   await swipe(400);await until(async()=>await pop.getAttribute('data-snap')==='folded','a swipe down from low closes the sheet');await whole('closed');
    assert.equal(await parts.inputValue(),'composer|','the part stays picked');
    await page.keyboard.press('Escape');await shut();
   }else{
@@ -267,10 +283,10 @@ try{
   assert.notEqual(await userBubble.evaluate(n=>getComputedStyle(n).paddingLeft),before,'the sample redraws with the template before Save');
   assert.equal(await page.evaluate(()=>stub.calls.length),callsBefore,'picking a template sends nothing');
   await openPart('Your Messages');
-  assert.equal(await block('bubble.user:user.surface.padding_px').locator('input').first().inputValue(),'10 14');
+  assert.equal(await block('bubble.user:user.surface.padding_px').locator('.cfr-fields input').first().inputValue(),'10 14');
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').getAttribute('data-template'),'template:basil-ember');
-  await block('bubble.user:user.surface.padding_px').locator('input').first().fill('6 20');
-  await block('bubble.user:user.surface.padding_px').locator('input').first().press('Enter');
+  await block('bubble.user:user.surface.padding_px').locator('.cfr-fields input').first().fill('6 20');
+  await block('bubble.user:user.surface.padding_px').locator('.cfr-fields input').first().press('Enter');
   await until(async()=>await pop.locator('.cd-template[aria-checked="true"]').count()===0);
   assert.equal(await pop.locator('.cd-template[aria-checked="true"]').count(),0,'an edit leaves the template');
   assert.equal(await pop.locator('.cd-template-custom').textContent(),'Custom');
@@ -351,12 +367,12 @@ try{
   await openPart('Header');
   await content('.cd-host .chat-panel-head');
   assert.equal(await board.locator('.cd-cell').count(),9);
-  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await pop.locator('.cd-add-control[data-control="agent-name"]').waitFor();
-  await pop.locator('.cd-add-control[data-control="agent-name"]').click();
-  await until(async()=>JSON.stringify(await chips('bar:1:center'))==='["agent-name"]');
-  assert.deepEqual(await chips('bar:1:center'),['agent-name']);
+  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await pop.locator('.cd-add-control[data-control="agent-details"]').waitFor();
+  await pop.locator('.cd-add-control[data-control="agent-details"]').click();
+  await until(async()=>JSON.stringify(await chips('bar:1:center'))==='["agent-details"]');
+  assert.deepEqual(await chips('bar:1:center'),['agent-details']);
   await save();
-  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-name'],right:['session-title']});
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-details'],right:['session-title']});
   await openPart('Header');
   await content('.cd-host .chat-panel-head');
   // Share, Request help and People can be moved but not taken out.
@@ -374,10 +390,19 @@ try{
   await dragTo('session-title','bar:1:left');
   assert.equal(await page.locator('.cd-chip-ghost').count(),0);
   assert.deepEqual([await chips('bar:1:left'),await chips('bar:1:right')],[['session-title'],[]],'a dragged control moves to the cell it is dropped on');
-  await dragTo('agent-name','bar:1:left','session-title');
-  assert.deepEqual(await chips('bar:1:left'),['agent-name','session-title'],'a drop before a control goes in front of it');
+  await dragTo('agent-details','bar:1:left','session-title');
+  assert.deepEqual(await chips('bar:1:left'),['agent-details','session-title'],'a drop before a control goes in front of it');
   await save();
-  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-details','session-title'],center:[],right:[]});
+  // The layouts and the two boxes stand on one row, inside the page, on a narrow phone too.
+  const size=page.viewportSize();
+  for(const width of touch?[320,360,412]:[size.width]){
+   await page.setViewportSize({width,height:size.height});
+   const tops=await page.locator('.cd-tops').evaluate(row=>{const at=row.getBoundingClientRect(),parts=[...row.querySelectorAll('.cd-view,.cd-screen-tick')].map(one=>one.getBoundingClientRect());
+    return {fits:parts.every(one=>one.left>=at.left-1&&one.right<=at.right+1),row:parts.every(one=>one.top<parts[0].bottom&&one.bottom>parts[0].top),apart:parts.every((one,i)=>!i||one.left>=parts[i-1].right-1)};});
+   assert.deepEqual(tops,{fits:true,row:true,apart:true},'one row at '+width);
+  }
+  await page.setViewportSize(size);
   // The Widget layout keeps the three buttons too.
   await page.locator('.cd-view[data-view="widget"]').click();
   await openPart('Header');

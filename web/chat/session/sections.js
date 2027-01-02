@@ -20,6 +20,7 @@ export const BOTTOM_SECTIONS = ['working', 'waiting', 'settled', 'archived'];
 export const DEFAULT_OPEN_SECTIONS = ['needs_input', 'open'];
 /** Flags that put an idle session in Needs input; a live waiting_approval run does too. */
 const NEEDS_INPUT_FLAGS = ['needs_input', 'error', 'failed', 'incomplete'];
+const MODES = ['section', 'list'];
 const MODE_KEY = 'v3:sessions-mode';
 const OPEN_KEY = 'v3:sessions-open-sections';
 
@@ -51,13 +52,44 @@ export function sessionSection(item) {
   return 'open';
 }
 
-/** The saved list mode: 'section' by default, 'list' when chosen. */
-export function readMode() {
+/** The views a list offers, as `views` in chat-sessions.json says ({first, shown}): the ones shown, and the one it opens in. */
+export function viewsOf(views) {
+  const shown = MODES.includes(views?.shown) ? [views.shown] : MODES.slice();
+  return { shown, first: shown.length === 1 ? shown[0] : views?.first === 'list' ? 'list' : 'section' };
+}
+
+/** The view to draw: the only one `views` shows, else the one the person chose last, else the one it opens in ('section' when nothing says). */
+export function readMode(views) {
+  const { shown, first } = viewsOf(views);
+  if (shown.length === 1) return first;
   try {
-    return globalThis.localStorage?.getItem(MODE_KEY) === 'list' ? 'list' : 'section';
+    const saved = globalThis.localStorage?.getItem(MODE_KEY);
+    return MODES.includes(saved) ? saved : first;
   } catch {
-    return 'section';
+    return first;
   }
+}
+
+/** Draws the button that switches the view: the current one's icon, and what a press does. */
+export function paintModeButton(button, mode) {
+  const section = mode === 'section';
+  button.innerHTML = icon(section ? 'sections' : 'list', 18);
+  button.title = section ? 'Section view — switch to list view' : 'List view — switch to section view';
+  button.setAttribute('aria-label', button.title);
+  button.setAttribute('aria-pressed', String(section));
+}
+
+/** A section's heading in the shelf; `count` null while it isn't known. */
+export function sectionHead(key, count, open) {
+  const head = document.createElement('button');
+  head.type = 'button';
+  head.className = 'chat-shelf-section-head';
+  head.dataset.section = key;
+  head.dataset.place = 'section:' + key;
+  head.setAttribute('aria-expanded', String(open));
+  head.setAttribute('aria-label', SECTION_LABELS[key] + (count === null ? '' : ', ' + count + ' session' + (count === 1 ? '' : 's')));
+  head.innerHTML = '<span class="chat-shelf-section-name">' + SECTION_LABELS[key] + '</span><span class="chat-shelf-section-count">' + (count ?? '…') + '</span>';
+  return head;
 }
 
 /** Saves the list mode and tells the other session surfaces (the shelf, header bar and page). */

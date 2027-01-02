@@ -36,7 +36,7 @@ import { agentAvatarElement } from '../../components/agent-avatar/agent-avatar.j
 import { leaveChat } from '../sharing/leave-chat.js';
 import { createBlock, fillBlock, isLive, liveRingHTML, setFlagCatalog, tickTimes } from '../controls/session-dropdown/row.js';
 import { changeSection, sectionActions, sectionChange } from './section-changes.js';
-import { SECTION_KEYS, SECTION_LABELS, canMark, goToSection, isArchived, isMainChat, keepHeaderInView, layoutStickySections, markButton, readMode, readOpenSections, sessionSection, toggleOpenSection, writeMode } from './sections.js';
+import { SECTION_KEYS, canMark, goToSection, isArchived, isMainChat, keepHeaderInView, layoutStickySections, markButton, paintModeButton, readMode, readOpenSections, sectionHead, sessionSection, toggleOpenSection, viewsOf, writeMode } from './sections.js';
 
 // The agent avatar and its Main Chat and live-run treatments come from the session list styles.
 const STYLES = ['row.css', 'session-list.css', 'menu.css'].map((name) => `/web/chat/controls/session-dropdown/${name}`)
@@ -72,7 +72,7 @@ const agentList = (body) => (Array.isArray(body) ? body : body.agents || [])
 const drawnGroups = (mode) => (mode === 'section' ? ['main', ...readOpenSections()] : ['list']);
 
 /** Fetches ahead what the shelf opens on: its styles, the agents and the first rows. */
-export async function prefetchShelf({ agentId, request = api, agents = null, profile }) {
+export async function prefetchShelf({ agentId, request = api, agents = null, profile, views = null }) {
   addShelfStyles();
   if (agents) {
     await loadSidebar();
@@ -80,7 +80,7 @@ export async function prefetchShelf({ agentId, request = api, agents = null, pro
     if (!lastRoster) { lastRoster = agentList(await agents()); sidebar?.meetAgents(lastRoster); }
   }
   const scope = agents ? { without: hiddenAgents(savedAgents()) } : { agent: agentId };
-  if (!keptGroups(request, scope)) keepGroups(request, scope, await readGroups(request, scope, drawnGroups(readMode()), { profile }));
+  if (!keptGroups(request, scope)) keepGroups(request, scope, await readGroups(request, scope, drawnGroups(readMode(views)), { profile }));
 }
 
 /** Adds the session list stylesheets the shelf's rows use, once per page. */
@@ -148,9 +148,10 @@ export function closeShelf() {
  * surface. Without it (the embed widget), the shelf lists `agentId`'s sessions and a session starts
  * for that agent directly. `container` (the corner chat's window panel) holds the shelf inside that
  * window instead of over the whole page. `profile` is the layout the rows' menu and swipe buttons follow (the
- * app's desktop or mobile one when left out).
+ * app's desktop or mobile one when left out). `views` is the chat's `views` of chat-sessions.json: which
+ * view opens first, and whether only one shows, which leaves the switch out.
  */
-export function openShelf({ agentId, current, select, trigger, request = api, agents = null, startAgent = null, agentMeta = null, container = null, profile }) {
+export function openShelf({ agentId, current, select, trigger, request = api, agents = null, startAgent = null, agentMeta = null, container = null, profile, views = null }) {
   if (open) return;
   addShelfStyles();
   const supportsFilter = typeof agents === 'function';
@@ -236,19 +237,14 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     if (several && !filterButton.isConnected) title.replaceChildren(filterButton);
     else if (!several) title.textContent = 'Sessions';
   }
-  // Section mode by default; the button shows the current mode's icon and switches to the other.
-  let mode = readMode();
+  // Section mode by default; the button shows the current mode's icon and switches to the other. It is not there
+  // where the agent shows one view only.
+  const switches = viewsOf(views).shown.length > 1;
+  let mode = readMode(views);
   const modeButton = document.createElement('button');
   modeButton.type = 'button';
   modeButton.className = 'chat-shelf-btn chat-shelf-mode';
-  function syncModeButton() {
-    const section = mode === 'section';
-    modeButton.innerHTML = icon(section ? 'sections' : 'list', 18);
-    modeButton.title = section ? 'Section view — switch to list view' : 'List view — switch to section view';
-    modeButton.setAttribute('aria-label', modeButton.title);
-    modeButton.setAttribute('aria-pressed', String(section));
-  }
-  syncModeButton();
+  paintModeButton(modeButton, mode);
   syncHead();
   const fresh = document.createElement('button');
   fresh.type = 'button';
@@ -262,7 +258,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   close.title = 'Close';
   close.setAttribute('aria-label', 'Close');
   close.innerHTML = icon('chevron', 18);
-  head.append(title, modeButton, fresh, close);
+  head.append(title, ...(switches ? [modeButton] : []), fresh, close);
 
   const list = document.createElement('div');
   list.className = 'chat-shelf-list';
@@ -675,9 +671,9 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
   modeButton.addEventListener('click', () => writeMode(mode === 'section' ? 'list' : 'section'));
   // The other view is drawn at once from the rows already read, from its top.
   window.addEventListener('v3:sessions-mode-changed', (event) => {
-    if (event.detail?.mode === mode) return;
+    if (!switches || event.detail?.mode === mode) return;
     mode = event.detail?.mode === 'list' ? 'list' : 'section';
-    syncModeButton();
+    paintModeButton(modeButton, mode);
     closeAllSwipes();
     draw({ top: true });
     if (shownKeys().some((key) => !groups[key]?.rows)) void load();
@@ -822,6 +818,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     rowSelector: '.chat-shelf-row',
     itemFor: (row) => findItem(row.dataset.id),
     orderFor: (item) => controls[item.agent_id]?.menu || null,
+    modeFor: () => mode,
     actionsFor: (item, row) => ({
       pin: () => mutate(item, 'patch', { pinned: !item.pinned }),
       rename: () => rename(item, row),
@@ -942,14 +939,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
     const { count, partial, next } = groups[key];
     // Not known until the server answers: the rows not read yet may be of agents now left out.
     const unsure = partial && next !== null;
-    const head = document.createElement('button');
-    head.type = 'button';
-    head.className = 'chat-shelf-section-head';
-    head.dataset.section = key;
-    head.dataset.place = 'section:' + key;
-    head.setAttribute('aria-expanded', String(isOpen(key)));
-    head.setAttribute('aria-label', SECTION_LABELS[key] + (unsure ? '' : ', ' + count + ' session' + (count === 1 ? '' : 's')));
-    head.innerHTML = '<span class="chat-shelf-section-name">' + SECTION_LABELS[key] + '</span><span class="chat-shelf-section-count">' + (unsure ? '…' : count) + '</span>';
+    const head = sectionHead(key, unsure ? null : count, isOpen(key));
     head.addEventListener('click', () => toggleSection(key, head));
     return head;
   }
@@ -995,7 +985,7 @@ export function openShelf({ agentId, current, select, trigger, request = api, ag
       status.textContent = !Object.keys(groups).length ? 'Loading sessions…'
         : agentFilter !== null ? 'No sessions for this agent yet.'
           : severalAgents() && labelNow() === 'No Agents' ? 'No agent is ticked. Open the list above to choose whose sessions show.'
-            : mode === 'list' && (groups.settled?.count || groups.archived?.count) ? 'No active sessions. Settled and archived ones are in the section view.'
+            : mode === 'list' && (groups.settled?.count || groups.archived?.count) ? 'No active sessions.' + (switches ? ' Settled and archived ones are in the section view.' : '')
               : 'No sessions yet.';
       return;
     }

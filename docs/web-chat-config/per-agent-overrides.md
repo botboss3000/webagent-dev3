@@ -37,7 +37,7 @@ component names it owns and which of its keys an agent may override:
 | --- | --- |
 | `chat-footer.json` | `composer` (`surface`, `motion`, `idle`, `compact`, `primary`, `bar_shape`, `divider`, `buttons`), `controls` (`controls`), `chips` (`chips`) |
 | `chat-messages.json` | `bubble.user` (`user`), `bubble.agent` (`agent`, `gap_px`), `gutters` (`gutters`) |
-| `chat-sessions.json` | `sessions` (`menu`, `swipe`) |
+| `chat-sessions.json` | `sessions` (`menu`, `swipe`, `views`) |
 | `chat-header.json` | `header` (`controls`, `rows`, `band`, `divider`, `title`, `buttons`) |
 | `chat-shell.json` | `frame` (`surface`, `surround`), `theme` (`theme`), `appearance` (`appearance`) |
 | `chat-widget.json` | `widget.layout` (`layout`, `panel`), `widget.window` (`window`), `widget.launcher` (`launcher`) |

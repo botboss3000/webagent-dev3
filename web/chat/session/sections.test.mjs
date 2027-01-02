@@ -91,6 +91,19 @@ test('mode preference defaults to section, saves list, and announces changes', (
   store.delete('v3:sessions-mode');
 });
 
+test('an agent picks the first view and may leave one out', () => {
+  store.delete('v3:sessions-mode');
+  assert.deepEqual(sections.viewsOf(undefined), { shown: ['section', 'list'], first: 'section' });
+  assert.deepEqual(sections.viewsOf({ first: 'list', shown: 'both' }), { shown: ['section', 'list'], first: 'list' });
+  assert.deepEqual(sections.viewsOf({ first: 'list', shown: 'section' }), { shown: ['section'], first: 'section' });
+  assert.equal(sections.readMode({ first: 'list', shown: 'both' }), 'list', 'until the person picks one');
+  store.set('v3:sessions-mode', 'section');
+  assert.equal(sections.readMode({ first: 'list', shown: 'both' }), 'section', 'their own pick wins');
+  assert.equal(sections.readMode({ first: 'section', shown: 'list' }), 'list', 'where both are there');
+  assert.equal(store.get('v3:sessions-mode'), 'section', 'and is kept');
+  store.delete('v3:sessions-mode');
+});
+
 test('open sections default to Needs input and Open, save in order, and toggle', () => {
   store.delete('v3:sessions-open-sections');
   assert.deepEqual(sections.readOpenSections(), ['needs_input', 'open']);

@@ -508,6 +508,34 @@ pub fn resolve_file(
     }))
 }
 
+/// Most characters of a description the header's line shows, as in `agent-details.js`.
+const LINE_CHARS: usize = 160;
+
+/// The line of `description` that a resolved `chat-header.json` shows on the page: its first line with
+/// words. `None` where the header has no agent's details, has their description off or has a line
+/// of its own in its place.
+pub fn described_line(header: &Value, description: &str) -> Option<String> {
+    let placed = header["rows"].as_array()?.iter().any(|row| {
+        ["left", "center", "right"].iter().any(|cell| {
+            row[*cell]
+                .as_array()
+                .is_some_and(|ids| ids.iter().any(|id| id == "agent-details"))
+        })
+    });
+    let own = &header["controls"]["agent-details"];
+    let replaced = own["subtitle"]
+        .as_str()
+        .is_some_and(|text| !text.trim().is_empty());
+    if !placed || own["description"] == false || replaced {
+        return None;
+    }
+    let line = description
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())?;
+    Some(line.chars().take(LINE_CHARS).collect())
+}
+
 fn pick(document: &Value, keys: &[String]) -> Value {
     Value::Object(
         keys.iter()
@@ -1349,6 +1377,9 @@ fn check_text(path: &str, key: &str, text: &str) -> Check<()> {
         "hover" => &["grow", "lift", "tilt", "none"],
         "entrance" => &["none", "pop", "slide", "fade"],
         "place" => &["above", "beside"],
+        // The session shelf's views (chat-sessions.json `views`).
+        "first" => &["section", "list"],
+        "shown" => &["both", "section", "list"],
         "open_motion" => &[
             "none", "pop", "rise", "bounce", "spin", "unfold", "stamp", "blur", "wipe",
         ],

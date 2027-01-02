@@ -123,10 +123,8 @@
   font-size: 12.5px;
 }
 
-/* The app's own field, in the card's colours. */
+/* The app's own field. */
 .notice-pop-reply {
-  --field-bg: var(--bg-tint);
-  --field-border: var(--border-strong, var(--border));
   display: flex;
   gap: 6px;
   width: 100%;

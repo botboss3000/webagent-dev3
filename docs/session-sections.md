@@ -16,6 +16,12 @@ classification so both lists agree.
   `list` or `section`; the default is `section`. `writeMode()` also dispatches
   `v3:sessions-mode-changed` on `window` so the shelf, header title and Sessions page
   follow a switch made in another place.
+- An agent's `views` (`config/web/chat/chat-sessions.json`, component `sessions`, set in the Chat Designer's
+  Session list) says what its chat's shelf offers: `first` is the view it opens in until the person picks one,
+  and `shown` is `both`, `section` or `list`. With one view the shelf has no toggle and ignores the saved
+  mode, which stays for the other places. `viewsOf(views)` and `readMode(views)` read it; the header's
+  session bar and the row menu follow. Without the section view the shelf lists no settled or archived
+  sessions. The Sessions page always has both.
 - `readOpenSections()` / `writeOpenSections()` / `toggleOpenSection()` use
   `v3:sessions-open-sections` (a JSON array of section keys), defaulting to Needs input
   and Open. The state is per browser, shared by every account and both lists.

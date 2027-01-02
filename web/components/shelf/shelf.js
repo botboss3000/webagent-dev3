@@ -1,7 +1,8 @@
 // Shared slide-in shelf: one panel and its backdrop sliding in from a screen edge inside a
 // container (the page, or the card currently on stage), inheriting that container's clip.
 // Left, right and bottom are implemented; top can be added through `side` and shelf.css.
-// A bottom shelf (a sheet rising from the lower edge) is dragged down to close by its `grip`.
+// A bottom shelf (a sheet rising from the lower edge) is dragged down to close by its `grip`. Its look
+// (fill, round top, shadow, no border) and its handle (`.shelf-grip`) are shelf.css's own.
 
 import { addDrawer } from '../drawer-swipe/drawer-swipe.js';
 import { installMotion } from '../motion/motion.js';

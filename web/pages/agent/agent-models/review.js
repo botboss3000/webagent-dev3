@@ -77,13 +77,13 @@ export function createReview(host, {request, agentId, identity, draft, canEditMo
     onSave: async (on) => {
       edit({enabled: on});
       // Review needs a prompt: open it to be written.
-      if (on && !now.criteria.trim()) { prompt.open(); rows.criteria.editor.focus(); }
+      if (on && !now.criteria.trim()) { prompt.open(); rows.criteria.control.focus(); }
     }});
   const prompt = createOpenRow(list, {id: 'review-prompt', title: 'Acceptance prompt', hint: 'What visitors may write about. Anything else is refused.',
     build: (body) => {
-      rows.criteria = createLongTextRow(createConfigList(body, {plain: true}), {title: 'What to accept and refuse', value: now.criteria, maxLength: 8192, minHeight: 100,
+      rows.criteria = createLongTextRow(createConfigList(body, {plain: true}), {title: 'What to accept and refuse', value: now.criteria, maxLength: 8192, bytes: true, minHeight: 100,
         disabled, hover: false, placeholder: 'Accept questions about clothing, sizes, availability and orders. Reject unrelated requests.', key: 'criteria', form: live('criteria')});
-      rows.criteria.editor.area.dataset.field = 'criteria';
+      rows.criteria.control.dataset.field = 'criteria';
     }});
   createOpenRow(list, {id: 'review-scope', title: 'What gets reviewed', hint: 'Everything a person can send the agent in words.',
     build: (body) => {

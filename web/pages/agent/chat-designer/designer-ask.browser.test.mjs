@@ -162,6 +162,7 @@ try{
    // Opened to the top, the options leave the message box in view above them.
    await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='tall','the options at their tallest');
    await until(async()=>(await page.locator('.cd-composer').boundingBox()).y>=0,'the message box in view above them');
+   await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='folded','the options closed again');
    await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='low','the options low again');
   }
 
@@ -554,14 +555,14 @@ try{
   await ask.locator('.cd-ask-undo').waitFor();
   // The hand edit: the radius option's own field.
   await unfold();
-  const radius=pop.locator('[data-option="bubble.user:user.surface.radius_px"] input').first();
+  const radius=pop.locator('[data-option="bubble.user:user.surface.radius_px"] .cfr-fields input').first();
   await radius.waitFor();
   await radius.fill('21');await radius.press('Enter');
   await ask.locator('.cd-ask-undo').click();
   await ask.locator('.cd-ask-error').waitFor();
   assert.equal(await ask.locator('.cd-ask-error').textContent(),'Undone, except the values you changed since.');
   await unfold();
-  assert.equal(await pop.locator('[data-option="bubble.user:user.surface.radius_px"] input').first().inputValue(),'21','the hand edit stayed');
+  assert.equal(await pop.locator('[data-option="bubble.user:user.surface.radius_px"] .cfr-fields input').first().inputValue(),'21','the hand edit stayed');
 
   // A colour pair laid over "paint nothing" replaces it whole, and Save accepts the result.
   await sendText('No fill');
