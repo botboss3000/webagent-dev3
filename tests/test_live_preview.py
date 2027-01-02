@@ -268,7 +268,8 @@ class PreviewTests(BrokerCase):
         after = json.loads((self.assets / "live-preview/state.json").read_text())
         self.assertEqual(after["views"], state["views"])
         self.assertIsNotNone(self.preview("view")["behind_since"])
-        self.assertIn("helper", self.preview("view")["error"])
+        # It may end before or after the request is written to it: two messages, the same outcome (issue 1053).
+        self.assertRegex(self.preview("view")["error"], "the helper process ended|it could not be started")
         # A new broker goes on serving that copy until its first own one.
         again = live.LivePreview(self.broker, self.assets, self.broker._preview_rows)
         again.publish(time.time())
