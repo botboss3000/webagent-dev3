@@ -164,6 +164,8 @@ class DetectorTests(unittest.TestCase):
         self.assertEqual(sorted(found),["queued_idle:t2","revoked_not_terminal:t3","stage_stalled:t4","wait_other:t1"])
         self.assertEqual(found["wait_other:t1"]["since"],n-301)
         self.assertEqual(self.detect(jobs[1:2],busy=True),{})
+        waits=self.detect([{**jobs[3],"held_by":"job h1 (task t9, completed, still closing out)"}])["stage_stalled:t4"]
+        self.assertEqual(waits["summary"],"Job j4 has waited 15 minutes for the publication step, held by job h1 (task t9, completed, still closing out)")
     def test_installs_are_one_finding_and_ordinary_queueing_is_none(self):
         n=self.N
         job=lambda k,reason:{"job_id":k,"task":k,"status":"queued","waiting_reason":reason,"queued_since":n-1801}

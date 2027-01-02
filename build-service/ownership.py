@@ -1176,8 +1176,9 @@ def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900,p
             add("queued_idle",ident,job.get("queued_since")or now,"Job %s is queued while the broker runs nothing"%job["job_id"],
                 p["queued_idle_seconds"],detail=base,**who)
         elif status=="running"and(job.get("idle_seconds")or 0)>stall_seconds:
-            add("stage_stalled",ident,now-job["idle_seconds"],"Job %s shows no progress in %s for %d minutes"%(
-                job["job_id"],job.get("phase"),job["idle_seconds"]//60),0,detail=base,**who)
+            add("stage_stalled",ident,now-job["idle_seconds"],("Job %s has waited %d minutes for the publication step, held by %s"%(
+                job["job_id"],job["idle_seconds"]//60,job["held_by"])if job.get("held_by")else"Job %s shows no progress in %s for %d minutes"%(
+                job["job_id"],job.get("phase"),job["idle_seconds"]//60)),0,detail=base,**who)
     for entry in found.values():
         if entry["rule"]=="wait_other"and entry["detail"].get("count"):
             entry["summary"]=("%d jobs wait. %s"%(entry["detail"]["count"],entry["summary"]))[:500]

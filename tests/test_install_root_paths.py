@@ -304,6 +304,7 @@ class InstallEffectsTests(unittest.TestCase):
                 raise KeyError(name)
             return account(name, self.accounts[name])
         self.commands, self.owners, self.modes, self.release = [], [], [], None
+        self.copying_fails = False
         for target, name, value in ((lifecycle, "UNIT_ROOT", str(self.units)), (lifecycle, "LIB_ROOT", str(root / "var/lib/webagent")),
                                     (lifecycle, "TOOLS", tools), (lifecycle.pwd, "getpwnam", getpwnam),
                                     (lifecycle.pwd, "getpwuid", lambda uid: account("svc", 2300)), (lifecycle.cfg, "load", self.load),
@@ -329,6 +330,10 @@ class InstallEffectsTests(unittest.TestCase):
     def installer(self, tree=None, merged=None):
         """The running installer stands in: like install.py it writes only the new release folder."""
         service = Path(json.loads(Path(os.environ["WEBAGENT_BUILD_CONFIG"]).read_text())["service_dir"])
+        # #1048: operator commands look their program up in the live config, so it names the new folder only once that is full.
+        self.live_while_copying = Path(json.loads(self.config.read_text())["service_dir"]).name
+        if self.copying_fails:
+            raise ValueError("Installation raced source edit")
         service.mkdir(exist_ok=True)
         source = Path(merged) if merged else self.state / "coordination/trees" / tree / "v3/build-service"
         for item in source.iterdir():
@@ -440,6 +445,22 @@ class InstallEffectsTests(unittest.TestCase):
         history = {str(self.config.parent / "history/*.json"), str(self.config.with_name(self.config.name + ".before-drop-*"))}
         self.assertTrue(history <= kept)
         self.assertFalse(history & {e["path"] for e in effects if e["restored"]})
+
+    def test_the_live_config_names_the_new_folder_only_once_its_files_are_there(self):
+        self.layout()
+        self.install()
+        self.assertEqual(self.live_while_copying, self.RUNNING)
+        self.assertEqual(json.loads(self.config.read_text())["service_dir"], str(self.release))
+        self.assertEqual(os.environ["WEBAGENT_BUILD_CONFIG"], str(self.config))
+        self.assertEqual(list(self.config.parent.glob("*.installing*")), [])
+
+    def test_an_install_that_fails_while_copying_leaves_the_live_config_alone(self):
+        self.layout()
+        before, self.copying_fails = self.config.read_bytes(), True
+        with self.assertRaisesRegex(ValueError, "raced source edit"):
+            self.install()
+        self.assertEqual(self.config.read_bytes(), before)
+        self.assertEqual(list(self.config.parent.glob("*.installing*")), [])
 
     def test_the_production_layout_acls_never_follow_a_link(self):
         self.layout(source_owner="src")

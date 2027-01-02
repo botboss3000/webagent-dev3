@@ -1,5 +1,6 @@
 """Prepare immutable UI candidates concurrently, serializing only admitted publication effects."""
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -88,7 +89,8 @@ class UIPublication:
             raise PermissionError("Publication wait cancelled or authorization expired")
 
     def wait_for(self,job,resource,probe,timeout=None,owner=None,purpose="publication"):
-        """Bound a nonblocking acquisition; never wait while holding host authority."""
+        """Poll a nonblocking acquisition up to timeout (None: wait_timeout; infinite: until it is free, or the job is
+        cancelled or its lease ends); never wait while holding host authority."""
         if getattr(self.broker.lock,"_is_owned",lambda:False)():raise RuntimeError("Publication acquisition while broker authority lock is held")
         timeout=self.wait_timeout if timeout is None else timeout
         started=time.monotonic();since=time.time();last=0.;waiting=False;outcome="failed"
@@ -103,7 +105,7 @@ class UIPublication:
                     with self.broker.lock:
                         self.broker._batch_lease(job)
                         job["phase"]="waiting_publication"
-                        job["publication_wait"]={"resource":resource,"owner":blocker,"purpose":purpose,"reason":"Publication serialization"if resource=="deploy_lock"else"Waiting for a tested release to publish"if resource=="tested_candidate"else"Boot supervisor or publication effect lease", "since":since,"deadline_at":since+timeout,"elapsed_seconds":round(now-started,3),"state":"waiting"}
+                        job["publication_wait"]={"resource":resource,"owner":blocker,"purpose":purpose,"reason":"Publication serialization"if resource=="deploy_lock"else"Waiting for a tested release to publish"if resource=="tested_candidate"else"Boot supervisor or publication effect lease", "since":since,**({"deadline_at":since+timeout}if math.isfinite(timeout)else{}),"elapsed_seconds":round(now-started,3),"state":"waiting"}
                         self.broker._save(job)
                     last=now
                 time.sleep(min(.1,max(0,timeout-(time.monotonic()-started))))
@@ -134,7 +136,11 @@ class UIPublication:
 
         A page release that has not started publishing lets a Rust release that is ready to publish go first
         (12-20: the slot otherwise goes to whichever polls first). It yields only during the first half of its own
-        wait limit, so the rule can never make it time out."""
+        wait limit, so the rule can never make it wait for good.
+
+        The wait itself has no limit (#1059: a docs release gave up after 300 s and stayed paused until somebody resumed
+        it, while the release ahead was only closing out its members). It keeps its place; a cancel, a revoke, the end of its
+        lease or a broker stop ends it. One longer than STALL_SECONDS is reported with its holder (host.idle_seconds)."""
         acquired=False;started=time.monotonic()
         def probe():
             nonlocal acquired
@@ -143,7 +149,7 @@ class UIPublication:
                 return False
             acquired=self.broker.deploy_lock.acquire(blocking=False);return acquired
         try:
-            self.wait_for(job,"deploy_lock",probe,owner=lambda:dict(self.holder)if self.holder else None,purpose=purpose)
+            self.wait_for(job,"deploy_lock",probe,timeout=math.inf,owner=lambda:dict(self.holder)if self.holder else None,purpose=purpose)
             self.cancelled(job)
             self.holder={"job_id":job["job_id"],"thread_id":threading.get_ident(),"since":time.time()}
         except BaseException:

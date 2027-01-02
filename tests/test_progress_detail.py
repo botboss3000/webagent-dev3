@@ -118,6 +118,18 @@ class ProgressDetailTest(unittest.TestCase):
                                            "where": "server", "counts_as_evidence": True})
         self.assertIsInstance(detail["check"]["threads"], int)
 
+    def test_a_publication_wait_names_the_release_that_holds_the_step(self):
+        job = {"job_id": "docs", "operation": "plugin_deploy", "status": "running", "phase": "waiting_publication", "created_at": T,
+               "started_at": T + 5, "publication_wait": {"state": "waiting", "resource": "deploy_lock", "since": T + 100,
+                                                         "owner": {"job_id": "holder", "thread_id": 1, "since": T + 90}}}
+        holder = {"job_id": "holder", "task_id": "other-task", "status": "completed", "phase": "finished"}
+        detail = host.progress_detail(job, {"holder": holder}, {}, T + 800, session_of=lambda task: "Other chat")
+        self.assertEqual(detail["waiting"]["behind"], {"job_id": "holder", "task_id": "other-task", "session": "Other chat",
+                                                       "phase": "finished"})
+        self.assertEqual(host.publication_holder(job, {"holder": holder}), "job holder (task other-task, completed, still closing out)")
+        job["publication_wait"]["state"] = "acquired"
+        self.assertIsNone(host.publication_holder(job, {"holder": holder}))
+
     def test_failed_release_names_its_step_first_error_and_broker_fault_retries(self):
         job = completed_release()
         job.update(status="failed", reason="release compile failed\nerror[E0425]: cannot find value",

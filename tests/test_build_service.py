@@ -3149,11 +3149,19 @@ class PublicationWaitUnitTests(unittest.TestCase):
   def owner():
    self.broker.deploy_lock.acquire();self.pub.holder={"job_id":"known-owner","since":time.time()};held.set();release.wait(3);self.pub.holder=None;self.broker.deploy_lock.release()
   worker=threading.Thread(target=owner);worker.start();self.assertTrue(held.wait(1));self.addCleanup(worker.join,3);self.addCleanup(release.set);return release
- def test_timeout_exposes_owner_and_subsequent_acquisition_succeeds(self):
-  release=self.occupy()
-  with self.assertRaises(fixtures.host.ui_publication_module.PublicationWaitTimeout):self.pub.acquire(self.job)
-  receipt=self.job["publication_wait"];self.assertEqual(receipt["state"],"timed_out");self.assertEqual(receipt["owner"]["job_id"],"known-owner");self.assertGreater(receipt["elapsed_seconds"],.15)
-  release.set();time.sleep(.02);self.pub.acquire(self.job);self.pub.release_locks(None)
+ def test_a_wait_past_the_old_limit_goes_on_and_gets_the_lock_by_itself(self):
+  """#1059: it gave up after wait_timeout and the release stayed paused until somebody resumed it."""
+  import threading
+  release=self.occupy();self.pub.wait_timeout=.05
+  timer=threading.Timer(.4,release.set);timer.start();self.addCleanup(timer.cancel)
+  self.pub.acquire(self.job)
+  shown=[row["publication_wait"]for row in self.saved if row["publication_wait"]["state"]=="waiting"]
+  self.assertEqual(shown[0]["owner"]["job_id"],"known-owner");self.assertNotIn("deadline_at",shown[0])
+  self.assertEqual(self.job["publication_wait"]["state"],"acquired");self.assertGreater(self.job["publication_wait"]["elapsed_seconds"],.3)
+  self.assertNotIn("status",self.job);self.pub.release_locks(None)
+ def test_the_end_of_its_lease_still_ends_a_wait_without_a_limit(self):
+  self.occupy();self.job["lease_until"]=time.time()+.1
+  with self.assertRaisesRegex(PermissionError,"authorization expired"):self.pub.acquire(self.job)
  def test_cancel_waiting_and_release_owner_unchanged(self):
   import threading
   self.occupy();event=threading.Event();self.broker.job_cancellations[self.job["job_id"]]=event
@@ -3198,8 +3206,7 @@ class PublicationWaitUnitTests(unittest.TestCase):
      with fixtures.host.Broker.boot_effect_lease(self.broker,job=self.job):pass
    finally:os.close(held)
  def test_timeout_is_resumable_without_effects(self):
-  self.occupy()
-  self.pub._admit=lambda *args:self.pub.acquire(self.job)
+  self.pub._admit=lambda *args:self.pub.wait_for(self.job,"boot_effect_lease",lambda:False)
   self.assertIsNone(self.pub.admit(self.job,b"source"));self.assertEqual(self.job["status"],"needs_decision");self.assertFalse(self.job.get("effects_started"))
 
 class ServedUiVerificationTests(unittest.TestCase):

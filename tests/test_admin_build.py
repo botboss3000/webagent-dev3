@@ -2864,6 +2864,11 @@ class BuildTests(unittest.TestCase):
                "phase_history": [{"at": now - 2000, "phase": "building_api"}]}
         self.assertEqual(1000, host.idle_seconds(job, now))
         self.assertEqual(0, host.idle_seconds({**job, "resource_waiting": {"state": "waiting", "since": now - 5}}, now))
+        # The publication lock is waited for without a limit, so a wait longer than the stall limit is reported (#1059).
+        wait = {"state": "waiting", "resource": "deploy_lock", "since": now - 600}
+        self.assertEqual(0, host.idle_seconds({**job, "publication_wait": wait}, now))
+        self.assertEqual(1200, host.idle_seconds({**job, "publication_wait": {**wait, "since": now - 1200}}, now))
+        self.assertEqual(0, host.idle_seconds({**job, "publication_wait": {**wait, "resource": "tested_candidate", "since": now - 1200}}, now))
         self.assertEqual(0, host.idle_seconds({**job, "phase_timings": [{"phase": "packaging_api", "started_at": now - 50}]}, now))
         self.broker.jobs[job["job_id"]] = job
         with patch.object(host, "broker_log") as log:

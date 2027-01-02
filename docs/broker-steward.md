@@ -91,7 +91,7 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 | `needs_input` | A session owning a live task ended its turn needing input and has done nothing since | `needs_input_seconds` | 300 (> 5 min) |
 | `approval_waiting` | An `approval_opened` of a live task (or of a session with none) has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` | 600 (> 10 min) |
 | `install_refused` | A tree's last install event is a refusal and its task is live | `install_refused_seconds` | 0 (immediately) |
-| `stage_stalled` | A running job shows no progress for `STALL_SECONDS` (900, the monitor's `stall_watch` rule) | none | 900 s |
+| `stage_stalled` | A running job shows no progress for `STALL_SECONDS` (900, the monitor's `stall_watch` rule), or has waited that long for the publication step; the text then names the release that holds it | none | 900 s |
 | `timer_missed` | A timer's last heartbeat is older than this many periods of its `period_seconds` (else `timer_default_period_seconds`) | `timer_missed_periods` | 2 periods |
 | `provider_error` | A session owning a live task stopped on a provider error and has done nothing since | `provider_error_seconds` | 0 (immediately) |
 | `check_dropped` | A broker restart interrupted a check before any effect, and it is still its open, live task's latest check (nothing reruns it on its own) | `check_dropped_seconds` | 0 (immediately) |

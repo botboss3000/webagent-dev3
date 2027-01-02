@@ -851,15 +851,27 @@ class PublicationAdmissionIntegrationTests(ConcurrentUIEntryTests):
         self.change("after-wait-cancel","ui/probe/b.css","main {}\n","main { color: blue; }\n")
         next_job=self.finish("after-wait-cancel");self.assertEqual(self.wait([next_job])[0]["status"],"completed")
 
+    def test_a_long_wait_for_another_publication_ends_by_itself(self):
+        """#1059: no pause and no decision; the release goes on once the one ahead is done."""
+        self.change("long-publish-wait","ui/probe/a.css","body {}\n","body { color: red; }\n")
+        self.broker.ui_publication.wait_timeout=.08
+        with self.broker.deploy_lock:
+            job=self.finish("long-publish-wait");deadline=time.monotonic()+5
+            while(self.broker.jobs[job].get("publication_wait")or{}).get("resource")!="deploy_lock"and time.monotonic()<deadline:time.sleep(.01)
+            time.sleep(.5);self.assertEqual(self.broker.jobs[job]["status"],"running")
+        self.assertEqual(self.wait([job])[0]["status"],"completed")
+
     def test_bounded_wait_resumes_same_durable_job(self):
         self.change("resume-publish-wait","ui/probe/a.css","body {}\n","body { color: red; }\n")
-        ready=threading.Event();go=threading.Event();normal=self.runner.validate_selected_tests
-        def tests(*args):ready.set();go.wait(3);return normal(*args)
-        self.runner.validate_selected_tests=tests;self.broker.ui_publication.wait_timeout=.08
-        job=self.finish("resume-publish-wait");self.assertTrue(ready.wait(2))
-        with self.broker.deploy_lock:
-            go.set();row=self.wait([job])[0];self.assertEqual(row["status"],"needs_decision");self.assertFalse(self.broker.jobs[job].get("effects_started"))
-        self.runner.validate_selected_tests=normal
+        import contextlib
+        publication=self.broker.ui_publication;publication.wait_timeout=.08
+        @contextlib.contextmanager
+        def busy(job=None):
+            publication.wait_for(job,"boot_effect_lease",lambda:False);yield
+        with patch.object(self.broker,"boot_effect_lease",busy):
+            job=self.finish("resume-publish-wait")
+            row=self.wait([job])[0];self.assertEqual(row["status"],"needs_decision");self.assertFalse(self.broker.jobs[job].get("effects_started"))
+        publication.wait_timeout=300.
         report=self.call("build_work",{"action":"preflight","task_id":"resume-publish-wait"})["synchronization"]
         self.call("build_work",{"action":"decide","task_id":"resume-publish-wait","sync_decision":"proceed","expected_sync_digest":report["digest"]})
         self.assertEqual(self.wait([job])[0]["status"],"completed")

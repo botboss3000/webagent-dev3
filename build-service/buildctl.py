@@ -741,11 +741,13 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
             return DECISION_EXIT
         if merge_wait:
             pause(POLL_SECONDS);continue
+        behind = ((progress.get("detail") or {}).get("waiting") or {}).get("behind") or {}
+        held = f"; waiting for {behind.get('task_id') or 'job'} ({behind['job_id']}, {behind.get('phase')})" if behind.get("job_id") else ""
         for stage in progress.get("running_stages", []):
             name, seconds = stage["stage"], stage.get("seconds") or 0
             if stage["stage"] == progress.get("stage") and (progress.get("idle_seconds") or 0) > STALL_SECONDS and name not in stalled:
                 stalled.append(name)
-                print(f"no progress for {progress.get('idle_seconds')}s in {stage.get('id')} {name} at {minutes(seconds)}")
+                print(f"no progress for {progress.get('idle_seconds')}s in {stage.get('id')} {name} at {minutes(seconds)}{held}")
                 save(current);show(progress);return DECISION_EXIT
         # A job that is only queued never wakes, however long it waits (user, 12-27): its session hears when the
         # job leaves the queue or needs it. A stuck queue is the Broker Steward's and the Dashboard's to report.
@@ -753,7 +755,7 @@ def monitor(task_id=None, job_id=None, request=call, pause=time.sleep, clock=tim
         if status == "running" and not progress.get("running_stages") and idle > STALL_SECONDS and "between stages" not in stalled:
             # No command running and nothing reported: the runner never started its next step.
             stalled.append("between stages")
-            print(f"no command or progress for {idle}s after {progress.get('stage')}")
+            print(f"no command or progress for {idle}s after {progress.get('stage')}{held}")
             save(current);show(progress);return DECISION_EXIT
         pause(POLL_SECONDS)
 

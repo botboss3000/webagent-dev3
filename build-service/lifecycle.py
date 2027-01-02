@@ -1519,17 +1519,20 @@ def install(args):
   archived=history/(hashlib.sha256(previous).hexdigest()+".json")
   if not archived.exists():atomic(archived,json.loads(previous))
   atomic(config_path.with_name("build-service.previous.json"),json.loads(previous))
- atomic(config_path,value);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path);os.environ["WEBAGENT_BUILD_MODULE_ROOT"]=str(source)
+ # The installer reads its target from a config of its own. The live one names the new release folder only once every
+ # file is in it: each operator command looks the folder up there and runs from it at once (#1048: a monitor started in
+ # the 5 s of copying ended on a missing scheduler-defaults.json, and its session took that for a failed check).
+ installing=config_path.with_name(config_path.name+".installing")
+ atomic(installing,value);os.environ["WEBAGENT_BUILD_CONFIG"]=str(installing);os.environ["WEBAGENT_BUILD_MODULE_ROOT"]=str(source)
  try:
   installer=staged_installer(source,staged_dir/"v3/build-service") if staged else module("reviewed_service_installer",installation_entry(source))
   if staged:installer.install(args.install_tree,staged=str(reviewed))
   elif merged is None:installer.install(args.install_tree)
   elif "merged" in __import__("inspect").signature(installer.install).parameters:installer.install(args.install_tree,merged=str(merged))
   else:raise RuntimeError("The running installer cannot install a merged copy; install a tree that carries the holder's change")
- except BaseException:
-  if previous:atomic(config_path,json.loads(previous))
-  else:config_path.unlink(missing_ok=True)
-  raise
+ finally:
+  installing.unlink(missing_ok=True);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path)
+ atomic(config_path,value)
  # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
  if args.install_tree:
   try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None,stacked,running_before)
@@ -1575,6 +1578,7 @@ def install_effects(value,config_path):
  # hundreds of files and a revert never deletes later receipts (12-23, Night R, B2-1).
  kept=[(config.parent/"history/*.json","each config this install replaced, named by its sha256"),
   (config.with_name(config.name+".before-drop-*"),"dated copy when the install drops retired keys"),
+  (config.with_name(config.name+".installing"),"the installer's own config while it copies, removed when it ends"),
   (state/INSTALL_QUEUE,"install queue"),(state/"coordination/events-spool/*.json","steward events"),
   (units/(nightly+"-docs-review.*"),"retired nightly unit, removed when an earlier install left one"),
   (install_root/"merged","stacked copies folder (0755)"),(install_root/"merged/*","a tree's stacked copy"),

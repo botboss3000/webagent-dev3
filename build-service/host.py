@@ -6403,9 +6403,13 @@ STALL_SECONDS = 900  # buildctl monitor's stall threshold
 def idle_seconds(job, now):
     """Seconds since a running job last showed activity: command output, progress or heartbeat, a phase
     change, or a host step ending. Between commands this keeps counting, so a runner that never issues
-    its next command reads as stalled; declared waits and running host steps read 0."""
+    its next command reads as stalled; declared waits and running host steps read 0. The wait for the publication lock
+    has no limit of its own (UIPublication.acquire), so past STALL_SECONDS it reads as stalled too, for as long as it lasts."""
     if job.get("status") != "running" or scheduler_module.merge_quiet(job):
         return 0
+    wait = job.get("publication_wait") or {}
+    if wait.get("state") == "waiting" and wait.get("resource") == "deploy_lock" and now - (wait.get("since") or now) > STALL_SECONDS:
+        return round(now - wait["since"])
     if any((job.get(key) or {}).get("state") == "waiting" for key in ("resource_waiting", "publication_wait", "review_wait")):
         return 0
     timings = job.get("phase_timings") or []
@@ -6417,6 +6421,20 @@ def idle_seconds(job, now):
                [e.get("at") or 0 for e in job.get("phase_history") or []] +
                [(t.get("started_at") or 0) + (t.get("seconds") or 0) for t in timings])
     return round(max(0, now - last)) if last else 0
+
+
+def publication_holder(job, jobs):
+    """In words, what a job that waits for the publication lock waits behind; None when it does not wait for it."""
+    wait = job.get("publication_wait") or {}
+    if wait.get("state") != "waiting" or wait.get("resource") != "deploy_lock":
+        return None
+    key = (wait.get("owner") or {}).get("job_id")
+    held = jobs.get(key)
+    if not held:
+        return "job " + key if key else "a broker step that is no release"
+    return "job %s (%s, %s)" % (key, "task " + held["task_id"] if held.get("task_id") else held.get("operation"),
+                                "in " + str(held.get("phase")) if held.get("status") == "running"
+                                else str(held.get("status")) + ", still closing out")
 
 
 # Progress detail (Builds page card, buildctl): every recipe-level step of a job as its own row,
@@ -6642,7 +6660,10 @@ def progress_detail(job, jobs, plans, now, session_of=lambda task_id: None, clea
             wait = job.get(key) or {}
             if wait.get("state") != "waiting":
                 continue
-            owner = (wait.get("owners") or [{}])[0]
+            owner = (wait.get("owners") or [wait.get("owner") or {}])[0]
+            if kind == "publication" and owner.get("job_id"):
+                held = jobs.get(owner["job_id"]) or {}
+                owner = {"task_id": held.get("task_id"), "phase": held.get("phase"), **owner}
             label = ("Waiting for " + str(wait.get("resource") or "a shared resource") + " ("
                      + str(wait.get("reason") or "busy").replace("_", " ") + ")") if kind == "resource" else "Waiting for " + kind
             waiting = {"kind": kind, "label": label,
@@ -7380,7 +7401,8 @@ class Broker:
                 "session_id":owner.get("session_id")or job.get("workspace"),"status":job.get("status"),"phase":job.get("phase"),
                 "waiting_reason":job.get("waiting_reason"),"queued_since":job.get("queued_at")or job.get("created_at"),
                 "revoked":bool(job.get("revoked")),"revoked_at":job.get("revoked_at")or job.get("status_updated_at"),
-                "revoke_reason":job.get("revoke_reason"),"idle_seconds":idle_seconds(job,now),"operation":job.get("operation"),
+                "revoke_reason":job.get("revoke_reason"),"idle_seconds":idle_seconds(job,now),"held_by":publication_holder(job,self.jobs),
+                "operation":job.get("operation"),
                 "finished_at":job.get("finished_at")or job.get("status_updated_at"),"inputs_sha256":job.get("inputs_sha256")}
 
     # Taken before Broker.lock and never while holding it: its two callers, the minute tick and steward_event, hold no lock, and
@@ -15379,13 +15401,15 @@ class Broker:
             self._save(member)
         return []
 
-    def _merge_close(self, members):
-        """Per-member closeout in queue order: each commits only its own paths and releases its own claims."""
+    def _merge_close(self, members, publishing=False):
+        """Per-member closeout in queue order: each commits only its own paths and releases its own claims.
+        publishing: the caller holds the publication lock, so each member's draft re-merge waits for its release
+        (#1059: run inside it, 80 to 96 s per member, three members held the next release 288 s)."""
         for member in members:
             if self.stopping:
                 return  # the next start finishes the rest (unfinished_closeouts)
             if self._closes_itself(member):
-                self._rebuild_closeout(member)
+                (self._closeout_in_publication if publishing else self._rebuild_closeout)(member)
 
     def _merge_clear(self):
         """Queued releases of a failed merged build that are not to blame may merge with anyone again (12-23: two of six
@@ -16652,11 +16676,15 @@ class Broker:
 
     def _after_publication_work(self, job, retried=False):
         """A closeout's deferred draft re-merge, run once the publication lock is free (from _run: once the job
-        left the build slot); its seconds go on the job as after_publication_seconds. Never raises.
+        left the build slot), for a merged build one per member; its seconds go on the job as after_publication_seconds. Never raises.
         A completed release then has older failed closeouts tried again, on a thread of their own. A retried closeout
         re-merges onto what is live now: its own release may be older than the one the drafts already stand on."""
         try:
             self._remerge_pending(job, retried)
+            for member in job.get("merge_members") or ():
+                # Onto what is live now: the next release may have published during the members before this one.
+                if member in self.jobs:
+                    self._remerge_pending(self.jobs[member], True)
         finally:
             if not retried and self._closes_itself(job) and not self.stopping:
                 retry = threading.Thread(target=self.retry_closeouts, args=({job["job_id"], *(job.get("merge_members") or ()), *(job.get("batch_members") or ())},),
@@ -26479,7 +26507,7 @@ class Broker:
                         closing = self._merge_settle(job)
                         job["merge_settled"] = not self._merge_waiting(job)
                         self._save(job)
-                    self._merge_close(closing)
+                    self._merge_close(closing, publishing=True)
                 except Exception as error:  # noqa: BLE001 - the deployed group stays as it ended
                     broker_log("merged build " + job["job_id"][:8] + " member settle deferred: " + type(error).__name__
                                + ": " + scrub(str(error), self.runner.secrets)[:200])

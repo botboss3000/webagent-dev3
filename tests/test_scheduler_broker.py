@@ -785,6 +785,19 @@ class SchedulerBrokerTests(unittest.TestCase):
             self.assertEqual(merged,[]);self.assertEqual(self.broker.jobs[job_id]["rebuild_closeout"]["status"],"complete")
             self.broker._after_publication_work(self.broker.jobs[job_id]);self.assertEqual(merged,[job_id])
             self.broker._after_publication_work(self.broker.jobs[job_id]);self.assertEqual(merged,[job_id])  # once
+    def test_a_merged_builds_closeouts_re_merge_drafts_after_the_publication_lock(self):
+        """#1059: each member's re-merge ran inside the lock (80 to 96 s each), so three members held the next release 288 s."""
+        merged=[];group={"job_id":"group","status":"completed","operation":"build_deploy"}
+        self.broker._close_group=lambda job:(group.update(merge_members=[job["job_id"]]),self.broker._merge_close([job],publishing=True))
+        with patch.object(self.broker,"_remerge_open_drafts",lambda job,item,live:merged.append((job["job_id"],live))), \
+                patch.object(self.broker,"retry_closeouts"):
+            self.closeout("merged-closeout-task",closer="_close_group")
+            (member,)=group["merge_members"]
+            self.assertEqual(merged,[]);self.assertEqual(self.broker.jobs[member]["rebuild_closeout"]["status"],"complete")
+            with patch.object(self.broker,"_current_release_blob",lambda:b"live now"):
+                self.broker._after_publication_work(group);self.assertEqual(merged,[(member,b"live now")])
+                self.broker._after_publication_work(group);self.assertEqual(len(merged),1)  # once
+        self.assertIn("after_publication_seconds",self.broker.jobs[member])
     def test_a_closeout_outside_the_publication_lock_re_merges_at_once(self):
         merged=[]
         with patch.object(self.broker,"_remerge_open_drafts",lambda job,item,live:merged.append(job["job_id"])):

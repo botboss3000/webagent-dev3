@@ -1020,7 +1020,8 @@ broker-only change to build_deploy and its plugin compile. The sidekick program
 (`sidekick.py`) ships with the broker and is in this lane too (12-20: a sidekick-only change
 went to build_deploy). Any other release touching
 build-service/ records broker_install.required, and a host_service_deploy
-records the installed service_dir. The local operator and administrator sessions
+records the installed service_dir. The live config names a new release folder only once every file is in it: while it
+copies, the installer reads its target from `build-service.json.installing` beside it (#1048). The local operator and administrator sessions
 both use this lane: once a Host Admin `broker_install` has installed a task's tree,
 the same task's `finish` publishes it as host_service_deploy (commit and claim
 release included), so the next install is not refused as stale. The installed
@@ -5006,7 +5007,11 @@ Host Admin update has not asked yet, so its draft can still change; it is then r
 anything is held or drained. A closeout that runs
 inside the publication lock (`_closeout_in_publication`) commits and frees its claims there and
 leaves the re-merge to `_after_publication_work`, called once the lock is released (12-20: the
-re-merge held the slot about 129 s of a 192 s wait). The snapshots, merges and the merged tree
+re-merge held the slot about 129 s of a 192 s wait). The members of a merged build do the same
+(`_merge_close`), each re-merging onto what is live by then (#1059). A release waits for that lock without a limit and
+goes on by itself when it is free; the wait ends early only with a cancel, a revoke, its lease or a broker stop. The
+Builds page names the release it waits for, and past 15 minutes (`STALL_SECONDS`) the monitor and the
+Steward's `stage_stalled` report it with that holder. The snapshots, merges and the merged tree
 (`_stage_draft_base`, built beside the draft) all run outside the broker lock; each draft is then
 re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no order, no
 install under way, no queued or running release, still the bytes merged; then two renames). A finish, which snapshots and seals
