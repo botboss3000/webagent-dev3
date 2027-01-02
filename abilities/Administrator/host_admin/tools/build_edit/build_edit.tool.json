@@ -55,7 +55,7 @@
     "required": ["action"],
     "additionalProperties": false
   },
-  "usage_hint": "begin takes broker_id new, label and summary; file_edit and file_write then continue that task. A field the action does not take is ignored with a one-line warning.",
+  "usage_hint": "begin takes broker_id new, label and summary; file_edit and file_write then continue that task. A field the action does not take is ignored with a one-line warning. abandon, check, finish, reopen and cancel are actions of build_release.",
   "hints": {
     "actions": {
       "begin": "begin takes broker_id new, label (unique lowercase hyphenated slug) and summary (one sentence; it becomes the release note), optional paths. Optional on: the Broker ID of another open or handed-in task (its release queued, running, parked or waiting for a decision) whose unreleased draft this task builds on (one level; its release then waits for that task's). Optional alternative_of with version: this task is one of several versions the user asked for; the same alternative_of text (what they are versions of) on each version's task, and a short version label such as B. It never builds or deploys.",
