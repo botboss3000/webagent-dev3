@@ -1,6 +1,6 @@
 """Portable configuration and persistent build admission contract."""
 import hashlib
-import importlib.util,os,stat,tempfile,time,types,unittest,uuid,json
+import importlib.util,os,stat,tempfile,threading,time,types,unittest,uuid,json
 from pathlib import Path
 from unittest.mock import MagicMock,patch
 import test_admin_build as fixtures
@@ -5195,3 +5195,48 @@ class WorkerContainerTests(unittest.TestCase):
         self.assertEqual((status["status"],status["restored"]),("failed",True))
         self.assertIn(("rename",W+"-pre-build-"+"j"*36,W),calls)
         self.assertEqual(fixtures.host.capacity_role("/"+W),"worker")
+    def taken_back(self,lost=False,external=True):
+        """A release moves the worker onto its image and is then taken back; `lost`: the earlier worker cannot be started."""
+        H=fixtures.host;W,job_id=H.WORKER,"j"*36;old,new="sha256:"+"1"*64,"sha256:"+"2"*64;live={"image":new,"external":True}
+        boxes={W:{"Id":"old","Image":old,"State":{"Status":"running","Running":True}}}
+        with tempfile.TemporaryDirectory() as folder:
+            def state(name,value):boxes[name]["State"]={"Status":value,"Running":value=="running"}
+            class Runner:
+                secrets=[]
+                def inspect(r,name):
+                    api=self.api(folder,external=live["external"]);api["Image"]=live["image"];return api
+                def inspect_recovery(r,name):return boxes.get(name) or ({"State":{"Status":"running"}} if name in H.TARGETS else None)
+                def create_body(r,body,as_name):
+                    r.free(as_name);boxes[as_name]={"Id":"made "+live["image"][-1],"Image":live["image"]};state(as_name,"created")
+                def free(r,name):
+                    # Docker refuses a name that is taken; this left the worker stopped on 01-01 (job 84eb434a).
+                    if name in boxes:raise RuntimeError("Conflict. The container name is already in use")
+                def stop(r,name,seconds=30):state(name,"exited")
+                def rename(r,name,target):r.free(target);boxes[target]=boxes.pop(name)
+                def start(r,name):
+                    if lost and live["image"]==old and boxes[name]["Id"]=="old":raise RuntimeError("fixture start failure")
+                    state(name,"running")
+                def healthy(r,name,image):return boxes[name]["State"]["Running"] and boxes[name]["Image"]==image
+                def command(r,argv,**kwargs):return ""
+            job={"job_id":job_id,"reason":"a late test failed","status":"running"}
+            def back(job):live.update(image=old,external=external);return {"restored_release_id":"before"}
+            broker=types.SimpleNamespace(runner=Runner(),_save=lambda job:None,lock=threading.RLock(),
+                ui_publication=types.SimpleNamespace(auto_restore_args=lambda job:{"request_id":"r"},auto_restore_backend=back))
+            for name in ("_sync_worker","_restore_worker","_restore_browser","_stopped_containers"):
+                setattr(broker,name,types.MethodType(getattr(H.Broker,name),broker))
+            broker._sync_worker(job);self.assertEqual((job["worker_sync"]["status"],boxes[W]["Image"]),("completed",new))
+            with patch.object(H,"broker_log"):H.Broker._auto_restore(broker,job)
+        return job,boxes,W
+    def test_an_automatic_restore_brings_the_worker_of_the_version_before_back(self):
+        job,boxes,W=self.taken_back()
+        self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("old","running"))
+        self.assertEqual((job["worker_sync"]["status"],job["automatic_rollback"]["status"]),("restored","restored"))
+        self.assertEqual(boxes[W+"-failed-build-"+"j"*36]["Id"],"made 2");self.assertNotIn("not running",job["reason"])
+    def test_an_automatic_restore_makes_a_new_worker_when_the_earlier_one_does_not_start(self):
+        job,boxes,W=self.taken_back(lost=True)
+        self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("made 1","running"))
+        self.assertEqual((job["worker_sync"]["status"],job["automatic_rollback"]["status"]),("completed","restored"))
+    def test_an_automatic_restore_leaves_the_worker_stopped_when_the_api_runs_its_own(self):
+        job,boxes,W=self.taken_back(external=False)
+        self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("old","exited"))
+        self.assertEqual((job["worker_sync"]["status"],job["automatic_rollback"]["status"]),("off","restored"))

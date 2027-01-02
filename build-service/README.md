@@ -2100,11 +2100,13 @@ for a narrower key before anyone trusts one.
 At deployment the browser container moves to the new API image beside the API
 and loop health checks (readiness does not read the browser); it is joined before
 a failed check goes on. An automatic restore puts back the browser container this release moved
-aside, starts it and keeps the release's own one as `-failed-build-<job>` (`browser_sync` `restored`).
+aside, starts it and keeps the release's own one as `-failed-build-<job>` (`browser_sync` `restored`). The worker
+container comes back the same way (`worker_sync` `restored`); if it does not get healthy, a new one is made from the
+restored API's image.
 `automatic_rollback` in the job record is `restored` only when the app's containers then run. With one
 of them stopped it is `incomplete`: the API and loop are back and the release is settled, `not_running` and the
 job's reason name what is down, and `browser_sync` or `worker_sync` says why. The next release that builds
-images replaces a stopped browser container.
+images replaces a stopped browser or worker container.
 
 A `build_deploy` also starts two pieces of work the build does not feed: saving
 the live images for rollback and running the candidate's selected UI fixtures.

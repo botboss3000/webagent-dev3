@@ -52,31 +52,31 @@ class SettingsTests(unittest.TestCase):
                 executor.threading,"Thread",lambda target,args,name,daemon:types.SimpleNamespace(start=lambda:target(*args),is_alive=lambda:False)):
             w.sidekick_watch_return(settings,w.sidekick_state())
         self.assertEqual(asked,["status"]*len(asked));return len(asked)
-    def fail(self,w,error):
+    def end_failed(self,w,error):
         with unittest.mock.patch.object(w,"sidekick_watch_return"):w.sidekick_outcome(SETTINGS,error)
     def test_after_a_lost_connection_the_pause_ends_when_the_sidekick_answers(self):
-        w=worker();self.fail(w,self.lost())
+        w=worker();self.end_failed(w,self.lost())
         with unittest.mock.patch.object(w,"sidekick_watch_return")as watching:self.assertIsNone(w.sidekick({}))
         watching.assert_called_once()  # also after a broker restart
         self.assertEqual(self.returning(w,[(255,b""),(0,b"no json"),(0,b"{}")]),3)
         self.assertEqual(w.sidekick({}),SETTINGS);self.assertEqual(w.sidekick_state()["failures"],1)
         # A second loss soon after is the same one: counted once, and that pause runs its full time.
-        w.sidekick_update_state(lambda v:v.update(returned_at=time.time()-300));self.fail(w,self.lost())
+        w.sidekick_update_state(lambda v:v.update(returned_at=time.time()-300));self.end_failed(w,self.lost())
         self.assertEqual(w.sidekick_state()["failures"],1);self.assertEqual(self.returning(w,[]),0)
         self.assertIsNone(w.sidekick({}))
         # Past the pause it is a new one.
-        w.sidekick_update_state(lambda v:v.update(returned_at=time.time()-4000,counted_at=time.time()-4000,paused_until=0));self.fail(w,self.lost())
+        w.sidekick_update_state(lambda v:v.update(returned_at=time.time()-4000,counted_at=time.time()-4000,paused_until=0));self.end_failed(w,self.lost())
         self.assertEqual(w.sidekick_state()["failures"],2);self.assertEqual(self.returning(w,[(0,b"{}")]),1)
     def test_another_job_that_reports_the_same_loss_late_does_not_lengthen_the_pause(self):
-        w=worker();self.fail(w,self.lost());self.returning(w,[(0,b"{}")]);self.fail(w,self.lost())
+        w=worker();self.end_failed(w,self.lost());self.returning(w,[(0,b"{}")]);self.end_failed(w,self.lost())
         self.assertEqual(w.sidekick_state()["failures"],1);self.assertEqual(self.returning(w,[(0,b"{}")]),1)
         self.assertEqual(w.sidekick({}),SETTINGS)
     def test_any_other_fault_keeps_the_whole_pause(self):
         slow=TimeoutError("fixed build task timeout");silent=TimeoutError("no reply");silent.sidekick_silent=True
         for error,lost in((slow,False),(ValueError("transfer failed"),False),(silent,True),(self.lost(),True)):
-            w=worker();self.fail(w,error);self.assertIs(w.sidekick_state()["lost"],lost,error)
+            w=worker();self.end_failed(w,error);self.assertIs(w.sidekick_state()["lost"],lost,error)
             self.assertEqual(self.returning(w,[(0,b"{}")]),int(lost))
-        w=worker();self.fail(w,self.lost());self.assertEqual(self.returning(w,[],{**SETTINGS,"return_probe_seconds":0}),0)
+        w=worker();self.end_failed(w,self.lost());self.assertEqual(self.returning(w,[],{**SETTINGS,"return_probe_seconds":0}),0)
     def test_a_control_call_without_an_answer_is_a_lost_connection(self):
         w=worker();w.runner.command=unittest.mock.Mock(side_effect=TimeoutError("x"))
         with self.assertRaises(TimeoutError)as seen:w.sidekick_call(SETTINGS,"status")

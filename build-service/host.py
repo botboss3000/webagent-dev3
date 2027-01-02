@@ -13311,7 +13311,8 @@ class Broker:
             self._settings_stamp = stamp
             self.settings_report = {"at": time.time(), "changed": sorted(before), "waiting": waiting, "retry": bool(waiting),
                                     "between_jobs": sorted(self._between_jobs), "restart": plan["restart"],
-                                    "unknown": sorted(set(fresh["scheduler"]) - _config_module.SCHEDULER_KEYS - {"install_drain_seconds"})}
+                                    "unknown": sorted((set(fresh["scheduler"]) | set(_config_module.newer_group_keys(fresh["scheduler"])))
+                                                      - _config_module.SCHEDULER_KEYS - {"install_drain_seconds"})}
         with self.lock:
             self._adopt_between_jobs()
         return dict(self.settings_report)
@@ -26792,6 +26793,34 @@ class Broker:
         except Exception as error:  # noqa: BLE001 - recorded; the app itself is already back
             job["browser_sync"] = {"status": "failed", "reason": scrub(str(error), runner.secrets)[:300], "restored": False}
 
+    def _restore_worker(self, job):
+        """Undo this release's `_sync_worker`, as `_restore_browser` does for the browser: the worker container it moved
+        aside gets its name back and runs, when the API now live uses it. True when it is back and healthy; else
+        `_sync_worker` decides, and its backup name is free again. Never raises."""
+        runner = self.runner
+        if not hasattr(runner, "inspect_recovery"):
+            return False
+        backup, failed = WORKER + "-pre-build-" + job["job_id"], WORKER + "-failed-build-" + job["job_id"]
+        try:
+            worker = runner.inspect_recovery(backup)
+            if worker is None:
+                return False
+            if runner.inspect_recovery(WORKER) is not None:
+                runner.stop(WORKER, 15)
+                runner.rename(WORKER, failed)
+            runner.rename(backup, WORKER)
+            api = runner.inspect(TARGETS[0])
+            if worker["Image"] != api["Image"] or "V3_EXTERNAL_WORKER=1" not in (api.get("Config", {}).get("Env") or []):
+                return False
+            runner.start(WORKER)
+            if not runner.healthy(WORKER, worker["Image"]):
+                return False
+            job["worker_sync"] = {"status": "restored", "image": worker["Image"]}
+            return True
+        except Exception as error:  # noqa: BLE001 - the app itself is already back; _sync_worker tries next
+            broker_log("worker container not restored: " + scrub(str(error), runner.secrets)[:300])
+            return False
+
     def _stopped_containers(self, job):
         """The app's containers that should run and don't, or can't be read. One that does not exist is not
         counted, nor the worker while the API runs its own."""
@@ -26820,7 +26849,8 @@ class Broker:
                 result = self.ui_publication.auto_restore_backend(job)
                 outcome = {"status": "restored", "restored_release_id": result.get("restored_release_id")}
                 self._restore_browser(job)
-                self._sync_worker(job)
+                if not self._restore_worker(job):
+                    self._sync_worker(job)
                 note = "; the captured predecessor containers were restored automatically and the candidates quarantined"
                 stopped = self._stopped_containers(job)
                 if stopped:

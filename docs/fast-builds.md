@@ -78,13 +78,28 @@ On the sidekick the test programs take 171-279 s, the documentation tests about 
 
 **Expected, not yet measured:** with both changes an ordinary release should usually take 10 to 12 minutes from start to live.
 
+## Rehearsal: a late test fails
+
+Release `84eb434a` carried a test made to fail after six minutes. It was never part of the source.
+
+| Time | What happened |
+|---|---|
+| 0:00 | Build started |
+| 8:37 | Live, with its tests still running; the app did not answer for about 25 s |
+| 12:54 | The test failed, and the broker began to bring the version before back |
+| 13:37 | That version answered again, after about 40 s without an answer |
+
+The source and its history never held the test. One part went wrong: the tool worker container stayed stopped, so tools
+failed for over two minutes until it was started by hand (issue 1054). The broker now brings it back with the rest; that
+part is tested, but not yet seen in a real release.
+
 ## Gaps
 
 - **Under 5 minutes is out of reach** with either build while the top-level program compiles for 165 s or more on mostly one thread.
   The way there is a much smaller top-level program.
 - No full release follows a quick one by itself.
 - A quick release that goes live with the documentation tests last has not been measured.
-- How often a release that went live early is taken back is not known: no trial release was.
+- How often a release that went live early is taken back is not known: so far only the rehearsal below was.
 - Without the sidekick a release may go live early too, as long as its tests can be followed on the server. How much that
   saves is not measured: `ebd3043b`, the one trial without it, waited for every test.
 - The sidekick is on Wi-Fi. A loss during a test run still costs that run; only the time after it is saved.

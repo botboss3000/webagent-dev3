@@ -25,7 +25,7 @@ class BlameTests(unittest.TestCase):
     group_of = qm.QueueMergeTests.group_of
     formed = qm.QueueMergeTests.formed
 
-    def fail(self, group, blob, *tests):
+    def end_failed(self, group, blob, *tests):
         lines = "".join("test %s ... FAILED\n" % t for t in tests) + "\nfailures:\n" + "".join("    %s\n" % t for t in tests)
         self.runner.build = lambda *a: (_ for _ in ()).throw(RuntimeError("running 2 tests\n" + lines
                                                                          + "\ntest result: FAILED. 0 passed; 1 failed"))
@@ -34,7 +34,7 @@ class BlameTests(unittest.TestCase):
     def test_the_member_that_adds_the_failing_test_is_blamed(self):
         # 071f244b: four members, one of them alone added the test that failed; the group was split in halves.
         jobs, group, blob = self.formed((LIB % "a", TEST % ("fresh", "assert!(false);")), (LIB % "c", TEST % ("other", "ok();")))
-        self.fail(group, blob, "tests::fresh")
+        self.end_failed(group, blob, "tests::fresh")
         self.assertEqual("failed", jobs[0]["status"])
         self.assertEqual(["tests::fresh"], jobs[0]["failing_tests"])
         self.assertNotIn(jobs[1]["status"], ("failed", "cancelled"))
@@ -45,7 +45,7 @@ class BlameTests(unittest.TestCase):
             with self.subTest(failing=failing):
                 self.broker.jobs.clear(); self.broker.active_jobs.clear(); self.pool.calls.clear()
                 jobs, group, blob = self.formed((LIB % "a", TEST % ("fresh", "x();")), (LIB % "c", TEST % ("other", "y();")))
-                self.fail(group, blob, *failing)
+                self.end_failed(group, blob, *failing)
                 self.assertFalse(any(j["status"] == "failed" for j in jobs))
                 self.assertEqual({group["job_id"] + ":a", group["job_id"] + ":b"}, {j["merge"]["cohort"] for j in jobs})
 
@@ -57,7 +57,7 @@ class BlameTests(unittest.TestCase):
     def test_survivors_are_topped_up_with_a_waiting_release(self):
         jobs, group, blob = self.formed((LIB % "a", TEST % ("fresh", "x();")), (LIB % "c", "c1"))
         late = self.queued({LIB % "d": "d1"}, session="late")
-        self.fail(group, blob, "tests::fresh")
+        self.end_failed(group, blob, "tests::fresh")
         self.assertEqual([jobs[1]["job_id"], late["job_id"]], self.pool.calls[-1][1][0]["merge_members"])
 
 

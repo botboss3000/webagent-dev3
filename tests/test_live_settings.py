@@ -83,6 +83,9 @@ class AdoptTests(unittest.TestCase):
         self.write(worker_container=True,max_rust_checks=3)
         self.assertEqual(self.broker.adopt_settings()["restart"],["worker_container"])
         self.assertFalse(self.policy["worker_container"]);self.assertEqual(self.policy["max_rust_checks"],3)
+    def test_keys_of_a_newer_release_are_named_also_inside_a_group(self):
+        self.write(newer_key=1,fast_lane={**self.raw["scheduler"]["fast_lane"],"newer_part":1})
+        self.assertEqual(self.broker.adopt_settings()["unknown"],["fast_lane.newer_part","newer_key"])
     def test_a_jobs_thread_count_changes_only_when_no_job_runs(self):
         self.broker.active_jobs.add("running");self.write(test_threads=6)
         self.assertEqual(self.broker.adopt_settings()["between_jobs"],["test_threads"]);self.assertEqual(self.policy["test_threads"],8)
