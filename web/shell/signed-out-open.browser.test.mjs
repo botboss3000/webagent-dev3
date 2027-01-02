@@ -16,8 +16,8 @@ const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright')
 const TYPES = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.mjs': 'text/javascript', '.json': 'application/json', '.svg': 'image/svg+xml', '.woff2': 'font/woff2' };
 const apiCalls = [];
 let guest = false;
-// How many more reads of the chat's page are refused, as while the app restarts.
-let refuseChat = 0;
+// While true, reads of the chat's page are refused, as while the app restarts.
+let refuseChat = false;
 // The guest's chats by list status, as GET /sessions answers.
 let chats = { active: [], archived: [] };
 const guestBodies = [];
@@ -74,7 +74,7 @@ const server = createServer(async (request, response) => {
     if (url.pathname === '/api/v3/auth/me') return guest ? json(200, { user: 'guest-1', role: 'guest', csrf_token: 't' }) : json(401, { error: 'Sign in required' });
     return json(401, { error: 'Sign in required' });
   }
-  if (url.pathname === '/web/chat/chat.html' && refuseChat > 0) { refuseChat -= 1; response.writeHead(503); return response.end(); }
+  if (url.pathname === '/web/chat/chat.html' && refuseChat) { response.writeHead(503); return response.end(); }
   try {
     const rel = url.pathname === '/' || url.pathname === '/app' || url.pathname.startsWith('/agent/') ? '/web/index.html' : url.pathname;
     const file = path.resolve(WEB, '..', '.' + rel);
@@ -646,18 +646,20 @@ test('the chat on a phone names its agent to a signed-out visitor', LIMIT, async
 
 test('a chat that could not load says so and loads on Try again', LIMIT, async () => {
   guest = true;
-  for (const [width, at] of [[390, '#/chat'], [1280, '']]) {
-    refuseChat = 1;
+  // A phone may hold the chat column too, hidden: only the chat page's own box counts there.
+  for (const [width, at, place] of [[390, '#/chat', '.chat-page '], [1280, '', '']]) {
+    refuseChat = true;
     const page = await browser.newPage({ viewport: { width, height: 844 } });
     page.setDefaultTimeout(8000);
     const errors = [];
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(`http://127.0.0.1:${server.address().port}/app${at}`);
-    const box = page.locator('.chat-unavailable');
+    const box = page.locator(`${place}.chat-unavailable`);
     await box.getByText('The chat could not load.').waitFor();
     await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+    refuseChat = false;
     await box.getByRole('button', { name: 'Try again' }).click();
-    await page.locator('#composer').first().waitFor();
+    await page.locator(`${place}#composer`).first().waitFor();
     assert.equal(await box.count(), 0);
     assert.deepEqual(errors, [], `no uncaught error at ${width}`);
     await closePage(page);

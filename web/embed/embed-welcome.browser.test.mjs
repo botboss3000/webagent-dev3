@@ -15,6 +15,7 @@ const DESCRIPTOR = { agent: { id: 'agent-a', name: 'Shop helper' }, web_chat: {}
 for (const [width, height] of [[390, 844], [1440, 900]]) {
   test(`the widget shows the welcome text to a new visitor (#606, ${width}px)`, async () => {
     const writes = [];
+    let refuseChat = false;
     const server = createServer(async (request, response) => {
       const url = new URL(request.url, 'http://127.0.0.1');
       const json = (status, value) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
@@ -25,6 +26,7 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
         if (url.pathname.endsWith('/challenge')) return json(200, { challenge_id: 'c1', expires_at: Date.now() / 1000 + 300 });
         return json(404, {});
       }
+      if (url.pathname === '/web/chat/chat.html' && refuseChat) { response.writeHead(503); return response.end(); }
       const name = url.pathname === '/embed/agent-a' ? '/web/embed/embed.html' : url.pathname;
       try {
         const file = path.join(ROOT, path.normalize(name));
@@ -41,7 +43,17 @@ for (const [width, height] of [[390, 844], [1440, 900]]) {
       const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
       browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
       const page = await browser.newPage({ viewport: { width, height } });
+      // A chat page that could not load leaves its box with Try again and no script error (#997).
+      const errors = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      refuseChat = true;
       await page.goto(`${origin}/embed/agent-a?origin=${encodeURIComponent(origin)}`);
+      const again = page.locator('#chat-panel .chat-unavailable').getByRole('button', { name: 'Try again' });
+      await again.waitFor();
+      await page.waitForTimeout(300);
+      assert.deepEqual(errors, []);
+      refuseChat = false;
+      await again.click();
       await page.locator('.wa-starter').waitFor({ timeout: 20000 });
       await page.waitForFunction(() => document.querySelector('.wa-suggestions')?.classList.contains('carousel'));
       const suggestions = await page.evaluate(() => {

@@ -32,7 +32,9 @@ export function createModelLevels(host, {request, agentId, draft, order, names, 
     const text = (roster.entry_ids || []).filter(id => draft.capabilities(id).includes('text'));
     const upper = levelEntries(record, order, order[order.indexOf(level) - 1]);
     const open = text.filter(id => !upper || upper.includes(id));
-    const mine = (levelEntries(record, order, level) || open).filter(id => open.includes(id));
+    // In the agent's own order, as the server picks the first one it may use.
+    const entries = levelEntries(record, order, level);
+    const mine = entries ? open.filter(id => entries.includes(id)) : open;
     const section = cardSection(host, {title: 'Models for ' + name(level), hint: 'Never more than the level above. The agent’s own jobs, such as naming chats, use the Operator level.'});
     const list = document.createElement('div');
     list.className = 'model-level-list';

@@ -326,6 +326,8 @@ const browser = createWidgetBrowser({
   asks: (id) => { if (!windowOpen()) announce(id, 'needs_input', 'The agent asks you something'); },
 });
 await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
+// The chat could not load: its box with Try again reloads this page, so the start-up ends here.
+if (!root.querySelector('#chat-messages')) await new Promise(() => {});
 // The chat's sample messages are for the app's preview; the widget starts empty.
 root.querySelector('#chat-messages')?.showTranscript?.([]);
 // A new visitor has no session yet, which is what draws the welcome in an open chat (#606).

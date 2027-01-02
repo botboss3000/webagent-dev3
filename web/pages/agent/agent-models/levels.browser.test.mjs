@@ -68,6 +68,15 @@ try{
   await page.locator('.save-pill-save').click();
   await page.waitForFunction(()=>calls.length===1&&!document.querySelector('.save-pill.has-changes'));
   assert.deepEqual(await page.evaluate(()=>calls[0]),{patch:{levels:{member:{entry_ids:['small']}}},expected_revision:0});
+  // The name follows the agent's order, not the order the level's list was saved in, as the server does.
+  await page.evaluate(async()=>{
+   const {createModelLevels}=await import('/web/pages/agent/agent-models/levels.js');
+   const box=document.createElement('div');box.id='ordered';document.body.append(box);
+   const levels=createModelLevels(box,{request:async()=>({overlay:{levels:{member:{entry_ids:['small','big']}}},revision:1}),agentId:'two',order:['operator','member'],names:{},modes:[],changed:()=>{},
+    draft:{roster:()=>({entry_ids:['big','small'],roles:{}}),capabilities:()=>['text'],modelName:id=>id}});
+   await levels.ready;levels.draw('member');
+  });
+  assert.match(await page.locator('#ordered').innerText(),/As the level above \(big\)/);
   // Leaving the page takes the pill away and the round button goes back to its usual place.
   await page.evaluate(()=>dropShelf());
   assert.equal(await page.evaluate(()=>getComputedStyle(document.querySelector('.wa-chat-launcher')).bottom),'120px');
