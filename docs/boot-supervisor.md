@@ -69,7 +69,13 @@ account's group; at 4 MB it becomes `actions.jsonl.1`, replacing the older one) 
   program that talks to Docker's socket itself, and for a change nobody ordered, such as a crash.
 
 Only program names are kept, never their other arguments. A Stop's time and origin are also kept with the desired state and
-shown as the reason on the Boot recovery card. A failed write to the log never stops the action.
+shown as the reason on the Boot recovery card. `command` is also null for a docker command that ended at once and for `docker
+run` or compose. The address is known for Tailscale SSH logins only.
+
+A `docker` line `watching` marks each time the boot host starts to follow Docker's events, `not watching` each time it loses
+them. After a loss it asks Docker for the changes in between, as far back as Docker still has them. `happened` is Docker's own
+time of a change, `at` the time its line was written. A change read more than 5 seconds late has no `command` and no
+`lock_held_by`, because what runs by then says nothing about who did it. Changes while the boot host itself was not running are not logged. A failed write to the log never stops the action.
 
 The console only shows status and sends Start, Stop and Restart. Host startup, Docker-native exit recovery
 and bounded health recovery go on without it.

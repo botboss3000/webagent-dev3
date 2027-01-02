@@ -58,7 +58,8 @@ DOCKER_CHANGES={"stop","kill","restart","start","rm"}
 def program(argv):
     """What a process runs, without its other arguments: they can hold private values."""
     if not argv or not argv[0]:return ""
-    name=os.path.basename(argv[0])
+    # A process can rewrite its title into one line of text, such as "sshd-session: name@pts/3".
+    name=os.path.basename((argv[0].split() or [""])[0]).rstrip(":")
     if name=="docker":return " ".join([name,*[a for a in argv[1:] if a in DOCKER_CHANGES][:1]])[:120]
     script=next((a for a in argv[1:] if not a.startswith("-")),"")
     if not re.fullmatch(r"[\w./+-]+",script):script=""
@@ -192,16 +193,19 @@ class Docker:
     def watch(self,wake,changed=None):
         """Block on lifecycle/health transitions; reconnect only after actual transport failure.
         changed(event) is told every stop, start, kill and removal, also of the worker and browser containers."""
-        logged={*self.names,self.names[0]+"-worker",self.names[0]+"-browser"} if changed else set();last=0
+        logged={*self.names,self.names[0]+"-worker",self.names[0]+"-browser"} if changed else set();last=0;since=None;up=False
+        def tell(event):
+            if changed:
+                with contextlib.suppress(OSError,ValueError,KeyError,TypeError):changed(event)
         filters=json.dumps({"type":["container"],"container":sorted({*self.names,*logged}),
             "event":["start","stop","die","destroy","create","restart","health_status",*(["kill","oom"] if changed else [])]},separators=(",",":"))
         while True:
             try:
                 connection=self.connection(timeout=None)
-                connection.request("GET","/events?since="+str(int(time.time())-2)+"&filters="+quote(filters,safe=""))
+                connection.request("GET","/events?since="+str(int(time.time() if since is None else since)-2)+"&filters="+quote(filters,safe=""))
                 response=connection.getresponse()
                 if response.status!=200:raise OSError("Docker events unavailable")
-                wake()
+                tell({"Action":"watching"});up=True;wake()
                 while True:
                     raw=response.readline(65537)
                     if not raw or len(raw)>65536:raise OSError("Docker event stream lost")
@@ -209,10 +213,11 @@ class Docker:
                     name=event.get("Actor",{}).get("Attributes",{}).get("name");action=str(event.get("Action"))
                     moment=event.get("timeNano") or 0
                     if name in logged and action in {"kill","oom","die","stop","start","restart","destroy"} and (not moment or moment>last):
-                        last=moment or last
-                        with contextlib.suppress(OSError,ValueError,KeyError,TypeError):changed(event)
+                        last=moment or last;tell(event)
                     if name in self.names and action not in {"kill","oom"}:wake()
             except (OSError,ValueError,http.client.HTTPException):
+                # The next connection asks from here on, so changes in between are read then.
+                if up:since=time.time();up=False;tell({"Action":"not watching"})
                 wake();time.sleep(30)
             finally:
                 if "connection" in locals():connection.close()
@@ -458,11 +463,18 @@ class Host:
         return self.state["pending"] and not self.paused
     def container_changed(self,event):
         """Log one Docker event with the docker command behind it and who holds the effects lock (a release, for one)."""
+        if "Actor" not in event:return self.log.write(kind="docker",event=event["Action"])
         actor=event.get("Actor") or {};attributes=actor.get("Attributes") or {};name=attributes["name"];action=event["Action"]
-        holder=lock_holder(self.lock_path);entry={"kind":"docker","container":name,"event":action,"id":str(actor.get("ID"))[:12]}
+        entry={"kind":"docker","container":name,"event":action,"id":str(actor.get("ID"))[:12]}
         for key in ("signal","exitCode"):
             if attributes.get(key) is not None:entry[key]=str(attributes[key])[:20]
-        if action!="destroy":entry["command"]=docker_client(name,str(actor.get("ID")))
+        old=False
+        if type(event.get("timeNano")) is int:
+            happened=datetime.datetime.fromtimestamp(event["timeNano"]/1e9,datetime.timezone.utc)
+            entry["happened"]=happened.isoformat(timespec="milliseconds")
+            old=(datetime.datetime.now(datetime.timezone.utc)-happened).total_seconds()>5
+        if old:return self.log.write(**entry)  # read after a loss: what runs now says nothing about who did it then
+        entry["command"]=docker_client(name,str(actor.get("ID")));holder=lock_holder(self.lock_path)
         if holder:entry["lock_held_by"]="this boot host" if holder==os.getpid() else origin(holder)["text"]
         self.log.write(**entry)
     def manual(self,name,operation,source=None):

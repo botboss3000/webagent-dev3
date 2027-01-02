@@ -232,6 +232,15 @@ class ActionLogTests(unittest.TestCase):
         # A program that talks to Docker itself cannot be named; the event is logged all the same.
         (self.proc/"71/cmdline").write_bytes(b"");(self.proc/"locks").write_text("");self.host.container_changed(event)
         self.assertIsNone(self.lines()[-1]["command"]);self.assertNotIn("lock_held_by",self.lines()[-1])
+    def test_a_change_read_late_has_its_own_time_and_blames_nobody(self):
+        self.add(80,1,["python3","/releases/x/host.py"],unit="build.service");self.add(81,80,["docker","rm","-f",self.name])
+        (self.proc/"locks").write_text("1: FLOCK  ADVISORY  WRITE 80 fd:01:%d 0 EOF\n"%self.host.lock_path.stat().st_ino)
+        event=lambda action,ago:{"Action":action,"timeNano":m.time.time_ns()-ago*10**9,"Actor":{"ID":"abcdef12","Attributes":{"name":self.name}}}
+        self.host.container_changed(event("stop",25));entry=self.lines()[-1]
+        late=(m.datetime.datetime.fromisoformat(entry["at"])-m.datetime.datetime.fromisoformat(entry["happened"])).total_seconds()
+        self.assertTrue(24<late<30,late);self.assertFalse({"command","lock_held_by"}&set(entry))
+        self.host.container_changed(event("destroy",0));entry=self.lines()[-1]
+        self.assertEqual((entry["command"]["text"],entry["lock_held_by"]),("docker rm in session-9.scope","host.py in build.service"))
     def test_automatic_recovery_is_logged(self):
         self.docker.state[self.name]["running"]=False;self.host.reconcile(100)
         entry=self.lines()[-1];self.assertEqual((entry["kind"],entry["action"],entry["result"],entry["was"]["running"]),("recovery","start","done",False))
@@ -247,9 +256,24 @@ class ActionLogTests(unittest.TestCase):
         seen=[];wakes=[];docker=m.Docker(self.names)
         class Stop(Exception):pass
         with patch.object(docker,"connection",return_value=connection),patch.object(m.time,"sleep",side_effect=Stop),self.assertRaises(Stop):
-            docker.watch(lambda:wakes.append(1),lambda e:seen.append((e["Action"],e["Actor"]["Attributes"]["name"])))
-        self.assertEqual(seen,[("kill",self.name),("stop",self.name),("die",self.name+"-worker")])
+            docker.watch(lambda:wakes.append(1),lambda e:seen.append((e["Action"],e["Actor"]["Attributes"]["name"]) if "Actor" in e else e["Action"]))
+        self.assertEqual(seen,["watching",("kill",self.name),("stop",self.name),("die",self.name+"-worker"),"not watching"])
         self.assertEqual(len(wakes),5)  # connected, stop twice, health, stream lost
+    def test_a_stop_while_the_event_stream_was_down_is_read_afterwards_and_logged_once(self):
+        from unittest.mock import MagicMock,patch
+        event=lambda action,at:json.dumps({"Action":action,"timeNano":at,"Actor":{"ID":"i","Attributes":{"name":self.name}}}).encode()+b"\n"
+        response=MagicMock(status=200);response.readline.side_effect=[event("start",1),b"",OSError("down"),event("start",1),event("stop",2),b""]
+        connection=MagicMock();connection.getresponse.side_effect=[response,OSError("refused"),response,response];docker=m.Docker(self.names)
+        class Stop(Exception):pass
+        clock=iter([1000,1100,1200,1300])  # the first connection, then each loss
+        with patch.object(docker,"connection",return_value=connection),patch.object(m.time,"time",lambda:next(clock)),\
+                patch.object(m.time,"sleep",side_effect=[None,None,None,Stop]),self.assertRaises(Stop):
+            docker.watch(lambda:None,self.host.container_changed)
+        asked=[c.args[1].partition("since=")[2].partition("&")[0] for c in connection.request.call_args_list]
+        self.assertEqual(asked,["998","1098","1098","1198"])
+        self.assertEqual([e["event"] for e in self.lines()],["watching","start","not watching","watching","not watching","watching","stop","not watching"])
+    def test_a_rewritten_process_title_gives_only_the_program(self):
+        self.assertEqual(m.program(["sshd-session: name@pts/3"]),"sshd-session");self.assertEqual(m.program(["/opt/server --key=private-value"]),"server")
 
 class NetworkTests(unittest.TestCase):
     def observe(self,mode="bridge",networks=None,bindings=None,ports=None,running=True):
