@@ -487,7 +487,7 @@ async fn only_hand_added_members_skip_review() {
         let (app, router) = (app.clone(), router.clone());
         async move {
             let stored = app.store.account_by_id(&user).await.unwrap().unwrap();
-            let token = crate::uuid();
+            let token = crate::runtime_tests::new_cookie();
             app.store
                 .put_account_doc(
                     &format!("auth:{}", crate::digest(&json!(token))),

@@ -497,7 +497,8 @@ fn as_its_owner(root: &Path) -> Result<PathBuf> {
 
 /// The operator command `--end-all-sign-ins`, for a backup that was put back, with every program
 /// stopped: ends every sign-in, one-time link, invitation link and notification device. A repeat
-/// finishes what a stop left. Returns how many records it ended.
+/// finishes what a stop left. Returns how many records it ended. A client's group whose file does
+/// not open stops nothing else: the rest is ended first, and then the error names it.
 pub async fn end_all_sign_ins(root: &Path) -> Result<u64> {
     let app = connect_pool(&as_its_owner(root)?, true, false).await?;
     let ended = async {
@@ -508,16 +509,39 @@ pub async fn end_all_sign_ins(root: &Path) -> Result<u64> {
         if let Marker::OwnFile(id) = database::marker(&app).await? {
             ended += end_in_file(root, &AccountsId::app(), &id).await?;
         }
+        let mut left = Vec::new();
         for (group, id) in groups::finished(&app).await? {
-            ended += end_in_file(root, &group, &id).await?;
+            match end_in_file(root, &group, &id).await {
+                Ok(records) => ended += records,
+                // A deletion that was stopped after its file had gone: nobody signs in there.
+                // When that cannot be told, it counts as not ended, and the rest still is.
+                Err(_) if deleted_file(root, &app, &group).await.unwrap_or(false) => {}
+                Err(error) => left.push(format!("{error:#}")),
+            }
         }
         // The application database has sign-ins of its own, and may have old rows.
         ended += database::end_sign_ins(&mut *app.acquire().await?, true).await?;
+        ensure!(
+            left.is_empty(),
+            "Everything else was ended ({ended} records), but not this. {}",
+            left.join("; ")
+        );
         anyhow::Ok(ended)
     }
     .await;
     close_pool(&app).await;
     ended
+}
+
+/// Whether `group` is being deleted and its file is gone already.
+async fn deleted_file(root: &Path, app: &SqlitePool, group: &AccountsId) -> Result<bool> {
+    let deleting: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account_groups WHERE accounts_id=? AND state='deleting')",
+    )
+    .bind(group.as_str())
+    .fetch_one(app)
+    .await?;
+    Ok(deleting && !database_file(root, group).try_exists()?)
 }
 
 /// Ends every sign-in in the file `file_id` of `group`.

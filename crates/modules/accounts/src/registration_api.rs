@@ -60,9 +60,6 @@ async fn guest_for_upgrade<C: RecordCodec>(
     now: u64,
 ) -> Result<Option<Value>, Error> {
     let token = crate::session_token(headers);
-    if token.len() != 36 {
-        return Ok(None);
-    }
     let Some(doc) = repo.auth_document(token).await? else {
         return Ok(None);
     };
@@ -94,7 +91,8 @@ pub async fn register<C: RecordCodec, H: Host>(
 ) -> Result<Response, Error> {
     let crate::AdmissionContext { now, client } = request;
     origin(headers, secure)?;
-    if !repo.has_admin_account().await? {
+    // A client's group exists only in an app that is set up.
+    if repo.is_app() && !repo.has_admin_account().await? {
         return Err(conflict("Complete administrator setup first"));
     }
     let username = required(body, "username", 128)?.to_owned();
@@ -130,16 +128,17 @@ pub async fn register<C: RecordCodec, H: Host>(
     } else {
         None
     };
-    if upgrading.is_none()
-        && !attempts
-            .hit_shared(
-                "new_accounts".into(),
-                limits.new_accounts_per_day,
-                86_400,
-                now,
-            )
-            .await
-    {
+    // One client's busy day never pauses sign-up at the app or at another client.
+    let (counted, most) = if repo.is_app() {
+        ("new_accounts".to_owned(), limits.new_accounts_per_day)
+    } else {
+        let clients = crate::groups::ClientAccounts::from_policy(&host.registration_policy()?)?;
+        (
+            format!("new_accounts:{}", repo.group.as_str()),
+            clients.new_accounts_per_group_per_day,
+        )
+    };
+    if upgrading.is_none() && !attempts.hit_shared(counted, most, 86_400, now).await {
         return Err(Error::Public(
             StatusCode::TOO_MANY_REQUESTS,
             "New accounts are paused for today; try again tomorrow".into(),
@@ -199,7 +198,7 @@ pub async fn register<C: RecordCodec, H: Host>(
             host,
             attempts,
             headers,
-            &json!({"username":username,"password":password}),
+            &json!({"username":username,"password":password,"agent":body["agent"]}),
             secure,
             request,
         )
@@ -220,14 +219,18 @@ pub async fn register<C: RecordCodec, H: Host>(
     if !public {
         return Ok(Json(json!({"user_id":id,"username":username,"display_name":display,"pending_approval":true})).into_response());
     }
-    host.activate_registered_user(id).await?;
+    if repo.is_app() {
+        host.activate_registered_user(id).await?;
+    } else {
+        repo.activate_person(id, host.initial_user_access()).await?;
+    }
     drop(guard);
     let mut response = login_admitted(
         repo,
         host,
         attempts,
         headers,
-        &json!({"username":username,"password":password}),
+        &json!({"username":username,"password":password,"agent":body["agent"]}),
         secure,
         request,
     )
@@ -257,7 +260,8 @@ pub fn guest_name(typed: &str) -> Option<&str> {
 /// account; it spends none of the daily sign-up cap (`new_accounts_per_day`). Each new-guest
 /// attempt past the per-minute limit is recorded in the guest creation log (`crate::guest_log`),
 /// with location headers only when `via_edge` (the edge proved the client address). `name` is what
-/// they typed ([`guest_name`]): a returning guest who has a name already keeps it.
+/// they typed ([`guest_name`]): a returning guest who has a name already keeps it. `home` is the
+/// agent a client's guest arrives at.
 #[allow(clippy::too_many_arguments)]
 pub async fn guest_login<C: RecordCodec, H: Host>(
     repo: &Repository<'_, C>,
@@ -269,6 +273,7 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     via_edge: bool,
     target: Option<crate::GuestTarget>,
     name: Option<&str>,
+    home: Option<&str>,
 ) -> Result<Response, Error> {
     let crate::AdmissionContext { now, client } = request;
     origin(headers, secure)?;
@@ -279,7 +284,8 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
             "Guest access is not enabled".into(),
         ));
     }
-    if !repo.has_admin_account().await? {
+    // A client's group exists only in an app that is set up.
+    if repo.is_app() && !repo.has_admin_account().await? {
         return Err(conflict("Complete administrator setup first"));
     }
     let old_token = crate::session_token(headers);
@@ -295,22 +301,20 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     let mut recovered = None;
     // A browser's first guest gets a random browser id, counted against the per-browser cap.
     let mut new_browser = None;
-    if old_token.len() == 36 {
-        if let Some(doc) = repo.auth_document(old_token).await? {
-            if doc["expires"].as_u64().unwrap_or(0) > now {
-                if let Some(id) = doc["user_id"].as_str() {
-                    if let Some(account) = repo.account_by_id(id).await? {
-                        // A test visitor is reached only through its test sign-in.
-                        if account["role"] != "guest" || crate::is_test_account(&account) {
-                            return Err(conflict("Sign out before using guest access"));
-                        }
-                        if account["user_id"] == id
-                            && account["generation"] == doc["generation"]
-                            && account["status"] == "active"
-                            && account["is_approved"] == true
-                        {
-                            recovered = Some(account);
-                        }
+    if let Some(doc) = repo.auth_document(old_token).await? {
+        if doc["expires"].as_u64().unwrap_or(0) > now {
+            if let Some(id) = doc["user_id"].as_str() {
+                if let Some(account) = repo.account_by_id(id).await? {
+                    // A test visitor is reached only through its test sign-in.
+                    if account["role"] != "guest" || crate::is_test_account(&account) {
+                        return Err(conflict("Sign out before using guest access"));
+                    }
+                    if account["user_id"] == id
+                        && account["generation"] == doc["generation"]
+                        && account["status"] == "active"
+                        && account["is_approved"] == true
+                    {
+                        recovered = Some(account);
                     }
                 }
             }
@@ -372,19 +376,12 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     let generation = account["generation"]
         .as_str()
         .ok_or_else(|| bad("Account unavailable"))?;
+    let mut extra = repo.home(home);
+    extra["rolling"] = json!(duration);
     let session = repo
-        .issue_record(
-            &identity,
-            generation,
-            now,
-            "Guest browser",
-            duration,
-            json!({"rolling": duration}),
-        )
+        .issue_record(&identity, generation, now, "Guest browser", duration, extra)
         .await?;
-    if old_token.len() == 36 {
-        repo.logout(old_token).await?;
-    }
+    repo.logout(old_token).await?;
     let mut response =
         Json(json!({"csrf_token":session.csrf,"user_id":identity.user_id,"is_guest":true}))
             .into_response();

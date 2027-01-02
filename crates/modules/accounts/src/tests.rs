@@ -3,6 +3,7 @@ use crate::api::Host;
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use serde_json::json;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 /// Two keys, as with the accounts in a file of their own: a value sealed for the wrong side does
 /// not open.
@@ -1374,7 +1375,7 @@ async fn password_rotation_cannot_refresh_an_old_credential_proof() {
     .await
     .unwrap();
     let stale_session = r
-        .issue_verified_session(proof, 100, "browser")
+        .issue_verified_session(proof, 100, "browser", None)
         .await
         .unwrap();
     assert!(r
@@ -1393,7 +1394,7 @@ async fn password_rotation_cannot_refresh_an_old_credential_proof() {
         .unwrap()
         .unwrap();
     let session = r
-        .issue_verified_session(proof, 100, "browser")
+        .issue_verified_session(proof, 100, "browser", None)
         .await
         .unwrap();
     assert!(r
@@ -1938,6 +1939,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
         false,
         Some(onboarding_target()),
         None,
+        None,
     )
     .await
     .unwrap();
@@ -1961,6 +1963,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
         false,
         Some(onboarding_target()),
         Some("Ana"),
+        None,
     )
     .await
     .unwrap();
@@ -1991,6 +1994,7 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
         false,
         Some(onboarding_target()),
         Some("Eve"),
+        None,
     )
     .await
     .unwrap();
@@ -2029,7 +2033,8 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             },
             false,
             Some(onboarding_target()),
-            None
+            None,
+            None,
         )
         .await,
         Err(Error::Public(StatusCode::CONFLICT, _))
@@ -2063,7 +2068,8 @@ async fn native_registration_controllers_keep_pending_activation_guest_recovery_
             },
             false,
             Some(onboarding_target()),
-            None
+            None,
+            None,
         )
         .await,
         Err(Error::Public(StatusCode::FORBIDDEN, _))
@@ -2998,6 +3004,7 @@ async fn address_lookup_is_keyed_stable_and_ignores_case() {
 }
 
 mod guest_log_flows;
+mod two_groups;
 
 mod email_verification {
     use super::*;
@@ -3081,7 +3088,7 @@ mod email_verification {
             .next()
             .unwrap()
             .to_owned();
-        assert_eq!(token.len(), 64);
+        assert_eq!(token.len(), "app_accounts.".len() + 64);
         token
     }
     fn person(id: &str) -> Value {
@@ -4156,9 +4163,12 @@ mod email_verification {
     }
     /// Ask for a reset link, then run the mail sender's part of the request.
     async fn reset_requested(f: &Fixture, address: &str, now: i64) {
-        f.repo().request_password_reset(address, now).await.unwrap();
         f.repo()
-            .send_requested_resets(Some(&settings()), now)
+            .request_password_reset(address, None, now)
+            .await
+            .unwrap();
+        f.repo()
+            .send_requested_resets(Some(&settings()), &HashMap::new(), now)
             .await
             .unwrap();
     }
@@ -4205,7 +4215,7 @@ mod email_verification {
         let sent = mails_of(&f, "password_reset").await;
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].to, "reset@example.com");
-        assert_eq!(reset_token(&sent[0]).len(), 64);
+        assert_eq!(reset_token(&sent[0]).len(), "app_accounts.".len() + 64);
     }
 
     #[tokio::test]
@@ -4896,7 +4906,7 @@ mod email_verification {
         // The mail sender's pass empties the queue; only the verified active account got a link.
         assert_eq!(
             f.repo()
-                .send_requested_resets(Some(&settings()), 480)
+                .send_requested_resets(Some(&settings()), &HashMap::new(), 480)
                 .await
                 .unwrap(),
             1
@@ -4943,7 +4953,7 @@ mod email_verification {
         // One pass handles every entry and sends nothing; then a request fits again.
         assert_eq!(
             f.repo()
-                .send_requested_resets(Some(&settings()), 701)
+                .send_requested_resets(Some(&settings()), &HashMap::new(), 701)
                 .await
                 .unwrap(),
             0
@@ -4963,11 +4973,11 @@ mod email_verification {
             (801, "AGAIN@example.com"),
             (802, "again@example.com"),
         ] {
-            r.request_password_reset(address, now).await.unwrap();
+            r.request_password_reset(address, None, now).await.unwrap();
         }
         assert_eq!(reset_rows(&f).await, (1, 0, 0));
         assert_eq!(
-            r.send_requested_resets(Some(&settings()), 803)
+            r.send_requested_resets(Some(&settings()), &HashMap::new(), 803)
                 .await
                 .unwrap(),
             1
@@ -4980,20 +4990,30 @@ mod email_verification {
         let f = Fixture::new().await;
         verified(&f, "latereset", "late@example.com").await;
         let r = f.repo();
-        r.request_password_reset("late@example.com", 900)
+        r.request_password_reset("late@example.com", None, 900)
             .await
             .unwrap();
         // Mail not set up: the entry waits, and goes when it is an hour old.
-        assert_eq!(r.send_requested_resets(None, 900 + 3_599).await.unwrap(), 0);
+        assert_eq!(
+            r.send_requested_resets(None, &HashMap::new(), 900 + 3_599)
+                .await
+                .unwrap(),
+            0
+        );
         assert_eq!(reset_rows(&f).await, (1, 0, 0));
-        assert_eq!(r.send_requested_resets(None, 900 + 3_600).await.unwrap(), 0);
+        assert_eq!(
+            r.send_requested_resets(None, &HashMap::new(), 900 + 3_600)
+                .await
+                .unwrap(),
+            0
+        );
         assert_eq!(reset_rows(&f).await, (0, 0, 0));
         // A request that is an hour old when mail works again is dropped, not sent late.
-        r.request_password_reset("late@example.com", 10_000)
+        r.request_password_reset("late@example.com", None, 10_000)
             .await
             .unwrap();
         assert_eq!(
-            r.send_requested_resets(Some(&settings()), 10_000 + 3_600)
+            r.send_requested_resets(Some(&settings()), &HashMap::new(), 10_000 + 3_600)
                 .await
                 .unwrap(),
             0
@@ -5007,10 +5027,10 @@ mod email_verification {
         let broken = verified(&f, "brokenrecord", "broken@example.com").await;
         verified(&f, "nextinline", "next@example.com").await;
         let r = f.repo();
-        r.request_password_reset("broken@example.com", 950)
+        r.request_password_reset("broken@example.com", None, 950)
             .await
             .unwrap();
-        r.request_password_reset("next@example.com", 951)
+        r.request_password_reset("next@example.com", None, 951)
             .await
             .unwrap();
         // The first account's record no longer opens, so its request fails.
@@ -5020,7 +5040,7 @@ mod email_verification {
             .await
             .unwrap();
         assert!(r
-            .send_requested_resets(Some(&settings()), 952)
+            .send_requested_resets(Some(&settings()), &HashMap::new(), 952)
             .await
             .is_err());
         // Both entries are gone, and the second still got its link.

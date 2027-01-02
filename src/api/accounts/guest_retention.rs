@@ -10,7 +10,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
+use webagent_accounts::groups::{self, AccountsId, Due};
 use webagent_accounts::guest_retention::{self as rules, GuestChat, GUEST_EXPIRY_DUE};
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_chat_host_storage::SharedChatStore;
 
 /// Guests one deleting pass visits, so a pass stays short.
@@ -43,9 +45,10 @@ pub(crate) async fn guest_created(app: &App, user: &str, now: u64) -> anyhow::Re
 /// Gives every guest without a visit one now: guests from before this pass existed, and any
 /// whose creation's row was lost. Candidates come from plain columns (a guest's username is
 /// its id); each visit re-checks the record before changing anything, so a guest that is
-/// deleted or upgraded between the two statements only gets a visit that drops its row.
-async fn backfill(app: &App, now: u64) -> anyhow::Result<u64> {
-    let guests = app.store.accounts_repository().guest_ids().await?;
+/// deleted or upgraded between the two statements only gets a visit that drops its row. Guests
+/// of a client group get theirs in the clean-up of that group.
+async fn backfill(app: &App, accounts: &GroupAccounts<'_>, now: u64) -> anyhow::Result<u64> {
+    let guests = accounts.repository().guest_ids().await?;
     Ok(sqlx::query(
         "INSERT OR IGNORE INTO account_due(user_id,kind,next_due_at) SELECT value,?,? \
          FROM json_each(?)",
@@ -70,6 +73,8 @@ struct Report {
     chats: usize,
     chat_guests: Vec<String>,
     accounts: Vec<String>,
+    /// The groups `accounts` were in, whose sign-in records go at the end.
+    gone: HashMap<String, HashSet<String>>,
     failed: usize,
 }
 
@@ -81,7 +86,7 @@ pub(crate) async fn pass(app: &App, now: u64) -> anyhow::Result<()> {
         return Ok(());
     }
     if !BACKFILLED.swap(true, Ordering::AcqRel) {
-        match backfill(app, now).await {
+        match backfill(app, &GroupAccounts::App(&app.store), now).await {
             Ok(added) if added > 0 => tracing::info!(added, "Guest expiry visits added"),
             Ok(_) => {}
             Err(error) => {
@@ -126,6 +131,9 @@ async fn prune(app: &App, now: u64) {
         Ok(removed) => tracing::info!(removed, "Guest creation log pruned"),
         Err(error) => tracing::warn!(%error, "Guest creation log prune failed"),
     }
+    if let Err(error) = clean_up_groups(app, limits.guest_log_days, now).await {
+        tracing::warn!(%error, "Clean-up of client accounts failed");
+    }
     let after = {
         let mut sweep = SIGN_IN_SWEEP.lock().unwrap_or_else(|e| e.into_inner());
         if now < sweep.0.saturating_add(SIGN_IN_EVERY) {
@@ -146,6 +154,30 @@ async fn prune(app: &App, now: u64) {
         }
         Err(error) => tracing::warn!(%error, "Ended sign-in sweep failed"),
     }
+}
+
+/// The same for the client groups that are due: details of their guests and ended sign-ins. One
+/// that fails stays due and does not hold up the others.
+async fn clean_up_groups(app: &App, detail_days: u32, now: u64) -> anyhow::Result<()> {
+    let pool = &app.store.app_pool;
+    let at = i64::try_from(now).unwrap_or(i64::MAX);
+    for due in groups::take_due(pool, Due::CleanUp, at).await? {
+        let cleaned = async {
+            let accounts = GroupAccounts::open(&app.store, due.group.clone()).await?;
+            backfill(app, &accounts, now).await?;
+            accounts
+                .repository()
+                .clean_up_group(detail_days, now)
+                .await?;
+            // Every day, also when nothing is left: a sign-in made meanwhile asks for tomorrow
+            // too, which taking the group off the list would lose.
+            due.again(pool, at.saturating_add(DAY as i64)).await
+        };
+        if let Err(error) = cleaned.await {
+            tracing::warn!(%error, group = due.group.as_str(), "Clean-up of a client's accounts failed; tried again");
+        }
+    }
+    Ok(())
 }
 
 /// Visit the due guests (stopping between batches when `watch_health` finds the app
@@ -177,15 +209,21 @@ async fn run(app: &App, now: u64, dry_run: bool, watch_health: bool) -> anyhow::
             }
         }
     }
-    let gone: HashSet<String> = report.accounts.iter().cloned().collect();
-    let sign_ins = if dry_run {
-        0
-    } else {
-        app.store
-            .accounts_repository()
-            .delete_sign_ins(&gone)
-            .await?
-    };
+    // Every group gets its turn before a failure is returned.
+    let (mut sign_ins, mut failed) = (0, None);
+    for (group, guests) in &report.gone {
+        let deleted = async {
+            let accounts = GroupAccounts::open(&app.store, AccountsId::parse(group)?).await?;
+            accounts.repository().delete_sign_ins(guests).await
+        };
+        match deleted.await {
+            Ok(deleted) => sign_ins += deleted,
+            Err(error) => failed = Some(error),
+        }
+    }
+    if let Some(error) = failed {
+        return Err(error);
+    }
     let summary = json!({"dry_run":dry_run,"visited":report.visited,"chats":report.chats,
         "chat_guests":report.chat_guests,"accounts":report.accounts,"sign_ins":sign_ins,
         "failed":report.failed});
@@ -303,7 +341,9 @@ async fn visit(
     report: &mut Report,
 ) -> anyhow::Result<()> {
     let pool = &app.store.app_pool;
-    let repo = app.store.accounts_repository();
+    // A group that cannot be opened fails the visit: its guest is not taken for gone.
+    let accounts = GroupAccounts::of_user(&app.store, guest).await?;
+    let repo = accounts.repository();
     let Some(created_at) = repo.guest_created_at(guest, now).await? else {
         if !dry_run {
             webagent_engine::due::set(pool, guest, GUEST_EXPIRY_DUE, None).await?;
@@ -395,6 +435,11 @@ async fn visit(
         "memberships":memberships,"widget_tokens":widget_tokens});
     if repo.delete_guest(guest, &details).await? == webagent_accounts::GuestDeletion::Deleted {
         report.accounts.push(guest.to_owned());
+        report
+            .gone
+            .entry(accounts.id().as_str().to_owned())
+            .or_default()
+            .insert(guest.to_owned());
         app.store.remove_account_files(guest).await?;
     }
     webagent_engine::balance_wait::remove_account(pool, guest).await?;
@@ -511,7 +556,8 @@ mod tests {
             .execute(&app.store.app_pool)
             .await
             .unwrap();
-        assert_eq!(backfill(&app, start).await.unwrap(), 1);
+        let own = GroupAccounts::App(&app.store);
+        assert_eq!(backfill(&app, &own, start).await.unwrap(), 1);
         assert_eq!(due_at(&app, &chatless).await, Some(start));
         let day31 = start + 31 * DAY;
         for user in [&idle, &active, &chatless, &upgraded] {
@@ -783,7 +829,7 @@ mod tests {
     ) -> (axum::http::StatusCode, axum::http::HeaderMap, Vec<u8>) {
         use tower::ServiceExt;
         let account = app.store.account_by_id(user).await.unwrap().unwrap();
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),

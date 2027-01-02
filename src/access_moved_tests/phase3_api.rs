@@ -76,8 +76,8 @@ mod tests {
         let (_root, app) = fixture().await;
         let sid = crate::uuid();
         let other = crate::uuid();
-        let cookie = crate::uuid();
-        let other_cookie = crate::uuid();
+        let cookie = crate::runtime_tests::new_cookie();
+        let other_cookie = crate::runtime_tests::new_cookie();
         for (id, token) in [(&sid, &cookie), (&other, &other_cookie)] {
             app.store
                 .put(
@@ -206,7 +206,7 @@ mod tests {
     async fn failed_shutdown_keeps_restriction_durable_and_withdraws_authentication() {
         let (_root, app) = fixture().await;
         let sid = crate::uuid();
-        let cookie = crate::uuid();
+        let cookie = crate::runtime_tests::new_cookie();
         app.store
             .put(
                 &crate::key("session", &sid),

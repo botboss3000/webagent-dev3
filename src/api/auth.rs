@@ -9,7 +9,7 @@ pub(crate) use crate::account_authentication::{
     auth_recovery_codes, auth_second_factors, auth_totp_disable, auth_totp_enable, auth_totp_setup,
     change_password, email_remove, email_request, email_resend, email_verify, email_view,
     list_auth_sessions, login, login_second_factor, login_second_factor_passkey_options, logout,
-    me, passkey_login_finish, passkey_login_options, password_reset, password_reset_confirm,
+    me, me_at, passkey_login_finish, passkey_login_options, password_reset, password_reset_confirm,
     revoke_auth_session, session_policy, setup_admin, setup_status, update_profile,
     update_session_policy, update_time_zone,
 };
@@ -17,6 +17,7 @@ use axum::response::IntoResponse;
 use std::sync::Arc;
 use webagent_access_host_storage::AccessRepositoryStore;
 pub(crate) use webagent_accounts::message_api_token_hash;
+use webagent_accounts_host::group_accounts::{GroupAccounts, REQUEST_GROUP};
 use webagent_accounts_host::AccountsStore;
 pub(crate) fn message_api_authorized(expected: Option<&[u8; 32]>, headers: &HeaderMap) -> bool {
     webagent_accounts::message_api_authorized(
@@ -125,19 +126,18 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
     let token = webagent_accounts::session_token(&headers);
     let at = now();
     let known = match webagent_accounts::session_key(token) {
-        Some(key) => remembered(&app, &key, at).await,
+        Some(key) => remembered(&app, token, &key, at).await,
         None => None,
     };
     // A sign-in confirmed unchanged this request, or one read and checked in full.
     let (principal, signed) = match known {
         Some(known) => (known.identity.principal.clone(), Some(known)),
         None => {
-            let candidate = match app
-                .store
-                .accounts_repository()
-                .inspect_session(token, at)
-                .await
-            {
+            let found = async {
+                let accounts = GroupAccounts::of_cookie(&app.store, token).await?;
+                accounts.repository().inspect_session(token, at).await
+            };
+            let candidate = match found.await {
                 Ok(Some(candidate)) => candidate,
                 // Only an absent or invalid token is "sign in required". A storage failure (a
                 // busy account database, an I/O error) is retryable and must not read as a
@@ -258,6 +258,9 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
     doc["_credential"] = json!(identity.kind.name());
     doc["_auth_key"] = json!(identity.credential_key);
     doc["_user_id"] = json!(user_id);
+    if let Some(group) = webagent_accounts::groups::cookie_group(token) {
+        doc[REQUEST_GROUP] = json!(group.as_str());
+    }
     doc["_role"] = json!(identity.effective_role());
     doc["_tier_id"] = json!(principal.tier_id);
     doc["_access_revision"] = json!(principal.access_revision);
@@ -302,17 +305,19 @@ fn gives_work(path: &str) -> bool {
 /// once a day a successful request moves its sign-in's end (and the cookie's) forward by the
 /// length it was issued with (`docs/guest-accounts.md`, "Retention").
 async fn roll_guest_sign_in(app: &App, signed: &Remembered, token: &str, response: &mut Response) {
-    let renewed = app
-        .store
-        .accounts_repository()
-        .extend_rolling_session(
-            &signed.identity.credential_key,
-            &signed.identity.credential_record,
-            &signed.document,
-            now(),
-        )
-        .await;
-    match renewed {
+    let renewed = async {
+        let accounts = GroupAccounts::of_cookie(&app.store, token).await?;
+        accounts
+            .repository()
+            .extend_rolling_session(
+                &signed.identity.credential_key,
+                &signed.identity.credential_record,
+                &signed.document,
+                now(),
+            )
+            .await
+    };
+    match renewed.await {
         Ok(Some(length)) => {
             let cookie = webagent_accounts::session_cookie(token, length, app.secure);
             if let Ok(value) = HeaderValue::from_str(&cookie) {
@@ -384,20 +389,21 @@ static REMEMBERED: std::sync::LazyLock<std::sync::Mutex<HashMap<RememberedKey, A
 const REMEMBERED_LIMIT: usize = 4096;
 
 /// The remembered sign-in for `key` when its records are unchanged (one indexed read).
-async fn remembered(app: &App, key: &str, at: u64) -> Option<Arc<Remembered>> {
+async fn remembered(app: &App, token: &str, key: &str, at: u64) -> Option<Arc<Remembered>> {
     let slot = (app.store.root.clone(), key.to_owned());
     let known = REMEMBERED.lock().ok()?.get(&slot).cloned()?;
-    let current = app
-        .store
-        .accounts_repository()
-        .sign_in_epoch(
-            known.identity.user_id(),
-            key,
-            &known.identity.credential_record,
-        )
-        .await
-        .ok()
-        .flatten();
+    let current = async {
+        let accounts = GroupAccounts::of_cookie(&app.store, token).await?;
+        accounts
+            .repository()
+            .sign_in_epoch(
+                known.identity.user_id(),
+                key,
+                &known.identity.credential_record,
+            )
+            .await
+    };
+    let current = current.await.ok().flatten();
     if known.expires > at && current.is_some() && current == known.identity.auth_epoch {
         return Some(known);
     }

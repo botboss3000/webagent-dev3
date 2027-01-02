@@ -196,3 +196,70 @@ test('a returning visitor whose saved sign-in cannot be renewed still gets the f
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('an agent with accounts of its own has its own guest on the website and no sign-in', async () => {
+  const asked = [];
+  const scopes = { 'agent-a': 'scope-app', 'agent-c': 'scope-client', 'agent-d': 'scope-client' };
+  const server = createServer(async (request, response) => {
+    const url = new URL(request.url, 'http://127.0.0.1');
+    const json = (status, value) => { response.writeHead(status, { 'content-type': 'application/json' }); response.end(JSON.stringify(value)); };
+    const at = url.pathname.replace('/api/v3', '');
+    if (url.pathname.startsWith('/api/')) {
+      let text = '';
+      for await (const part of request) text += part;
+      const agent = Object.keys(scopes).find((id) => at.includes(`/${id}/`));
+      if (at.endsWith('/descriptor')) return json(200, { ...DESCRIPTOR, agent: { id: agent, name: agent }, guest_scope: scopes[agent], guests_only: agent !== 'agent-a' });
+      if (at.endsWith('/access-mode')) return json(200, { guest_access: true });
+      if (at.endsWith('/guest')) {
+        asked.push(`guest ${agent}`);
+        return json(200, { token: 'fixture', resume_token: `kept-${agent}`, expires_at: Date.now() / 1000 + 3600, user: { user_id: 'guest', is_guest: true } });
+      }
+      if (at.endsWith('/resume')) { asked.push(`resume ${agent} ${JSON.parse(text).resume_token}`); return json(401, { error: 'Sign in required' }); }
+      if (at === '/sessions' && request.method === 'GET') return json(200, { sessions: [] });
+      if (at === '/sessions') return json(200, { id: 's1', agent_id: agent });
+      if (at === '/sessions/s1/messages' && request.method === 'POST') return json(409, { error: 'Full' });
+      if (at === '/sessions/s1') return json(200, { session: { id: 's1' }, messages: [], runs: [], last_seq: 0, access: { can_send: true, can_control: true, can_manage_queue: true } });
+      return json(404, {});
+    }
+    try {
+      const file = path.join(ROOT, path.normalize(url.pathname.startsWith('/embed/agent-') ? '/web/embed/embed.html' : url.pathname));
+      if (!file.startsWith(ROOT + path.sep + 'web' + path.sep)) throw new Error('outside');
+      const bytes = await readFile(file);
+      response.writeHead(200, { 'content-type': TYPES[path.extname(file)] || 'application/octet-stream' });
+      response.end(bytes);
+    } catch { json(404, {}); }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  let browser = null;
+  try {
+    const { chromium } = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({ headless: true, executablePath: process.env.CHROMIUM_PATH, args: ['--no-sandbox'] });
+    const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+    const open = async (agent) => {
+      await page.goto(`${origin}/embed/${agent}?origin=${encodeURIComponent(origin)}`);
+      await page.locator('.wa-starter').waitFor({ timeout: 20000 });
+      await page.evaluate(() => { document.getElementById('chat-panel').dataset.embedVisible = 'true'; });
+    };
+    const send = async (text) => { await page.fill('.composer-input', text); await page.click('.composer-btn-send'); };
+    await open('agent-a');
+    await send('hello');
+    await page.getByText('Full').first().waitFor();
+    await open('agent-c');
+    await send('/login');
+    await page.getByText('There is no sign-in here. Send a message to chat as a guest.').waitFor();
+    assert.equal(await page.locator('[data-sign-in-card]').count(), 0);
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/widget-guests-only.png` });
+    await send('hello');
+    await page.getByText('Full').first().waitFor();
+    assert.deepEqual(asked, ['guest agent-a', 'guest agent-c'], "the app's guest is not taken along");
+    // The next agent with the same accounts asks for the guest the website already has.
+    await open('agent-d');
+    await send('hello');
+    await page.getByText('Full').first().waitFor();
+    assert.equal(asked[2], 'resume agent-d kept-agent-c');
+  } finally {
+    await browser?.close();
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

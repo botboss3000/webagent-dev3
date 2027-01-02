@@ -1867,7 +1867,7 @@ mod session_statistics_tests {
                 .status(),
             StatusCode::UNAUTHORIZED
         );
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store.put_account_doc(&format!("auth:{}",crate::digest(&serde_json::json!(token))),
             &serde_json::json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let cookie = format!("v3_session={token}");
@@ -2054,7 +2054,7 @@ mod staff_outside_tests {
             .register_shared_session(owner, "staff-outside", "shared_default")
             .await
             .unwrap();
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),&json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let router = crate::router(app);
         for (method, suffix) in [
@@ -2092,7 +2092,7 @@ mod followup_route_tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let sid = crate::runtime_tests::conversation(&app).await;
         crate::runtime_tests::queued(&app, &sid).await;
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store.put_account_doc(&format!("auth:{}", crate::digest(&json!(token))),
             &json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let uri = format!("/api/v3/sessions/{sid}/messages");

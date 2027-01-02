@@ -81,7 +81,7 @@ async fn upload_composer_auth_ownership_retry_and_persistence() {
     let id = uuid();
     let bytes = vec![b'x'; 2 * 1024 * 1024 + 1];
     let body = json!({"client_upload_id":id,"name":"notes.md","media_type":"text/markdown","data":STANDARD.encode(&bytes)});
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),

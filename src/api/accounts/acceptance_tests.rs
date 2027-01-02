@@ -10,7 +10,7 @@ use webagent_chat_host_storage::SharedChatStore;
 #[tokio::test]
 async fn first_run_setup_is_single_claim_and_revokes_old_sessions() {
     let (_root, app) = fixture_uninitialized().await;
-    let old_token = uuid();
+    let old_token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(old_token))),
@@ -392,7 +392,7 @@ async fn retired_browser_login_route_is_gone_and_its_variables_are_ignored() {
 
 /// A sign-in record for `user` at the account's current generation; returns the cookie value.
 async fn sign_in_as(app: &App, user: &str) -> String {
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     let account = app.store.account_by_id(user).await.unwrap().unwrap();
     app.store
         .put_account_doc(
@@ -712,7 +712,7 @@ async fn each_credential_kind_has_its_refused_and_allowed_side() {
         );
     }
     // A sign-in made before records had a kind is recognised by its label.
-    let legacy = uuid();
+    let legacy = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(legacy))),
@@ -1084,7 +1084,7 @@ async fn verified_address_keeps_other_sign_ins_and_links_refuse_with_one_text() 
     let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
     let mut cookies = Vec::new();
     for _ in 0..2 {
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),

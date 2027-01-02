@@ -285,7 +285,7 @@ mod tests {
     #[tokio::test]
     async fn system_routes_require_admin_and_return_each_counter_group() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         let key = format!("auth:{}", crate::digest(&json!(token)));
         app.store
             .put_account_doc(

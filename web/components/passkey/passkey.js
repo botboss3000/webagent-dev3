@@ -54,18 +54,19 @@ export async function creation(options) {
 }
 
 // The signed-out sign-in: the "Sign in with a passkey" button, and passkeys offered in the
-// username field's autofill where the browser supports it. The autofill request starts only
+// username field's autofill where the browser supports it. `agent`: whose accounts are meant. The autofill request starts only
 // while the username field is on screen. `onSignedIn` gets the server's answer (the cookie is
 // already set).
 // The open autofill request, if any. A browser allows one passkey request per page (Chrome and
 // Edge refuse a second with "A request is already pending"), so the second step ends it first.
 let quiet = null;
 
-export function mountPasskeyLogin(button, status, field, onSignedIn) {
+export function mountPasskeyLogin(button, status, field, onSignedIn, agent = '') {
   if (!PASSKEY_SIGN_IN_OFFERED || !button || !passkeysSupported()) return;
   button.hidden = false;
   const say = text => { if (status) { status.classList.toggle('is-error', !!text); status.textContent = text; } };
-  const finish = async credential => onSignedIn(await post('/auth/passkeys/login/finish', {credential}));
+  const at = agent ? {agent} : {};
+  const finish = async credential => onSignedIn(await post('/auth/passkeys/login/finish', {credential, ...at}));
   const shown = () => !!field && field.getClientRects().length > 0;
   // Autofill: a quiet request that waits until the person picks a passkey in the username list.
   const listen = async () => {
@@ -73,7 +74,7 @@ export function mountPasskeyLogin(button, status, field, onSignedIn) {
     const controller = new AbortController();
     quiet = controller;
     try {
-      const options = await post('/auth/passkeys/login/options');
+      const options = await post('/auth/passkeys/login/options', at);
       const credential = await assertion(options, {mediation: 'conditional', signal: controller.signal});
       if (credential && !controller.signal.aborted) await finish(credential);
     } catch (error) { if (!controller.signal.aborted) say(error.status === 401 ? 'That passkey did not sign you in. Try again.' : error.message); }
@@ -86,7 +87,7 @@ export function mountPasskeyLogin(button, status, field, onSignedIn) {
     button.disabled = true;
     say('');
     try {
-      const options = await post('/auth/passkeys/login/options');
+      const options = await post('/auth/passkeys/login/options', at);
       const credential = await assertion(options);
       if (credential) await finish(credential);
     } catch (error) { say(error.status === 401 ? 'That passkey did not sign you in. Try again.' : error.message); }

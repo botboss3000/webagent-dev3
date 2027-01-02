@@ -128,7 +128,9 @@ function reset(token) {
       if (!ok) { text.textContent = message || REFUSED; return; }
       const name = data.username ? ' as ' + String(data.username) : '';
       const guarded = data.passkeys_left > 0 || data.authenticator_on;
-      text.textContent = 'Password changed. Sign in' + name + '.' + (guarded ? ' Sign-in still asks for a passkey or a code.' : '');
+      // An account at one agent is signed in to in that agent's chat, not in this app's own form.
+      const where = token.startsWith('app_accounts.') ? '' : ' in the chat of the agent the mail named';
+      text.textContent = 'Password changed. Sign in' + name + where + '.' + (guarded ? ' Sign-in still asks for a passkey or a code.' : '');
       for (const node of card.querySelectorAll('fieldset, p:not([role=status])')) node.remove();
       label.remove(); input.remove(); show.remove(); save.remove(); card.append(close); close.focus();
     } catch { text.textContent = 'The app could not be reached. Try again in a moment.'; }
@@ -166,13 +168,14 @@ export function handleEmailLink() {
   const kind = hash.startsWith('#verify=') ? 'verify' : hash.startsWith('#reset=') ? 'reset' : '';
   if (!kind) return;
   history.replaceState(null, '', location.pathname + location.search);
-  const token = (/^#(?:verify|reset)=([0-9a-f]{64})$/.exec(hash) || [])[1] || '';
+  const token = (/^#(?:verify|reset)=((?:app_accounts|acc_[0-9a-f]{32})\.[0-9a-f]{64})$/.exec(hash) || [])[1] || '';
   (kind === 'verify' ? verify : reset)(token);
 }
 
 // The sign-in form's "Forgot password?": one address field and "Send link". The answer is the
-// same whatever the address (the server decides); only a verified address gets a mail.
-export function mountForgotPassword(toggle, form) {
+// same whatever the address (the server decides); only a verified address gets a mail. `agent` is
+// the agent whose accounts are meant; none: the app's own.
+export function mountForgotPassword(toggle, form, agent = '') {
   if (!toggle || !form) return;
   const input = form.querySelector('input');
   const status = form.querySelector('[role=status]');
@@ -183,7 +186,7 @@ export function mountForgotPassword(toggle, form) {
     submit.disabled = true;
     status.textContent = 'Sending…';
     try {
-      const {message} = await post('/auth/password-reset', {email: input.value.trim()});
+      const {message} = await post('/auth/password-reset', {email: input.value.trim(), ...(agent && {agent})});
       status.textContent = message || 'Try again in a moment.';
     } catch { status.textContent = 'The app could not be reached. Try again in a moment.'; }
     finally { submit.disabled = false; }

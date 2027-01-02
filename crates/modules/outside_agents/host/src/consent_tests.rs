@@ -158,7 +158,7 @@ async fn a_signed_in_person_connects_an_app() {
 #[tokio::test]
 async fn a_signed_out_browser_learns_nothing_about_the_agent() {
     let desk = Desk::new().await;
-    let (status, known) = desk.preview(None, &[]).await;
+    let (status, mut known) = desk.preview(None, &[]).await;
     assert_eq!(
         (status, &known["state"]),
         (StatusCode::OK, &json!("sign_in"))
@@ -167,7 +167,11 @@ async fn a_signed_out_browser_learns_nothing_about_the_agent() {
         assert!(known[field].is_null(), "{field}");
     }
     let other = [("resource", "https://app.example/agent/nobody/mcp")];
-    assert_eq!(desk.preview(None, &other).await, (status, known));
+    let (answer, mut nobody) = desk.preview(None, &other).await;
+    // The only difference is the name each request brought itself.
+    assert_eq!(known["sign_in_at"].take(), "helper");
+    assert_eq!(nobody["sign_in_at"].take(), "nobody");
+    assert_eq!((answer, nobody), (status, known));
 
     // Signed in: an unknown agent and one whose level has this way off read the same.
     let unknown = desk.preview(Some(desk.user()), &other).await;

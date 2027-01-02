@@ -315,9 +315,13 @@ async fn a_guest_who_registered_or_is_gone_is_not_offered() {
 
 /// The page says no more than for an agent nobody knows, and an open page's press is refused.
 async fn closed(desk: &Desk, request: &str) {
-    let shown = look(desk, None, &[], T0).await;
+    let mut shown = look(desk, None, &[], T0).await;
     let unknown = [("resource", "https://app.example/agent/nobody/mcp")];
-    assert_eq!(shown, look(desk, None, &unknown, T0).await);
+    let mut nobody = look(desk, None, &unknown, T0).await;
+    // Only the name differs that the request itself carries.
+    shown["sign_in_at"].take();
+    nobody["sign_in_at"].take();
+    assert_eq!(shown, nobody);
     assert!(shown["visitor"].is_null() && shown["agent"].is_null());
     let pressed = press(desk, request, None, None, T0).await;
     assert_eq!(pressed.status, StatusCode::FORBIDDEN);

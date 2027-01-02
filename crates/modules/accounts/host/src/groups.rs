@@ -42,6 +42,12 @@ impl OpenAccounts for ClientGroup<'_> {
 }
 
 impl ClientGroup<'_> {
+    pub(crate) fn id(&self) -> AccountsId {
+        self.id.clone()
+    }
+    pub(crate) fn app_pool(&self) -> &sqlx::SqlitePool {
+        &self.store.app_pool
+    }
     pub fn repository(&self) -> Repository<'_, &Self> {
         Repository::new(&self.open.pool, &self.store.app_pool, self).in_group(self.id.clone())
     }

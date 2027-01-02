@@ -14,6 +14,7 @@ pub mod phase3_api;
 pub mod plans;
 pub mod registration;
 pub mod request_limits;
+pub mod sign_in_group;
 pub mod unreadable_accounts;
 pub mod website_return;
 

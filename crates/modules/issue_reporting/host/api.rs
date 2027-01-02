@@ -472,7 +472,7 @@ mod tests {
 
     async fn cookie(app: &crate::App, user: &str) -> String {
         let account = app.store.account_by_id(user).await.unwrap().unwrap();
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),

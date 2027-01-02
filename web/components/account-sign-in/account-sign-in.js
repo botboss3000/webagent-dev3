@@ -2,6 +2,7 @@
 // on Manage account for a guest, and in the chat for /login and /signup (chat/core/sign-in-panel.js). Styles in account-sign-in.css.
 
 import { api } from '../../shell/api.js';
+import { brand } from '../../shared-assets/brand/brand.js';
 import { confirmDialog } from '../confirm-dialog/confirm-dialog.js';
 import { createConfigForm, createConfigList, createTextRow } from '../config-rows/config-rows.js';
 import { mountPasskeyLogin } from '../passkey/passkey.js';
@@ -30,8 +31,15 @@ const LEAVE_GUEST_CHATS = {
   approveLabel: 'Sign in',
 };
 
+/** Before a guest goes on at an agent with accounts of its own: whether they leave the chats they have. */
+export const leaveGuestChats = async () => !(await hasGuestChats()) || confirmDialog({
+  title: LEAVE_GUEST_CHATS.title,
+  text: 'This agent has its own accounts. Your guest chats stay on this guest account and will not open after you continue.',
+  approveLabel: 'Continue',
+});
+
 // "Forgot password?" and its address field, as on the full-page sign-in screen.
-function forgotPassword() {
+function forgotPassword(agent) {
   const wrap = element('div', 'account-sign-in-forgot');
   const toggle = element('button', 'btn', 'Forgot password?');
   toggle.type = 'button';
@@ -47,7 +55,7 @@ function forgotPassword() {
   status.setAttribute('role', 'status');
   form.append(address, send, status);
   wrap.append(toggle, form);
-  void import('../../shell/sign-in/email-link.js').then(({ mountForgotPassword }) => mountForgotPassword(toggle, form));
+  void import('../../shell/sign-in/email-link.js').then(({ mountForgotPassword }) => mountForgotPassword(toggle, form, agent));
   return wrap;
 }
 
@@ -55,10 +63,12 @@ function forgotPassword() {
  * The sign-in and create-account form in one: `register` opens it on Create account. A finished
  * sign-in reloads the page (or calls `onSignedIn(register)`), and one that would leave guest chats
  * behind asks first. `forgot` adds "Forgot password?"; `onMode(register)` hears a switch. Returns
- * {element, setRegister(on), say(text)}; `say` shows a line under the form. `sample(username)` stands in
+ * {element, setRegister(on), say(text)}; `say` shows a line under the form. `agent` is the agent whose
+ * accounts are meant (none: the app's own), and `elsewhere` {name, guest} who this browser is signed in
+ * as with other accounts, which any sign-in here ends. `sample(username)` stands in
  * for the server in a demonstration: nothing is asked or sent.
  */
-export function createAccountSignIn({ register: startRegister = false, forgot = false, onMode = null, sample = null, onSignedIn = () => window.location.reload() } = {}) {
+export function createAccountSignIn({ register: startRegister = false, forgot = false, onMode = null, agent = '', elsewhere = null, sample = null, onSignedIn = () => window.location.reload() } = {}) {
   const box = element('div', 'account-sign-in');
   const list = createConfigList(box, { label: 'Sign in', plain: true });
   let register = false;
@@ -104,12 +114,12 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
   const said = element('p', 'account-sign-in-status');
   said.setAttribute('role', 'status');
   box.append(passkey, said);
-  const reset = forgot ? forgotPassword() : null;
+  const reset = forgot ? forgotPassword(agent) : null;
   if (reset) box.append(reset);
   // No username field: the sidebar field is not marked for passkey autofill, so a background
   // request would bring nothing, use the passkey allowance all visitors share on every page view,
   // and block the passkey second step in Chrome and Edge. A challenge is asked only on a press.
-  if (!sample) mountPasskeyLogin(passkey, said, null, () => onSignedIn(false));
+  if (!sample) mountPasskeyLogin(passkey, said, null, () => onSignedIn(false), agent);
   function setRegister(on) {
     if (register === on) return;
     register = on;
@@ -125,20 +135,25 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
   toggle.addEventListener('click', () => setRegister(!register));
   setRegister(startRegister);
   // A sign-in leaves this browser's guest chats on the guest account, so with any there it asks
-  // first (password or passkey button alike). Creating an account keeps the chats and never asks.
+  // first (password or passkey button alike). Creating an account keeps the chats and never asks,
+  // except with other accounts than the ones this browser is signed in to.
   let approved = false;
   let asking = false;
   box.addEventListener('click', async (event) => {
     // The passkey button signs in also while the form shows Create account, so it asks there too.
     const button = event.target.closest('.account-sign-in-passkey')
-      || (!register && event.target.closest('.cfr-form-bar .btn-primary'));
+      || ((!register || elsewhere) && event.target.closest('.cfr-form-bar .btn-primary'));
     if (approved || sample || !button) return;
     event.preventDefault();
     event.stopPropagation();
     if (asking) return;
     asking = true;
-    const chats = await hasGuestChats();
-    const proceed = !chats || (await confirmDialog({ ...LEAVE_GUEST_CHATS, from: button }));
+    const account = elsewhere && !elsewhere.guest;
+    const chats = account || await hasGuestChats();
+    const question = account
+      ? { title: 'Sign out first?', text: `This signs you out of ${brand.name} as ${elsewhere.name}.`, approveLabel: register ? 'Create account' : 'Sign in' }
+      : { ...LEAVE_GUEST_CHATS, ...(register && { approveLabel: 'Create account' }) };
+    const proceed = !chats || (await confirmDialog({ ...question, from: button }));
     asking = false;
     if (!proceed) return;
     approved = true;
@@ -151,7 +166,7 @@ export function createAccountSignIn({ register: startRegister = false, forgot = 
     {
       if (register && values.password !== values.repeat_password) throw Error(MISMATCH);
       if (sample) return void sample(String(values.username || '').trim());
-      const body = { username: String(values.username || '').trim(), password: values.password || '' };
+      const body = { username: String(values.username || '').trim(), password: values.password || '', ...(agent && { agent }) };
       const response = await fetch(`/api/v3/auth/${register ? 'register' : 'login'}`, {
         method: 'POST', credentials: 'same-origin', cache: 'no-store',
         headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' },

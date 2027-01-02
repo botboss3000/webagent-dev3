@@ -2516,7 +2516,7 @@ mod tests {
             .await
             .unwrap()
             .unwrap();
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let account = app.store.account_by_id("admin").await.unwrap().unwrap();
         app.store.put_account_doc(&format!("auth:{}",digest(&json!(token))),&json!({"user_id":"admin","generation":account["generation"],"expires":now()+3600,"csrf":"messaging-fixture"})).await.unwrap();
         let router = crate::api::router(app.clone());

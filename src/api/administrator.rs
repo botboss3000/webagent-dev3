@@ -63,7 +63,7 @@ mod notice_tests {
     #[tokio::test]
     async fn routes_require_auth_csrf_and_owned_session() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),

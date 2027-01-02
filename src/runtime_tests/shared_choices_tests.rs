@@ -56,7 +56,7 @@ pub(super) async fn change(app: &App, sid: &str, user: &str, what: PersonChange)
 
 pub(super) async fn sign_in(app: &App, user: &str) -> String {
     let account = app.store.account_by_id(user).await.unwrap().unwrap();
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),

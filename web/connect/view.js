@@ -49,12 +49,13 @@ function rights({ way, level, guard_on: guard }) {
 export function mountConnect({ main, query, call, session = async () => {}, signInForm, go, returnAfter = SHOWN_MS }) {
   // One form for the whole visit, so choosing a way keeps what is typed in it.
   let form = null;
-  function theForm() {
+  function theForm(agent = '') {
     if (form) return form;
     form = node('section', '', 'connect-part');
     const title = node('h2', 'Sign in');
     form.append(title, signInForm({
       forgot: true,
+      agent,
       onMode: (register) => { title.textContent = register ? 'Create an account' : 'Sign in'; },
       onSignedIn: async () => { form = null; await session(); await load(); },
     }));
@@ -117,7 +118,7 @@ export function mountConnect({ main, query, call, session = async () => {}, sign
 
   /** Signed out: the form, and below it going on without an account where the agent allows it. */
   function signedOut(shown) {
-    const parts = [...head(shown), theForm()];
+    const parts = [...head(shown), theForm(shown.sign_in_at)];
     if (shown.visitor) parts.push(node('div', 'or', 'connect-or'), ...visitor(shown));
     show(...parts, cancel(shown, 'connect-link'));
   }

@@ -3115,7 +3115,7 @@ mod authenticated_caller_namespace_tests {
             .await
             .unwrap();
         let refreshed = app.store.account_by_id(&uid).await.unwrap().unwrap();
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store.put_account_doc(&format!("auth:{}",digest(&json!(token))),&json!({"user_id":uid,"generation":refreshed["generation"],"expires":now()+3600,"csrf":"module-csrf"})).await.unwrap();
         let router = crate::api::router(app.clone());
         let (status, body) =

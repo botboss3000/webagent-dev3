@@ -12,6 +12,7 @@ use crate::store::session::FollowupQueueStoreExt;
 use crate::store::session::MainNotesStoreExt;
 use crate::store::StoreRootExt;
 use webagent_access::chat_people::HistoryFrom;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 pub(crate) async fn workflow_policy_get(State(app): State<App>) -> Api {
     let policy = current_workflow_policy(&app).await?;
@@ -290,12 +291,11 @@ pub(crate) async fn events(
                         webagent_outside_agents_host::page_record(&app.store, &auth_key).await
                     } else if auth_key.starts_with("auth:") {
                         // The sign-in this stream was opened under, read again from Accounts.
-                        app.store
-                            .accounts_repository()
-                            .sign_in_record(&auth_key)
-                            .await
-                            .ok()
-                            .flatten()
+                        let record = async {
+                            let accounts = GroupAccounts::of_user(&app.store, &user_id).await?;
+                            accounts.repository().sign_in_record(&auth_key).await
+                        };
+                        record.await.ok().flatten()
                     } else {
                         // A website widget's credential.
                         app.store.get(&auth_key).await.ok().flatten()

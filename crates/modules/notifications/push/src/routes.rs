@@ -30,7 +30,7 @@ use std::collections::HashSet;
 use std::sync::Mutex;
 use webagent_access::identity::{CredentialKind, Identity};
 use webagent_accounts::LoginAttempts;
-use webagent_accounts_host::AccountsStore;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_app_state::{App, State};
 use webagent_chat_host_storage::help_alerts;
 use webagent_host_core::{bad, now, uuid, Api, ApiError, StoreCore};
@@ -156,18 +156,25 @@ fn person(identity: Option<&Identity>) -> Result<&Identity, ApiError> {
     Ok(identity)
 }
 
-/// Whether the sign-in record `key` exists now.
-async fn sign_in_exists(core: &StoreCore, key: &str) -> Result<bool, ApiError> {
-    Ok(core.accounts_repository().sign_in_exists(key).await?)
+/// Whether the sign-in record `key` of `user` exists now.
+async fn sign_in_exists(core: &StoreCore, user: &str, key: &str) -> Result<bool, ApiError> {
+    let accounts = GroupAccounts::of_user(core, user).await?;
+    Ok(accounts.repository().sign_in_exists(key).await?)
 }
 
 /// After a device was written: whether the sign-in it was written under is still there. If it was
 /// revoked in between, the revoke may have looked for devices before this one was written, so the
 /// device ends here.
-async fn still_signed_in(core: &StoreCore, id: &str, key: &str, at: i64) -> Result<bool, ApiError> {
+async fn still_signed_in(
+    core: &StoreCore,
+    user: &str,
+    id: &str,
+    key: &str,
+    at: i64,
+) -> Result<bool, ApiError> {
     #[cfg(test)]
     tests::between_the_looks().await;
-    if sign_in_exists(core, key).await? {
+    if sign_in_exists(core, user, key).await? {
         return Ok(true);
     }
     let mut tx = write(core).await?;
@@ -494,8 +501,9 @@ async fn turn_on_in<S: Sender>(
     // Everything the transaction needs is read and sealed first, so it never waits on itself:
     // the account and its address key for the mail, the sealed address, the proof value.
     let name = device_name(&agent);
-    let device_mail = core
-        .accounts_repository()
+    let device_mail = GroupAccounts::of_user(core, user)
+        .await?
+        .repository()
         .push_device_mail(push.mail.as_ref(), user, &name)
         .await?;
     let sealed = core.seal(&subscription.sealed_value(&agent))?;
@@ -503,7 +511,7 @@ async fn turn_on_in<S: Sender>(
     let written_at = stamp(at);
     // Written only now, and only while the sign-in record exists: a revoke that arrived while
     // the first notification was on its way leaves nothing behind.
-    let signed_in = sign_in_exists(core, &identity.credential_key).await?;
+    let signed_in = sign_in_exists(core, identity.user_id(), &identity.credential_key).await?;
     let mut tx = write(core).await?;
     let address = Address {
         digest: &digest,
@@ -533,7 +541,14 @@ async fn turn_on_in<S: Sender>(
                 _ => None,
             };
             tx.commit().await.map_err(anyhow::Error::from)?;
-            let kept = still_signed_in(core, &id, &identity.credential_key, written_at).await;
+            let kept = still_signed_in(
+                core,
+                identity.user_id(),
+                &id,
+                &identity.credential_key,
+                written_at,
+            )
+            .await;
             match queued {
                 Some(true) => mail::wake(),
                 Some(false) => tracing::warn!(
@@ -633,7 +648,7 @@ async fn opened_in<S: Sender>(
         given: given.as_deref(),
         fresh: &fresh_digest,
     };
-    let signed_in = sign_in_exists(core, &identity.credential_key).await?;
+    let signed_in = sign_in_exists(core, identity.user_id(), &identity.credential_key).await?;
     let mut tx = write(core).await?;
     let answer = store::opened(
         &mut tx,
@@ -665,7 +680,15 @@ async fn opened_in<S: Sender>(
     // notification sent here (an iPhone's tap may only bring the app forward).
     if state["state"] == "on" {
         if let Some(id) = state["id"].as_str().map(str::to_owned) {
-            if !still_signed_in(core, &id, &identity.credential_key, written_at).await? {
+            if !still_signed_in(
+                core,
+                identity.user_id(),
+                &id,
+                &identity.credential_key,
+                written_at,
+            )
+            .await?
+            {
                 return Err(refused(StatusCode::UNAUTHORIZED, SIGN_IN));
             }
             let (open, closed) = crate::sender::handled_places(push.store, &id, written_at).await?;

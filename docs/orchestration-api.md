@@ -16,7 +16,8 @@ protected build broker socket.
 
 The general `/api/v3` routes use the existing browser session. Sign in with
 `POST /api/v3/auth/login` using an approved account and a JSON body containing
-`username` and `password`. Keep the returned `v3_session` cookie and
+`username` and `password`; an optional `agent` signs in at an agent with accounts of
+its own ([accounts-sign-in.md](accounts-sign-in.md)). Keep the returned `v3_session` cookie and
 `csrf_token` private. Send the cookie on reads. Also send
 `X-CSRF-Token: <csrf_token>` on writes. The cookie is Secure on the public
 HTTPS origin; HTTP clients using the Tailscale origin must explicitly attach

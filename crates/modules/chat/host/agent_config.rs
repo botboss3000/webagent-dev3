@@ -692,7 +692,7 @@ mod tests {
     }
     /// A signed-in browser's cookie, as the diagnostics route tests make one.
     async fn browser_cookie(app: &App) -> String {
-        let token = uuid::Uuid::new_v4().to_string();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),

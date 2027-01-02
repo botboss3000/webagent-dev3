@@ -65,7 +65,9 @@ pub async fn page_for(
     };
     let live = app.store.live_access(user, agent).await?;
     let role = live.principal.role;
-    let new_here = role == access::Role::Guest
+    // A guest of other accounts than the agent's has no record here either, and is not new.
+    let new_here = live.blocked.is_none()
+        && role == access::Role::Guest
         && !live.principal.test_account
         && new_to(app, user, agent).await?;
     if !(live.admitted() || new_here) || role == access::Role::Administrator {

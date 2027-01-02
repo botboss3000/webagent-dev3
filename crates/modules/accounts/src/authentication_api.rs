@@ -42,9 +42,10 @@ pub async fn login<C: RecordCodec, H: Host>(
     origin(headers, secure)?;
     let username = required(body, "username", 128)?;
     required(body, "password", 1024)?;
+    let counted = repo.attempt_name(username);
     let limits = crate::RequestLimits::from_policy(&host.registration_policy()?)?;
     if !attempts
-        .admit_with(&limits, crate::Admission::Login, client, username, now)
+        .admit_with(&limits, crate::Admission::Login, client, &counted, now)
         .await
     {
         return Err(Error::Public(
@@ -54,7 +55,7 @@ pub async fn login<C: RecordCodec, H: Host>(
     }
     let protection = crate::LoginProtection::from_policy(&host.registration_policy()?)?;
     let delay = match attempts
-        .login_gate(&protection, client, username, now)
+        .login_gate(&protection, client, &counted, now)
         .await
     {
         crate::LoginGate::Blocked { retry_after } => return Ok(blocked(retry_after)),
@@ -67,7 +68,7 @@ pub async fn login<C: RecordCodec, H: Host>(
     let result = login_admitted(repo, host, attempts, headers, body, secure, request).await;
     if matches!(&result, Err(Error::Public(StatusCode::UNAUTHORIZED, _))) {
         attempts
-            .failed_login(&protection, client, username, now)
+            .failed_login(&protection, client, &counted, now)
             .await;
     }
     result
@@ -144,6 +145,7 @@ pub(crate) async fn login_admitted<C: RecordCodec, H: Host>(
             .issue_login_step(
                 &proof.identity().user_id,
                 proof.generation(),
+                body["agent"].as_str(),
                 i64::try_from(now).unwrap_or(i64::MAX),
             )
             .await?;
@@ -153,13 +155,17 @@ pub(crate) async fn login_admitted<C: RecordCodec, H: Host>(
     }
     repo.record_user_login(&proof.identity().user_id, now)
         .await?;
-    attempts.successful_login(client, username).await;
+    attempts
+        .successful_login(client, &repo.attempt_name(username))
+        .await;
     let user = proof.identity().username.clone();
     let user_agent = headers
         .get("user-agent")
         .and_then(|v| v.to_str().ok())
         .unwrap_or("Unknown browser");
-    let session = repo.issue_verified_session(proof, now, user_agent).await?;
+    let session = repo
+        .issue_verified_session(proof, now, user_agent, body["agent"].as_str())
+        .await?;
     let mut response = Json(json!({"csrf_token":session.csrf,"user":user})).into_response();
     response.headers_mut().insert(
         "set-cookie",
@@ -232,7 +238,7 @@ pub async fn me<C: RecordCodec, H: Host>(repo: &Repository<'_, C>, host: &H, doc
         .administrator_account(&account)
         .map_err(|_| bad("Account unavailable"))?;
     Ok(Json(
-        json!({"user":account["username"],"user_id":user,"display_name":profile.as_ref().map(|p|&p["display_name"]),"time_zone":profile.as_ref().map(|p|&p["time_zone"]),"time_zone_source":profile.as_ref().map(|p|&p["time_zone_source"]),"is_admin":administrator,"role":account["role"],"status":account["status"],"tier_id":account["tier_id"],"csrf_token":doc["csrf"]}),
+        json!({"home_agent":doc["home_agent"],"user":account["username"],"user_id":user,"display_name":profile.as_ref().map(|p|&p["display_name"]),"time_zone":profile.as_ref().map(|p|&p["time_zone"]),"time_zone_source":profile.as_ref().map(|p|&p["time_zone_source"]),"is_admin":administrator,"role":account["role"],"status":account["status"],"tier_id":account["tier_id"],"csrf_token":doc["csrf"]}),
     ))
 }
 pub async fn logout<C: RecordCodec>(

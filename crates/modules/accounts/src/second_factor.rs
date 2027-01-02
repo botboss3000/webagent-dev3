@@ -259,10 +259,13 @@ impl<C: RecordCodec> Repository<'_, C> {
         &self,
         user_id: &str,
         generation: &str,
+        agent: Option<&str>,
         now: i64,
     ) -> anyhow::Result<String> {
         let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
-        let bound = self.seal(&json!({"generation": generation}))?;
+        let mut bound = self.home(agent);
+        bound["generation"] = json!(generation);
+        let bound = self.seal(&bound)?;
         let token = account_tokens::issue(
             &mut tx,
             user_id,
@@ -274,7 +277,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         )
         .await?;
         tx.commit().await?;
-        Ok(token)
+        Ok(self.with_group(&token))
     }
 
     /// Mail the owner how many recovery codes are left after one was used.
@@ -371,7 +374,7 @@ pub async fn second_step<C: RecordCodec, H: Host>(
             "Try again in one minute",
         ));
     }
-    let token = body["step"].as_str().unwrap_or_default();
+    let token = repo.own_secret(body["step"].as_str().unwrap_or_default());
     let rp = match body.get("assertion") {
         Some(_) => Some(crate::passkeys::Rp::of(headers, secure)?),
         None => None,
@@ -400,8 +403,9 @@ pub async fn second_step<C: RecordCodec, H: Host>(
         .await?
         .ok_or_else(unauthorized)?;
     let username = account["username"].as_str().unwrap_or_default().to_owned();
+    let counted = repo.attempt_name(&username);
     if let crate::LoginGate::Blocked { retry_after } = attempts
-        .login_gate(&protection, client, &username, now)
+        .login_gate(&protection, client, &counted, now)
         .await
     {
         return Err(public(
@@ -431,7 +435,7 @@ pub async fn second_step<C: RecordCodec, H: Host>(
         // Kept: a passkey challenge stays used and a "possibly copied" mark stays.
         tx.commit().await.map_err(anyhow::Error::from)?;
         attempts
-            .failed_login(&protection, client, &username, now)
+            .failed_login(&protection, client, &counted, now)
             .await;
         return Err(unauthorized());
     };
@@ -449,7 +453,7 @@ pub async fn second_step<C: RecordCodec, H: Host>(
     if queued {
         mail::wake();
     }
-    attempts.successful_login(client, &username).await;
+    attempts.successful_login(client, &counted).await;
     repo.record_user_login(&user_id, now).await?;
     let generation = current["generation"].as_str().unwrap_or_default();
     let method = match proof {
@@ -457,16 +461,11 @@ pub async fn second_step<C: RecordCodec, H: Host>(
         Proof::Recovery(_) => "recovery",
         Proof::Passkey(_) => "passkey",
     };
-    let methods = json!({"methods": ["password", method], "authenticated_at": now});
-    let session = issue_sign_in(
-        repo,
-        &current,
-        generation,
-        now,
-        user_agent(headers),
-        methods,
-    )
-    .await?;
+    let mut extra = repo.home(bound["home_agent"].as_str());
+    extra["methods"] = json!(["password", method]);
+    extra["authenticated_at"] = json!(now);
+    let session =
+        issue_sign_in(repo, &current, generation, now, user_agent(headers), extra).await?;
     signed_in(session, json!({"user": username}), now, secure)
 }
 
@@ -547,12 +546,12 @@ pub(crate) async fn wrong_try<C: RecordCodec, H: Host>(
     now: u64,
 ) -> Result<Error, Error> {
     let protection = crate::LoginProtection::from_policy(&host.registration_policy()?)?;
-    let username = account["username"].as_str().unwrap_or_default();
+    let username = repo.attempt_name(account["username"].as_str().unwrap_or_default());
     attempts
         .failed_login(
             &protection,
             std::net::Ipv4Addr::UNSPECIFIED.into(),
-            username,
+            &username,
             now,
         )
         .await;
@@ -837,7 +836,7 @@ pub async fn totp_enable<C: RecordCodec, H: Host>(
         &generation,
         now,
         user_agent(headers),
-        json!({}),
+        repo.home(doc["home_agent"].as_str()),
     )
     .await?;
     signed_in(
@@ -882,7 +881,7 @@ pub async fn totp_disable<C: RecordCodec, H: Host>(
         &generation,
         now,
         user_agent(headers),
-        json!({}),
+        repo.home(doc["home_agent"].as_str()),
     )
     .await?;
     signed_in(session, json!({"ok": true}), now, secure)
@@ -931,7 +930,7 @@ pub async fn new_recovery_codes<C: RecordCodec, H: Host>(
         &generation,
         now,
         user_agent(headers),
-        json!({}),
+        repo.home(doc["home_agent"].as_str()),
     )
     .await?;
     signed_in(

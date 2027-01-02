@@ -26,7 +26,7 @@ fn configure(setup: &Setup, address: &str, enabled: bool) {
 async fn setup() -> Setup {
     let (root, app) = crate::runtime_tests::fixture().await;
     let sid = crate::runtime_tests::conversation(&app).await;
-    let (token, csrf) = (crate::uuid(), crate::uuid());
+    let (token, csrf) = (crate::runtime_tests::new_cookie(), crate::uuid());
     let account = app.store.account_by_id("admin").await.unwrap().unwrap();
     app.store
         .put_account_doc(

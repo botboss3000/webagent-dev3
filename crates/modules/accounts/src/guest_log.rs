@@ -8,6 +8,7 @@
 //! location, browser, language, referrer) is sealed. Detail older than
 //! `request_limits.guest_log_days` is folded into daily counts per agent and outcome, which go
 //! after `guest_log_count_days` ([`Repository::prune_guest_log`]).
+use crate::groups::Due;
 use crate::{GuestRefusal, GuestTarget, RecordCodec, Repository, RequestLimits};
 use anyhow::Result;
 use axum::http::HeaderMap;
@@ -19,6 +20,8 @@ use std::net::IpAddr;
 const SAMPLE_LOOK: i64 = 20;
 
 const DAY: u64 = 86_400;
+/// Sign-ins one step of [`Repository::clean_up_group`] looks at.
+const SIGN_INS: u32 = 200;
 /// The outcome of an admitted attempt; refusals use [`GuestRefusal::label`].
 pub const ADMITTED: &str = "admitted";
 /// The outcome of an admitted visitor of an outside agent (docs/outside-agents/access.md, section
@@ -363,13 +366,15 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// Stores the sealed detail (address, browser, page) of `entry`, written after the entry. A
     /// crash in between leaves an entry without detail, which still counts toward every cap.
     async fn keep_detail(&self, entry: i64, at: i64, sealed: &[u8]) -> Result<()> {
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("INSERT OR REPLACE INTO guest_details(entry,at,value) VALUES(?,?,?)")
             .bind(entry)
             .bind(at)
             .bind(sealed)
-            .execute(self.accounts)
+            .execute(&mut *tx)
             .await?;
-        Ok(())
+        self.expect_work(Due::CleanUp, at + seconds(DAY)).await?;
+        Ok(tx.commit().await?)
     }
 
     /// The detail of `entry`: its own record or, for an entry written before those existed, the
@@ -456,16 +461,33 @@ impl<C: RecordCodec> Repository<'_, C> {
         .await?
         .rows_affected();
         tx.commit().await?;
-        // By their own time, so detail whose entry is gone goes too.
-        sqlx::query(
+        self.prune_details(cutoff).await?;
+        Ok(rows.len() as u64 + days)
+    }
+
+    /// One batch of the details written before `cutoff`. By their own time, so detail whose entry
+    /// is gone goes too. Returns how many went.
+    async fn prune_details(&self, cutoff: i64) -> Result<u64> {
+        Ok(sqlx::query(
             "DELETE FROM guest_details WHERE entry IN \
              (SELECT entry FROM guest_details WHERE at<? ORDER BY at LIMIT ?)",
         )
         .bind(cutoff)
         .bind(PRUNE_BATCH)
         .execute(self.accounts)
-        .await?;
-        Ok(rows.len() as u64 + days)
+        .await?
+        .rows_affected())
+    }
+
+    /// The clean-up of a client group's own file: ended sign-ins, and details past `detail_days`.
+    pub async fn clean_up_group(&self, detail_days: u32, now: u64) -> Result<()> {
+        let cutoff = seconds(now.saturating_sub(u64::from(detail_days).saturating_mul(DAY)));
+        while self.prune_details(cutoff).await? > 0 {}
+        let mut after = String::new();
+        while let (_, Some(next)) = self.prune_ended_sign_ins(&after, SIGN_INS, now).await? {
+            after = next;
+        }
+        Ok(())
     }
 
     /// The administrator's view of the log over the last `days` days: attempts per outcome

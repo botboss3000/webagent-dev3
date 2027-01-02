@@ -657,6 +657,29 @@ async fn all_sign_ins_end_in_both_databases() {
         .unwrap();
     assert_eq!(count(&file, "SELECT COUNT(*) FROM docs").await, 0);
     close_pool(&file).await;
+
+    // A client's file that is missing stops nothing else, and the error names its group.
+    let aside = path.with_extension("aside");
+    std::fs::rename(&path, &aside).unwrap();
+    sqlx::query("UPDATE shared_invitations SET revoked=0 WHERE id='open'")
+        .execute(&f.app)
+        .await
+        .unwrap();
+    let error = place::end_all_sign_ins(f.root.path()).await.err().unwrap();
+    assert!(format!("{error:#}").contains(id), "{error:#}");
+    let open = "SELECT COUNT(*) FROM shared_invitations WHERE revoked=0";
+    assert_eq!(count(&f.app, open).await, 0);
+    // Nobody signs in to a group whose deletion already removed the file.
+    let state = |state: &'static str| {
+        sqlx::query("UPDATE account_groups SET state=? WHERE accounts_id=?")
+            .bind(state)
+            .bind(id)
+            .execute(&f.app)
+    };
+    state("deleting").await.unwrap();
+    assert_eq!(place::end_all_sign_ins(f.root.path()).await.unwrap(), 0);
+    state("in_use").await.unwrap();
+    std::fs::rename(&aside, &path).unwrap();
     let after = f.start().await.unwrap();
     for left in [
         "SELECT COUNT(*) FROM docs WHERE key GLOB 'auth:*' AND length(key)=69",

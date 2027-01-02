@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 use webagent_access::capabilities::CapabilityLevel;
 use webagent_access::Role;
 use webagent_access_host_storage::AccessPolicyStore;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::{person_only, App, State};
 use webagent_host_core::ApiError;
@@ -79,9 +80,9 @@ fn unreadable(what: Unreadable) -> Response {
 /// a visitor connects by a step of its own.
 pub(crate) async fn signed_in(app: &App, headers: &HeaderMap) -> Result<Option<String>> {
     let token = webagent_accounts::session_token(headers);
-    let found = app
-        .store
-        .accounts_repository()
+    let accounts = GroupAccounts::of_cookie(&app.store, token).await?;
+    let found = accounts
+        .repository()
         .inspect_session(token, webagent_host_core::now())
         .await?;
     let Some(found) = found else {
@@ -190,6 +191,8 @@ impl Door<'_> {
             (agent, way, user, standing.basis)
         } else {
             shown["state"] = json!("sign_in");
+            // The name the request came with, for the sign-in form: whose accounts are meant.
+            shown["sign_in_at"] = json!(asked.address.name().unwrap_or(""));
             // Nothing says that this agent exists unless anybody may reach it.
             let mut open = Vec::new();
             for way in ways {

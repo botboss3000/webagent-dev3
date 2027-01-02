@@ -155,7 +155,7 @@ mod tests {
     #[tokio::test]
     async fn cancellation_route_requires_auth_csrf_and_admin() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
             .put_account_doc(
@@ -241,7 +241,7 @@ mod tests {
     #[tokio::test]
     async fn extend_park_and_queue_routes_require_auth_and_csrf() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
             .put_account_doc(
@@ -294,7 +294,7 @@ mod tests {
     #[tokio::test]
     async fn task_route_requires_administrator_and_checks_the_task_id() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
             .put_account_doc(
@@ -333,7 +333,7 @@ mod tests {
     #[tokio::test]
     async fn scheduler_route_requires_auth_csrf_and_admin() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
             .put_account_doc(
@@ -425,7 +425,7 @@ mod tests {
     #[tokio::test]
     async fn reconcile_route_requires_auth_csrf_and_valid_fields() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
             .put_account_doc(
@@ -481,7 +481,7 @@ mod tests {
     #[tokio::test]
     async fn task_control_route_requires_auth_csrf_and_valid_fields() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let auth_key = format!("auth:{}", digest(&json!(token)));
         app.store
             .put_account_doc(
@@ -556,7 +556,7 @@ mod tests {
             .await
             .unwrap();
         let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),

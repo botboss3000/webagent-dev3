@@ -162,7 +162,7 @@ struct Caller {
 }
 
 async fn sign_in(app: &App, id: &str, generation: Value) -> Caller {
-    let (token, csrf) = (uuid(), uuid());
+    let (token, csrf) = (crate::runtime_tests::new_cookie(), uuid());
     app.store
         .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),

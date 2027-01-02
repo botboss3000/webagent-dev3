@@ -215,7 +215,7 @@ export function mountAccount(mount) {
   // The sidebar's own form, kept while the page redraws so typed words stay.
   function signInForm() {
     const box = node('div', '', 'account-section account-guest');
-    box.append(help('Create an account to keep your guest chats, or log in to one you have.'), createAccountSignIn({ register: true }).element);
+    box.append(help('Create an account to keep your guest chats, or log in to one you have.'), createAccountSignIn({ register: true, agent: me.home_agent || '' }).element);
     return box;
   }
 

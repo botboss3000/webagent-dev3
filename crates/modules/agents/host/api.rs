@@ -2267,7 +2267,7 @@ mod tests {
         assert_eq!(controls["tool_result_deduplication"]["file_read"], false);
         // Exercise the actual authenticated ability route without exposing its private module.
         use tower::ServiceExt;
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),
             &json!({"csrf":"fixture","expires":crate::now()+3600,"generation":"fixture-generation"})).await.unwrap();
         let request = axum::http::Request::builder()

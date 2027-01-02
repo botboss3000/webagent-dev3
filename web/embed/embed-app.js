@@ -109,12 +109,10 @@ for (const type of ['input', 'submit']) document.addEventListener(type, () => { 
 
 // A returning visitor's resume token, kept in this widget's own storage (the browser keeps it
 // per website): reloads and other pages of the site reconnect the same guest or sign-in and its
-// chats instead of starting over. A guest's token is also kept for the whole website, so the
-// other agents' widgets on it reconnect the same guest (one guest per website); a sign-in stays
-// with the agent it connected. Storage can be unavailable; the widget then works per page.
+// chats instead of starting over. A guest's token is also kept for the whole website (SITE_GUEST_KEY
+// below), so the other agents' widgets on it reconnect the same guest (one guest per website and group
+// of accounts); a sign-in stays with the agent it connected. Storage can be unavailable; the widget then works per page.
 const RESUME_KEY = 'webagent.widget.resume:' + agentId;
-const SITE_GUEST_KEY = 'webagent.widget.guest:' + hostOrigin;
-const RESUME_KEYS = [RESUME_KEY, SITE_GUEST_KEY];
 const readKey = (key) => { try { return localStorage.getItem(key) || ''; } catch { return ''; } };
 const writeKey = (key, token) => { try { if (token) localStorage.setItem(key, token); else localStorage.removeItem(key); } catch { /* storage blocked */ } };
 const keepResume = (token, guest) => { writeKey(RESUME_KEY, token); if (guest) writeKey(SITE_GUEST_KEY, token); };
@@ -189,6 +187,9 @@ async function request(path, method = 'GET', body) {
 }
 
 const descriptor = await publicRequest('/embed/' + encodeURIComponent(agentId) + '/descriptor?origin=' + encodeURIComponent(hostOrigin));
+// The server names the website's guests: agents with the same accounts share them, others never meet.
+const SITE_GUEST_KEY = 'webagent.widget.guest:' + descriptor.guest_scope;
+const RESUME_KEYS = [RESUME_KEY, SITE_GUEST_KEY];
 const access = await publicRequest('/auth/access-mode').catch(() => ({ guest_access: false }));
 
 // A website that shows the chat as a side panel (its own data-layout, else the agent owner's choice): the header
@@ -511,6 +512,7 @@ async function ensureAuthenticated() {
   while (admitting || refreshing) await (admitting || refreshing);
   if (credential && Date.now() / 1000 < expires) return;
   if (await refresh()) return;
+  if (descriptor.guests_only && !(access.guest_access && descriptor.visitors)) throw Error('This chat takes no visitors at the moment');
   if (!(access.guest_access && descriptor.visitors)) throw Object.assign(Error('Sign in to send your message'), { signIn: true });
   await guest();
 }
@@ -561,6 +563,7 @@ const signIn = guard(async (register = false) => {
 
 /** The Connect card for somebody who joined a chat by a link made on this website and came back to it. */
 function connectJoined() {
+  if (descriptor.guests_only) return;
   // Connecting replaces the guest this browser keeps for the website, and a guest has no password to come back with.
   const kept = identity?.is_guest || readKey(SITE_GUEST_KEY);
   openWidgetSignIn(root, {
@@ -573,6 +576,8 @@ function connectJoined() {
 }
 
 function login(command = 'login') {
+  // An agent with accounts of its own: signing in to them is for its chat in the app.
+  if (descriptor.guests_only) { note('There is no sign-in here. Send a message to chat as a guest.'); return; }
   const register = command === 'signup';
   const live = credential && Date.now() / 1000 < expires;
   openWidgetSignIn(root, {

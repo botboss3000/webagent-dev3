@@ -58,12 +58,13 @@ const OPEN_WAIT_MS = 8000;
 
 // Signs a signed-out visitor in as a guest of `agentId` before their first message (open
 // registration only), as the widget does; later sends skip it. Refusals carry the server's reason:
-// an agent at its own daily guest cap answers 503 ("This agent is busy, try later").
-async function signInAsGuest(agentId) {
-  if (!window.__webagentSignedOut) return;
+// an agent at its own daily guest cap answers 503 ("This agent is busy, try later"). `leave` ends the
+// sign-in this browser has with other accounts than the agent's.
+async function signInAsGuest(agentId, leave = false) {
+  if (!window.__webagentSignedOut && !leave) return;
   const response = await fetch('/api/v3/auth/guest-login', {
     method: 'POST', credentials: 'same-origin', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' }, body: JSON.stringify({ agent: agentId }),
+    headers: { 'Content-Type': 'application/json', 'x-csrf-token': '' }, body: JSON.stringify({ agent: agentId, ...(leave && { leave }) }),
   });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -76,6 +77,18 @@ async function signInAsGuest(agentId) {
   window.__webagentSignedOut = null;
   // The shell rereads the account and agents and redraws the sidebar for the new guest.
   window.dispatchEvent(new CustomEvent('v3-guest-signed-in'));
+}
+
+// Before the first message to an agent with accounts of its own, from somebody signed in with others
+// (`me`): a guest goes on as a new guest of the agent, anyone else signs in or creates an account.
+async function enterAgent(agentId, me, signIn) {
+  if (me.role !== 'guest') {
+    await signIn('login', 'This agent has its own accounts.');
+    throw Error('Sign in to this agent to send your message.');
+  }
+  const { leaveGuestChats } = await import('../../components/account-sign-in/account-sign-in.js');
+  if (!(await leaveGuestChats())) throw Error('Not sent: your guest chats are kept.');
+  await signInAsGuest(agentId, true);
 }
 
 /** Focuses the composer field when `allowed` and focus is still where opening began (or nowhere). */
@@ -113,7 +126,7 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
   const signIn = transport.onLogin
     || ((command, say) => openChatSignIn(surface, { agentId: chosen?.agent_id || agentId, register: command === 'signup', say }));
   let me;
-  try { me = transport.me || await request('/auth/me'); } catch {
+  try { me = transport.me || await request('/auth/me' + (transport.request ? '' : '?agent=' + encodeURIComponent(welcomeAgent))); } catch {
     // Signed out in open registration with no session: the first send signs in as a guest.
     if (!window.__webagentSignedOut || chosen || transport.request || !surface.attachChat) {
       transcript.showStatus('Sign in to open this chat.');
@@ -141,7 +154,10 @@ export async function connectSession(surface, agentId = 'shared_default', chosen
     delete surface.dataset.session;
     transcript.showTranscript([]);
     focusComposer(composer, focusSource, (await loadSessionConfig(surface.dataset.profile || 'desktop')).composer_focus?.new_session !== false);
-    return armNewSession({ surface, composer, agentId, request, signIn, attach: (item) => surface.attachChat(item), note: (message) => transcript.showNotice(message) });
+    let entered = !me.other_accounts;
+    return armNewSession({ surface, composer, agentId, request, signIn,
+      before: async () => { if (!entered) { await enterAgent(agentId, me, signIn); entered = true; } },
+      attach: (item) => surface.attachChat(item), note: (message) => transcript.showNotice(message) });
   }
 
   transcript.showStatus('Opening…');

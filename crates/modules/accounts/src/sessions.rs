@@ -1,3 +1,4 @@
+use crate::groups::{cookie_group, Due};
 use crate::{AccountStatus, Identity, RecordCodec, Repository};
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -23,16 +24,22 @@ pub struct AuthenticatedSession {
     pub document: Value,
     pub key: String,
 }
-// Preserve the existing digest(json!(token)) key representation.
 /// A rolling sign-in moves its end forward at most this often (seconds), so a guest's use
 /// writes its sign-in record at most once a day.
 pub(crate) const ROLL_EVERY: u64 = 86_400;
+// The digest covers the group too, so a cookie with another group's name finds no record there.
 pub(crate) fn auth_key(token: &str) -> String {
     format!("auth:{}", webagent_configuration::digest(&json!(token)))
 }
 /// The sign-in record key of a browser cookie value; `None` for a malformed token.
 pub fn session_key(token: &str) -> Option<String> {
-    (token.len() == 36).then(|| auth_key(token))
+    cookie_group(token).map(|_| auth_key(token))
+}
+impl<C: RecordCodec> Repository<'_, C> {
+    /// The record key of `token` when it is a sign-in of this group.
+    fn own_key(&self, token: &str) -> Option<String> {
+        (cookie_group(token)? == self.group).then(|| auth_key(token))
+    }
 }
 impl<C: RecordCodec> Repository<'_, C> {
     /// Whether `user` has the sign-in `id`, which is then deleted, and its notification devices
@@ -100,7 +107,11 @@ impl<C: RecordCodec> Repository<'_, C> {
         proof: crate::VerifiedCredentials,
         now: u64,
         user_agent: &str,
+        agent: Option<&str>,
     ) -> Result<IssuedSession> {
+        let mut extra = self.home(agent);
+        extra["methods"] = json!(["password"]);
+        extra["authenticated_at"] = json!(now);
         let duration = self
             .session_days(&proof.identity().user_id)
             .await?
@@ -112,7 +123,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             now,
             user_agent,
             duration,
-            json!({"methods": ["password"], "authenticated_at": now}),
+            extra,
         )
         .await
     }
@@ -157,7 +168,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 && !generation.is_empty(),
             "Account is not active"
         );
-        let token = uuid::Uuid::new_v4().to_string();
+        let token = self.with_group(&uuid::Uuid::new_v4().to_string());
         let csrf = uuid::Uuid::new_v4().to_string();
         let id = uuid::Uuid::new_v4().to_string();
         let expires = now
@@ -169,11 +180,15 @@ impl<C: RecordCodec> Repository<'_, C> {
                 doc[key] = value.clone();
             }
         }
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
             .bind(auth_key(&token))
             .bind(self.seal(&doc)?)
-            .execute(self.accounts)
+            .execute(&mut *tx)
             .await?;
+        let tomorrow = i64::try_from(now.saturating_add(86_400))?;
+        self.expect_work(Due::CleanUp, tomorrow).await?;
+        tx.commit().await?;
         Ok(IssuedSession {
             token,
             csrf,
@@ -280,8 +295,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     /// Ends the sign-in of `token` and the notification devices opened under it.
     pub async fn logout(&self, token: &str) -> Result<()> {
-        if token.len() == 36 {
-            let key = auth_key(token);
+        if let Some(key) = self.own_key(token) {
             self.end_devices(&key, End::SignedOut).await;
             let mut tx = self.accounts.begin().await?;
             sqlx::query("DELETE FROM docs WHERE key=?")
@@ -308,6 +322,12 @@ impl<C: RecordCodec> Repository<'_, C> {
         tx.commit().await?;
         self.end_devices(key, End::Revoked).await;
         Ok(())
+    }
+    /// Ends the notification devices opened under the cookie `token`, of whichever group it is.
+    pub async fn end_devices_of(&self, token: &str) {
+        if let Some(key) = session_key(token) {
+            self.end_devices(&key, End::SignedOut).await;
+        }
     }
     /// Ends the notification devices opened under the sign-in `key`. They are kept in `app.db` and
     /// the sign-in is an account record, so this is a write of its own, made twice: before the
@@ -389,10 +409,10 @@ impl<C: RecordCodec> Repository<'_, C> {
     }
     /// Access page authorization deliberately precedes generation validation in browser middleware.
     pub async fn inspect_session(&self, token: &str, now: u64) -> Result<Option<SessionCandidate>> {
-        if token.len() != 36 {
+        let Some(key) = self.own_key(token) else {
             return Ok(None);
-        }
-        self.inspect_session_key(&auth_key(token), now).await
+        };
+        self.inspect_session_key(&key, now).await
     }
     async fn inspect_session_key(&self, key: &str, now: u64) -> Result<Option<SessionCandidate>> {
         if !key.starts_with("auth:") {
@@ -471,11 +491,11 @@ impl<C: RecordCodec> Repository<'_, C> {
 
 impl<C: RecordCodec> Repository<'_, C> {
     pub(crate) async fn auth_document(&self, token: &str) -> Result<Option<Value>> {
-        if token.len() != 36 {
+        let Some(key) = self.own_key(token) else {
             return Ok(None);
-        }
+        };
         let blob: Option<Vec<u8>> = sqlx::query_scalar("SELECT value FROM docs WHERE key=?")
-            .bind(auth_key(token))
+            .bind(key)
             .fetch_optional(self.accounts)
             .await?;
         blob.as_ref().map(|blob| self.unseal(blob)).transpose()

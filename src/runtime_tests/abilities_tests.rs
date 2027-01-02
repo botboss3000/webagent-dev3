@@ -587,7 +587,7 @@ async fn prompt_slot_api_requires_auth_csrf_and_current_revision() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -1068,7 +1068,7 @@ async fn ability_management_routes_enforce_auth_revisions_and_session_boundaries
 #[tokio::test]
 async fn web_access_api_support_auth_csrf_revision_and_persistence() {
     let (root, app) = fixture().await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -1234,8 +1234,8 @@ async fn tenant_ability_http_levels_effective_views_and_stale_updates() {
         .set_agent_membership(&user, "shared_default", access::Relationship::Member, 0)
         .await
         .unwrap();
-    let token = uuid();
-    let member_token = uuid();
+    let token = crate::runtime_tests::new_cookie();
+    let member_token = crate::runtime_tests::new_cookie();
     for (user, token, csrf) in [
         ("admin", token.as_str(), "a"),
         (user.as_str(), member_token.as_str(), "m"),

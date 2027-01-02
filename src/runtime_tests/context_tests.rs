@@ -462,7 +462,7 @@ async fn completed_run_memory_is_scoped_and_frozen_for_next_message() {
         .await
         .unwrap();
     assert_eq!(list["memories"].as_array().unwrap().len(), 1);
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),

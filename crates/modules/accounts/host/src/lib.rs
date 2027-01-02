@@ -2,6 +2,7 @@
 //! (`webagent_accounts::Repository`); this crate binds it to `StoreCore`'s
 //! account and application pools and codec. Root calls these methods on its `Store` through
 //! `Deref` with this trait imported.
+pub mod group_accounts;
 pub mod groups;
 pub mod place;
 

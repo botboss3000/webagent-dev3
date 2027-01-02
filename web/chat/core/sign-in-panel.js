@@ -95,8 +95,10 @@ function signedIn({ register, guest, agentId }) {
  * anyone else. `say` is a line under the form, such as why the chat asks. */
 export async function openChatSignIn(surface, { agentId, register = false, say = '' }) {
   const { api } = await import('../../shell/api.js');
-  const me = await api('/auth/me').catch((error) => { if (error.status === 401) return null; throw error; });
-  if (me && me.role !== 'guest') {
+  const me = await api('/auth/me?agent=' + encodeURIComponent(agentId)).catch((error) => { if (error.status === 401) return null; throw error; });
+  // Signed in, but not with the accounts this agent has: the form, which says what it ends.
+  const elsewhere = me?.other_accounts ? { name: me.display_name || me.user, guest: me.role === 'guest' } : null;
+  if (me && me.role !== 'guest' && !elsewhere) {
     showCard(surface, {
       title: `Signed in as ${me.display_name || me.user}`,
       message: 'To use another account, sign out first. This signs you out of the whole app in this browser.',
@@ -116,8 +118,8 @@ export async function openChatSignIn(surface, { agentId, register = false, say =
   const titleFor = (on) => (on ? `Create an account to chat with ${agent}` : `Sign in to chat with ${agent}`);
   let card = null;
   const form = createAccountSignIn({
-    register, forgot: true, onMode: (on) => card?.title(titleFor(on)),
-    onSignedIn: (registered) => signedIn({ register: registered, guest: Boolean(me), agentId }),
+    register, forgot: true, agent: agentId, elsewhere, onMode: (on) => card?.title(titleFor(on)),
+    onSignedIn: (registered) => signedIn({ register: registered && !elsewhere, guest: Boolean(me), agentId }),
   });
   card = showCard(surface, { title: titleFor(register), body: form.element });
   form.say(say);

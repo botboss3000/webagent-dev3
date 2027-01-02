@@ -905,7 +905,7 @@ async function boot() {
   }
   // Signed out, a mailed link or the widget's sign-in popup: that screen instead of the shell.
   const { gate } = await import('./sign-in/sign-in.js');
-  if (await gate()) {
+  if (await gate(linkedAgent)) {
     // Signed out: this browser's saved conversations go, as the old shell's sign-out did.
     void import('../chat/core/conversation-cache.js').then((cache) => cache.clearConversations());
     // The Builds page's kept list for this tab (admin/pages/builds/builds.js keep()).

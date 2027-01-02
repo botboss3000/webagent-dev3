@@ -284,7 +284,7 @@ mod administrator_pages_tests {
 
     /// Stores a browser session for `user` and returns its cookie header.
     async fn session(app: &crate::App, user: &str, user_agent: &str) -> String {
-        let token = uuid::Uuid::new_v4().to_string();
+        let token = crate::runtime_tests::new_cookie();
         let generation =
             app.store.account_by_id(user).await.unwrap().unwrap()["generation"].clone();
         app.store

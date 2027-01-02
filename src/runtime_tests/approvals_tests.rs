@@ -876,8 +876,8 @@ async fn phase3_http_tier_tools_and_agent_disable_reject_stale_approval() {
         .set_agent_membership(&user_id, "shared_default", access::Relationship::Member, 0)
         .await
         .unwrap();
-    let admin_token = uuid();
-    let user_token = uuid();
+    let admin_token = crate::runtime_tests::new_cookie();
+    let user_token = crate::runtime_tests::new_cookie();
     let admin_generation =
         app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
     let user_generation =
@@ -3227,7 +3227,7 @@ async fn signed_member(app: &App, name: &str, agent_administrator: bool) -> (Str
 }
 
 async fn sign_in(app: &App, id: &str, generation: Value) -> Signed {
-    let (token, csrf) = (uuid(), uuid());
+    let (token, csrf) = (crate::runtime_tests::new_cookie(), uuid());
     app.store
         .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),

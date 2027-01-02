@@ -6,50 +6,40 @@ use std::path::{Path, PathBuf};
 
 /// Files that use the app's own accounts directly (`accounts_repository()`). Before adding one:
 /// for what anybody may be or do, use `AccountsStore::account_by_id`, `listed_account` or
-/// `account_exists`, which look in every group.
+/// `account_exists`, which look in every group; for sign-ins and guests, use `GroupAccounts`.
 const OWN_ACCOUNTS_ONLY: &[&str] = &[
-    "crates/app-runs/src/lib.rs",
     "crates/modules/access/app/src/account_authentication.rs",
     "crates/modules/access/app/src/account_management.rs",
     "crates/modules/access/app/src/guest_archive.rs",
     "crates/modules/access/app/src/guest_rules.rs",
     "crates/modules/access/app/src/owner_dashboard.rs",
-    "crates/modules/access/app/src/registration.rs",
     "crates/modules/access/app/src/unreadable_accounts.rs",
     "crates/modules/access/app/src/website_return.rs",
     "crates/modules/access/host/repository.rs",
     "crates/modules/access/host-storage/src/accounts.rs",
+    "crates/modules/accounts/host/src/group_accounts.rs",
     "crates/modules/accounts/host/src/lib.rs",
     "crates/modules/administration/host/api/host_admin.rs",
     "crates/modules/agents/host/api.rs",
     "crates/modules/agents/host-storage/src/lib.rs",
     "crates/modules/browser/host/browser.rs",
-    "crates/modules/chat/access/src/lib.rs",
     "crates/modules/chat/host/api/shared_chat.rs",
     "crates/modules/chat/host-storage/src/help_alerts.rs",
     "crates/modules/chat/host-storage/src/shared_chat.rs",
     "crates/modules/engine/host/services.rs",
-    "crates/modules/notifications/host/api.rs",
     "crates/modules/notifications/host/callbacks.rs",
     "crates/modules/notifications/host/mail.rs",
     "crates/modules/notifications/messages/src/announcements.rs",
     "crates/modules/notifications/messages/src/fixtures.rs",
-    "crates/modules/notifications/push/src/routes.rs",
-    "crates/modules/notifications/push/src/sender.rs",
     "crates/modules/outside_agents/host/src/consent.rs",
-    "crates/modules/outside_agents/host/src/tokens.rs",
-    "crates/modules/outside_agents/host/src/visitor.rs",
     "crates/modules/storage/host/src/account_levels.rs",
     "crates/modules/storage/host/src/scan.rs",
     "crates/modules/webapp/host/ui_pages.rs",
     "crates/store-host/src/history_retention.rs",
     "src/accounts.rs",
     "src/api/accounts/guest_retention.rs",
-    "src/api/auth.rs",
-    "src/api/chat.rs",
     "src/api/embed.rs",
     "src/api/model_usage.rs",
-    "src/api/optional_auth.rs",
 ];
 
 /// Files that build an access repository without `with_groups`.

@@ -789,6 +789,27 @@
       "notes": "A random first-party id (app cookie, widget storage), not a fingerprint. Raise it during testing."
     },
     {
+      "id": "access.client_accounts.new_accounts_per_group_per_day",
+      "description": "Most new accounts one client's agents with accounts of their own can take per day. Each client is counted separately and apart from the app's own sign-ups.",
+      "type": "integer",
+      "pointer": "/client_accounts/new_accounts_per_group_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "limit sign-ups at each client to 50 a day",
+        "how many people can join one client's agents per day"
+      ],
+      "areas": [
+        "accounts",
+        "signup",
+        "security"
+      ],
+      "min": 1,
+      "max": 100000,
+      "bounds": "validator"
+    },
+    {
       "id": "access.request_limits.app_guests_per_day",
       "description": "Most new guests the whole app admits per day for guests that are not on another owner's agent, so one busy agent's own allowance never uses it up.",
       "type": "integer",

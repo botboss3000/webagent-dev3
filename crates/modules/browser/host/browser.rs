@@ -15,6 +15,7 @@ use tokio_util::sync::CancellationToken;
 use webagent_access::personal_reach::PersonalReach;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_browser as rules;
 use webagent_browser_relay::change;
@@ -222,8 +223,9 @@ async fn admit(app: &App, headers: &HeaderMap) -> Result<Device, ApiError> {
     };
     let live = match admission["source"].as_str() {
         Some(source) => {
-            store
-                .accounts_repository()
+            GroupAccounts::of_user(store, &device.user)
+                .await?
+                .repository()
                 .session_reference_live(source, &device.user, &admission["generation"], now())
                 .await?
         }
@@ -488,8 +490,9 @@ async fn own_extension(store: &Store, user: &str, origin: &str) -> Result<bool> 
             continue;
         };
         if admission["user"] == user
-            && store
-                .accounts_repository()
+            && GroupAccounts::of_user(store, user)
+                .await?
+                .repository()
                 .session_reference_live(source, user, &admission["generation"], now())
                 .await?
         {
@@ -930,7 +933,11 @@ async fn persona_write(
 async fn end_sign_in(app: &App, sid: &str) -> Result<()> {
     if let Some(old) = app.store.get(&signed_key(sid)).await? {
         if let Some(token) = old["cookie"].as_str() {
-            app.store.accounts_repository().logout(token).await?;
+            GroupAccounts::of_cookie(&app.store, token)
+                .await?
+                .repository()
+                .logout(token)
+                .await?;
         }
         app.store.delete(&signed_key(sid)).await?;
     }
@@ -953,7 +960,8 @@ pub(crate) async fn sign_in(
     let generation = account["generation"]
         .as_str()
         .ok_or_else(|| anyhow!("Caller unavailable"))?;
-    let accounts = app.store.accounts_repository();
+    let group = GroupAccounts::of_user(&app.store, user).await?;
+    let accounts = group.repository();
     let own = [sid.to_owned()];
     let binding = webagent_accounts::AgentBrowserBinding {
         agent_id: agent,
@@ -3718,7 +3726,7 @@ mod tests {
             .is_empty());
         let mut tokens = Vec::new();
         for (user, csrf) in [("admin", "a"), (member.as_str(), "m")] {
-            let token = Uuid::new_v4().to_string();
+            let token = crate::runtime_tests::new_cookie();
             let generation =
                 app.store.account_by_id(user).await.unwrap().unwrap()["generation"].clone();
             app.store
@@ -3836,7 +3844,7 @@ mod tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         crate::runtime_tests::enable_ability(&app, "browser_control").await;
         let sid = crate::runtime_tests::conversation(&app).await;
-        let token = Uuid::new_v4().to_string();
+        let token = crate::runtime_tests::new_cookie();
         let generation =
             app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
         app.store
@@ -4261,7 +4269,7 @@ mod tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         crate::runtime_tests::enable_ability(&app, "browser_control").await;
         let sid = crate::runtime_tests::conversation(&app).await;
-        let token = Uuid::new_v4().to_string();
+        let token = crate::runtime_tests::new_cookie();
         let generation =
             app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
         app.store

@@ -5,10 +5,13 @@
 //! needs the password file.
 use axum::{Extension, Json};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 #[cfg(test)]
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_accounts::groups::{self, Due};
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_notifications::mail::outbox::{self, Outcome, Queued};
 use webagent_notifications::mail::{self, smtp, Message, Settings};
@@ -51,15 +54,33 @@ pub(crate) async fn service(app: App) {
 /// A failure is logged and the pass goes on; requests dropped at a full queue are logged as an
 /// error, so a flood files a detected issue instead of passing silently.
 ///
+/// The app's own accounts come first, then the client groups something happened in.
+///
 /// Returns how long the sender may wait at most: less when mail was left behind.
 async fn account_mail(app: &App, settings: Option<&Settings>) -> Duration {
-    if let Err(error) = app
-        .store
-        .accounts_repository()
-        .send_requested_resets(settings, now_seconds())
-        .await
-    {
-        tracing::warn!(%error, "Password reset request pass failed");
+    let mut wait = mail_of(app, &GroupAccounts::App(&app.store), settings).await;
+    let pool = &app.store.app_pool;
+    let due = groups::take_due(pool, Due::Mail, now_seconds()).await;
+    for due in due.unwrap_or_else(|error| {
+        tracing::warn!(%error, "Client accounts with waiting mail could not be listed");
+        wait = RETRY;
+        Vec::new()
+    }) {
+        let visited = async {
+            let accounts = GroupAccounts::open(&app.store, due.group.clone()).await?;
+            // Left behind: the group stays due in a few minutes, as `take_due` put it down.
+            if mail_of(app, &accounts, settings).await == RETRY {
+                return Ok(());
+            }
+            match accounts.repository().next_mail_visit(now_seconds()).await? {
+                Some(at) => due.again(pool, at).await,
+                None => due.done(pool).await,
+            }
+        };
+        let visited: anyhow::Result<()> = visited.await;
+        if let Err(error) = visited {
+            tracing::warn!(%error, group = due.group.as_str(), "Mail of a client's accounts not taken over; tried again");
+        }
     }
     let dropped = webagent_accounts::password_reset::take_dropped_requests();
     if dropped > 0 {
@@ -68,12 +89,27 @@ async fn account_mail(app: &App, settings: Option<&Settings>) -> Duration {
             "Password reset requests dropped: the request queue was full"
         );
     }
-    if let Err(error) = app
-        .store
-        .accounts_repository()
-        .hand_over_mail(now_seconds())
-        .await
-    {
+    wait
+}
+
+/// [`account_mail`] for one group of accounts.
+async fn mail_of(app: &App, accounts: &GroupAccounts<'_>, settings: Option<&Settings>) -> Duration {
+    let accounts = accounts.repository();
+    let resets = async {
+        let mut names = HashMap::new();
+        for agent in accounts.reset_agents().await? {
+            if let Some(name) = webagent_app_access::phase3_api::agent_name(app, &agent).await {
+                names.insert(agent, name);
+            }
+        }
+        accounts
+            .send_requested_resets(settings, &names, now_seconds())
+            .await
+    };
+    if let Err(error) = resets.await {
+        tracing::warn!(%error, "Password reset request pass failed");
+    }
+    if let Err(error) = accounts.hand_over_mail(now_seconds()).await {
         tracing::warn!(%error, "Mail of account changes not taken over; tried again");
         return RETRY;
     }
@@ -232,7 +268,7 @@ mod tests {
             .await
             .unwrap();
         let account = app.store.account_by_id(&id).await.unwrap().unwrap();
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),

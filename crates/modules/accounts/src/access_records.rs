@@ -410,6 +410,31 @@ impl<C: RecordCodec> Repository<'_, C> {
             .await?;
         Ok(state(&account))
     }
+    /// Makes a person who just signed up active in this group, where Access, which writes only the
+    /// app's own accounts, does not reach.
+    pub(crate) async fn activate_person(
+        &self,
+        id: &str,
+        initial: crate::InitialAccess<'_>,
+    ) -> Result<()> {
+        initial.validate()?;
+        let update = AccessMutation {
+            expected_revision: 1,
+            status: AccountStatus::Active,
+            role: initial.role,
+            tier_id: initial.tier_id,
+            tier_until: None,
+            sources: None,
+            profile_is_admin: initial.profile_is_admin,
+        };
+        let mut tx = self.begin().await?;
+        let account = self.apply_access_in(&mut tx, id, update).await?;
+        let entry = json!({"user_id":id,"status":account["status"],"role":account["role"],
+            "tier_id":account["tier_id"],"access_revision":account["access_revision"]});
+        self.audit_in(&mut tx, "account_access_changed", &entry)
+            .await?;
+        tx.commit().await
+    }
     pub async fn bump_access_version_in(
         &self,
         tx: &mut AccountTransaction,

@@ -602,11 +602,14 @@ async fn an_older_outbox_gets_its_column_and_takes_a_mail_over_once() {
         held,
         content: (!held).then(|| vec![3]),
     };
+    let limits = some_limits();
     for _ in 0..2 {
-        outbox::take_over(&pool, &staged("s1", false))
+        outbox::take_over(&pool, Some(&limits), &staged("s1", false), 10)
             .await
             .unwrap();
-        outbox::take_over(&pool, &staged("s2", true)).await.unwrap();
+        outbox::take_over(&pool, Some(&limits), &staged("s2", true), 10)
+            .await
+            .unwrap();
     }
     let rows: Vec<(String, Option<i64>)> =
         sqlx::query_as("SELECT status,finished_at FROM mail_outbox ORDER BY id")
@@ -630,8 +633,84 @@ async fn an_older_outbox_gets_its_column_and_takes_a_mail_over_once() {
             .await
             .unwrap();
     }
-    outbox::take_over(&pool, &staged("s1", false))
+    outbox::take_over(&pool, Some(&limits), &staged("s1", false), 20)
         .await
         .unwrap();
     assert!(outbox::claim(&pool, 30).await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn the_limits_hold_for_all_groups_of_accounts_together() {
+    let pool = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    outbox::schema(&pool).await.unwrap();
+    let limits = some_limits();
+    let most = limits.per_address_per_hour;
+    // One mail each from as many groups: no group is over the limit by itself.
+    let staged = |n: i64, to: u8| outbox::Staged {
+        stage: format!("s{to}-{n}"),
+        user_id: format!("u{n}"),
+        kind: "password_reset".to_owned(),
+        to_lookup: vec![to],
+        created_at: 10,
+        expires_at: 900,
+        held: false,
+        content: Some(vec![3]),
+    };
+    for n in 0..=most {
+        outbox::take_over(&pool, Some(&limits), &staged(n, 1), 10)
+            .await
+            .unwrap();
+    }
+    // Handed over again, the last one that fitted does not count against itself.
+    outbox::take_over(&pool, Some(&limits), &staged(most - 1, 1), 11)
+        .await
+        .unwrap();
+    outbox::take_over(&pool, Some(&limits), &staged(0, 2), 11)
+        .await
+        .unwrap();
+    let rows: Vec<(String, String, bool)> =
+        sqlx::query_as("SELECT stage,status,content IS NOT NULL FROM mail_outbox ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let mut expected: Vec<_> = (0..most)
+        .map(|n| (format!("s1-{n}"), "queued".to_owned(), true))
+        .collect();
+    expected.push((format!("s1-{most}"), "held".to_owned(), false));
+    expected.push(("s2-0".to_owned(), "queued".to_owned(), true));
+    assert_eq!(rows, expected);
+}
+
+/// Limits no test but that of the address limit comes near.
+fn some_limits() -> Limits {
+    Limits {
+        per_minute: 100,
+        per_day: 100,
+        per_address_per_hour: 3,
+        per_address_per_day: 10,
+        verification_per_account_per_hour: 3,
+        verification_per_account_per_day: 10,
+    }
+}
+
+#[test]
+fn a_reset_mail_names_the_agent_and_never_carries_a_link_of_its_owner() {
+    let mail = |name| reset_message("a@example.com", "https://app.test/app#reset=x", name);
+    let named = mail(ResetAccount::Agent(Some("Anna's Shop\r\nBcc: x@evil.test")));
+    assert_eq!(
+        named.subject,
+        "Reset your password for Anna's Shop Bcc x evil test"
+    );
+    assert!(named.body.contains("the account for Anna's Shop"));
+    assert!(!named.body.contains("evil.test"));
+    for unnamed in [None, Some(" ./: ")] {
+        let mail = mail(ResetAccount::Agent(unnamed));
+        assert_eq!(mail.subject, "Reset your password");
+        assert!(!mail.body.contains(&brand::name()));
+    }
+    assert!(mail(ResetAccount::App).subject.contains(&brand::name()));
 }

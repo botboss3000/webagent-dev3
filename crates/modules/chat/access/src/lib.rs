@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 use webagent_access::chat_people::{self, HistoryFrom};
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 /// Resolved conversation binding (with its Engine `SessionBinding` impl) in the app-state crate.
@@ -393,8 +394,9 @@ async fn resolve_store_internal(
 ) -> Result<SessionAccess> {
     let unchanged = match caller.filter(|identity| identity.user_id() == user) {
         Some(identity) if identity.auth_epoch.is_some() => {
-            store
-                .accounts_repository()
+            GroupAccounts::of_user(store, user)
+                .await?
+                .repository()
                 .sign_in_epoch(user, &identity.credential_key, &identity.credential_record)
                 .await?
                 == identity.auth_epoch

@@ -4,6 +4,7 @@ use axum::{extract::Path, Extension, Json};
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_access_host_storage::AccountsInit;
 pub use webagent_accounts::api::{NewAccount, ProfileChange};
+use webagent_accounts_host::group_accounts::GroupAccounts;
 /// The accounts module's host view of the app. `App` lives in `webagent-app-state`, so the root
 /// implements `webagent_accounts::api::Host` on this transparent wrapper (orphan rule).
 ///
@@ -197,8 +198,9 @@ pub async fn change_profile(
     Path(id): Path<String>,
     Json(body): Json<ProfileChange>,
 ) -> Api {
+    let accounts = GroupAccounts::of_user(&app.store, &id).await?;
     webagent_accounts::api::change_profile(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &identity,
         &id,
@@ -212,8 +214,9 @@ pub async fn account_sessions(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
+    let accounts = GroupAccounts::of_user(&app.store, &id).await?;
     webagent_accounts::api::account_sessions(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &identity,
         &id,
@@ -227,8 +230,9 @@ pub async fn revoke_account_session(
     Extension(identity): Extension<Value>,
     Path((id, session_id)): Path<(String, String)>,
 ) -> Api {
+    let accounts = GroupAccounts::of_user(&app.store, &id).await?;
     webagent_accounts::api::revoke_account_session(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &identity,
         &id,
@@ -244,8 +248,9 @@ pub async fn account_email(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
+    let accounts = GroupAccounts::of_user(&app.store, &id).await?;
     webagent_accounts::email::admin_show(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &identity,
         &id,
@@ -259,8 +264,9 @@ pub async fn account_password_reset(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
+    let accounts = GroupAccounts::of_user(&app.store, &id).await?;
     webagent_accounts::password_reset::admin_send(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &identity,
         &id,
@@ -275,8 +281,9 @@ pub async fn account_second_factors(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
+    let accounts = GroupAccounts::of_user(&app.store, &id).await?;
     webagent_accounts::second_factor::admin_summary(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &identity,
         &id,
@@ -290,8 +297,9 @@ pub async fn remove_account_second_factors(
     Extension(identity): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
+    let accounts = GroupAccounts::of_user(&app.store, &id).await?;
     webagent_accounts::second_factor::admin_remove(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &identity,
         &id,

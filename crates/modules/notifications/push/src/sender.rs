@@ -21,6 +21,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::task::JoinSet;
 use webagent_access::Principal;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 use webagent_chat_host_storage::help_alerts;
@@ -258,6 +259,12 @@ pub(crate) async fn device_job(storage: &StorageStore, job: &Job, now: i64) -> &
     }
 }
 
+/// Whether the sign-in record `key` of `user` exists, in whichever group the person is.
+async fn signed_in(storage: &StorageStore, user: &str, key: &str) -> Result<bool> {
+    let accounts = GroupAccounts::of_user(storage, user).await?;
+    accounts.repository().sign_in_exists(key).await
+}
+
 /// Ends `device` when its sign-in was deleted before its end. Whether it was.
 pub(crate) async fn ended_with_sign_in(
     storage: &StorageStore,
@@ -266,10 +273,7 @@ pub(crate) async fn ended_with_sign_in(
 ) -> Result<bool> {
     let gone = device.on
         && device.auth_expires > now
-        && !storage
-            .accounts_repository()
-            .sign_in_exists(&device.auth_key)
-            .await?;
+        && !signed_in(storage, &device.user_id, &device.auth_key).await?;
     if gone {
         end_device(storage, device, End::Revoked, now).await?;
     }
@@ -307,10 +311,7 @@ async fn decide_job(app: &App, job: &mut Job) -> Result<Step> {
     };
     // 1 to 5, decided by `gate` over facts read fresh for this send.
     let account = storage.account_by_id(&job.person).await?;
-    let signed_in = storage
-        .accounts_repository()
-        .sign_in_exists(&device.auth_key)
-        .await?;
+    let signed_in = signed_in(storage, &device.user_id, &device.auth_key).await?;
     let key = keys::current(&core.app_pool, core).await?;
     let facts = Gate {
         device: &device,
@@ -1171,7 +1172,7 @@ pub(crate) fn completed_facts<'a>(
         helper: facts.helper,
         started,
         closing: &run["closing"],
-        closing_pending: !run["closing_pending"].is_null(),
+        closing_pending: &run["closing_pending"],
         age: now - job.event_at,
         ends_in_question: decide::ends_in_question(reply(facts, job.run_id.as_deref())),
         run_seconds: job.event_at - created,
@@ -1624,11 +1625,10 @@ async fn post(app: &App, job: &mut Job, outgoing: Outgoing, health: &Mutex<Healt
 
 /// One clean-up. A device whose sign-in could not be read stays as it is until the next one.
 pub(crate) async fn clean_up_now(storage: &StorageStore, now: i64) -> Result<jobs::CleanUp> {
-    let accounts = storage.accounts_repository();
     let mut gone = Vec::new();
-    for device in jobs::signed_in_devices(&storage.core.app_pool, now).await? {
-        if matches!(accounts.sign_in_exists(&device.1).await, Ok(false)) {
-            gone.push(device);
+    for (id, key, user) in jobs::signed_in_devices(&storage.core.app_pool, now).await? {
+        if matches!(signed_in(storage, &user, &key).await, Ok(false)) {
+            gone.push((id, key));
         }
     }
     jobs::clean_up(&storage.core.app_pool, &gone, now).await

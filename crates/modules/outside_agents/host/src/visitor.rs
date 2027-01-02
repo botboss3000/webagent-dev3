@@ -19,6 +19,7 @@ use webagent_access::{Principal, Role};
 use webagent_access_host_storage::{AccessRepositoryStore, CapabilityStore};
 use webagent_accounts::guest_log::GuestAttempt;
 use webagent_accounts::{GuestRefusal, GuestTarget, RegistrationMode, RequestLimits};
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_access::account_authentication::throttle_source;
 use webagent_app_access::guest_rules::guest_target_of;
@@ -288,7 +289,11 @@ impl Door<'_> {
         target: &GuestTarget,
         caller: &Caller<'_>,
     ) -> Result<std::result::Result<String, GuestRefusal>> {
-        let accounts = self.store.accounts_repository();
+        let group = match self.store.accounts_id_of_agent(&target.agent).await? {
+            Some(group) => GroupAccounts::open(self.store, group).await?,
+            None => return Err(anyhow!("The agent of a new guest is gone")),
+        };
+        let accounts = group.repository();
         let attempt = GuestAttempt {
             client: caller.client,
             via_edge: caller.via_edge,

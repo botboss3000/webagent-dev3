@@ -8,6 +8,7 @@ import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.j
 import { mountPasskeyLogin, passkeysSupported, PASSKEY_SIGN_IN_OFFERED } from '../../components/passkey/passkey.js';
 import { HANDOFF, handoffMessage } from '../../embed/auth-handoff.js';
 import { keptReturn } from '../website-return.js';
+import { agentChatPath, openRoute, readAgentPath } from '../agent-address.js';
 
 const HERE = new URL('.', import.meta.url);
 
@@ -36,8 +37,10 @@ function stylesheet() {
 const signedIn = () => window.location.reload();
 
 /** The sign-in screen over the whole page; it stays until a sign-in reloads the page. `guest: false`
- * leaves "Continue as guest" out, where only an account will do. */
-export async function showSignIn({ guest = true } = {}) {
+ * leaves "Continue as guest" out, where only an account will do. `agent` is the agent whose accounts
+ * are meant; none: the app's own. */
+export async function showSignIn({ guest = true, agent = '' } = {}) {
+  const at = agent ? { agent } : {};
   stylesheet();
   const overlay = document.createElement('div');
   overlay.id = 'app-restricted-overlay';
@@ -85,7 +88,7 @@ export async function showSignIn({ guest = true } = {}) {
   }
   $('guest-login').onclick = async () => {
     $('guest-login').disabled = true;
-    try { await call('/auth/guest-login', 'POST', {}); signedIn(); }
+    try { await call('/auth/guest-login', 'POST', at); signedIn(); }
     catch (error) { status.textContent = error.message; $('guest-login').disabled = false; }
   };
 
@@ -129,7 +132,7 @@ export async function showSignIn({ guest = true } = {}) {
     status.textContent = registerMode ? 'Creating account…' : 'Signing in…';
     try {
       const data = new FormData(form);
-      const body = { username: String(data.get('username')).trim(), password: data.get('password') };
+      const body = { username: String(data.get('username')).trim(), password: data.get('password'), ...at };
       const result = await call(registerMode ? '/auth/register' : '/auth/login', 'POST', body);
       // An account with a second factor answers with a step token; the cookie comes after the code.
       if (result.second_factor) {
@@ -156,8 +159,8 @@ export async function showSignIn({ guest = true } = {}) {
       submit.disabled = false;
     }
   };
-  mountForgotPassword($('forgot-password'), $('forgot-form'));
-  mountPasskeyLogin($('passkey-login'), status, $('login-username'), signedIn);
+  mountForgotPassword($('forgot-password'), $('forgot-form'), agent);
+  mountPasskeyLogin($('passkey-login'), status, $('login-username'), signedIn, agent);
 }
 
 /** The challenge id that the widget frame which opened this popup hands over (see
@@ -239,8 +242,15 @@ async function authorizeEmbed(me) {
   });
 }
 
-/** Runs before the shell boots; true means this page is the sign-in screen or popup instead. */
-export async function gate() {
+/** The agent an agent's address names, by id or, when the server does not say, by its short name. */
+async function addressedAgent(linkedAgent) {
+  const name = readAgentPath(window.location.pathname)?.name;
+  return name ? linkedAgent(name) : '';
+}
+
+/** Runs before the shell boots; true means this page is the sign-in screen or popup instead.
+ * `linkedAgent(name)` gives the id of the agent an address names. */
+export async function gate(linkedAgent) {
   handleEmailLink();
   try {
     const setup = await call('/auth/setup-status');
@@ -262,10 +272,14 @@ export async function gate() {
       window.__webagentSignedOut = { agent: policy.onboarding_agent, notice: policy.guest_notice };
       return false;
     }
-    await showSignIn();
+    await showSignIn({ agent: await addressedAgent(linkedAgent) });
     return true;
   }
   // The Connect popup: the challenge itself comes from the widget frame that opened it.
   if (new URL(window.location.href).searchParams.has('embed_auth')) { await authorizeEmbed(me); return true; }
+  // An account at one agent starts in that agent's chat: the app's own agents are not for it.
+  if (me.home_agent && window.location.pathname === '/app' && !window.location.search && !openRoute()) {
+    window.history.replaceState(window.history.state, '', agentChatPath(me.home_agent));
+  }
   return false;
 }

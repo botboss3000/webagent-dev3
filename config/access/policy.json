@@ -1,4 +1,7 @@
 {
+  "client_accounts": {
+    "new_accounts_per_group_per_day": 200
+  },
   "ledger": {
     "request_text_max_chars": 1000
   },

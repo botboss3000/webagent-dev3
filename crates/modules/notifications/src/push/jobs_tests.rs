@@ -246,7 +246,11 @@ async fn the_hourly_clean_up_ends_revoked_and_unused_devices() {
     ];
     assert_eq!(
         signed_in_devices(&db.pool, now).await.unwrap(),
-        [gone[0].clone()]
+        [(
+            "revoked".to_owned(),
+            "auth:revoked".to_owned(),
+            "p".to_owned()
+        )]
     );
     let done = clean_up(&db.pool, &gone, now).await.unwrap();
     assert_eq!(done.revoked, 1);

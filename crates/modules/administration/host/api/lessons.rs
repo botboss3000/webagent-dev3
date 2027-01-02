@@ -216,7 +216,7 @@ mod tests {
             .await
             .unwrap();
         let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
-        let (token, csrf) = (crate::uuid(), crate::uuid());
+        let (token, csrf) = (crate::runtime_tests::new_cookie(), crate::uuid());
         app.store
             .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),

@@ -12,6 +12,7 @@ use sqlx::Row;
 use std::collections::VecDeque;
 use std::convert::Infallible;
 use std::time::Duration;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_notifications::connections::{AcquireError, Connection};
 use webagent_notifications::cursor::{self, Args, Bounds};
@@ -181,11 +182,14 @@ async fn valid(app: &App, identity: &Value) -> bool {
                 && doc["user_id"].as_str().unwrap_or("admin") == user
         })
     } else {
-        app.store
-            .accounts_repository()
-            .session_reference_live(key, user, &identity["generation"], now())
-            .await
-            .unwrap_or(false)
+        let live = async {
+            let accounts = GroupAccounts::of_user(&app.store, user).await?;
+            accounts
+                .repository()
+                .session_reference_live(key, user, &identity["generation"], now())
+                .await
+        };
+        live.await.unwrap_or(false)
     };
     let account = app.store.account_by_id(user).await.ok().flatten();
     auth_live
@@ -426,7 +430,7 @@ mod tests {
     use http_body_util::BodyExt;
     use tower::ServiceExt;
     async fn credential(app: &App) -> (String, Value) {
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let key = format!("auth:{}", digest(&json!(token)));
         let account = app.store.account_by_id("admin").await.unwrap().unwrap();
         let doc = json!({"user_id":"admin","generation":account["generation"],"expires":now()+3600,"csrf":"fixture"});

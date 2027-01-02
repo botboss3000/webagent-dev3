@@ -485,7 +485,7 @@ pub async fn register_finish<C: RecordCodec, H: Host>(
         &generation,
         now,
         user_agent(headers),
-        json!({}),
+        repo.home(doc["home_agent"].as_str()),
     )
     .await?;
     signed_in(session, json!({"ok": true}), now, secure)
@@ -540,10 +540,11 @@ pub async fn login_finish<C: RecordCodec, H: Host>(
     };
     let account = repo.account_by_id(&owner).await?.ok_or_else(unauthorized)?;
     let username = account["username"].as_str().unwrap_or_default().to_owned();
+    let counted = repo.attempt_name(&username);
     let protection = crate::LoginProtection::from_policy(&host.registration_policy()?)?;
     // The same block and slowdown as a password for this account.
     match attempts
-        .login_gate(&protection, client, &username, now)
+        .login_gate(&protection, client, &counted, now)
         .await
     {
         crate::LoginGate::Blocked { retry_after } => {
@@ -597,22 +598,18 @@ pub async fn login_finish<C: RecordCodec, H: Host>(
             .is_ok();
     if !allowed {
         attempts
-            .failed_login(&protection, client, &username, now)
+            .failed_login(&protection, client, &counted, now)
             .await;
         return Err(unauthorized());
     }
-    attempts.successful_login(client, &username).await;
+    attempts.successful_login(client, &counted).await;
     repo.record_user_login(&owner, now).await?;
+    let mut extra = repo.home(body["agent"].as_str());
+    extra["methods"] = json!(["passkey"]);
+    extra["authenticated_at"] = json!(now);
     let generation = current["generation"].as_str().unwrap_or_default();
-    let session = issue_sign_in(
-        repo,
-        &current,
-        generation,
-        now,
-        user_agent(headers),
-        json!({"methods": ["passkey"], "authenticated_at": now}),
-    )
-    .await?;
+    let session =
+        issue_sign_in(repo, &current, generation, now, user_agent(headers), extra).await?;
     signed_in(session, json!({"user": username}), now, secure)
 }
 
@@ -631,7 +628,7 @@ pub async fn step_options<C: RecordCodec, H: Host>(
     crate::authentication_api::origin(headers, secure)?;
     admit(host, attempts, crate::Admission::SecondFactor, client, now).await?;
     let rp = Rp::of(headers, secure)?;
-    let step = body["step"].as_str().unwrap_or_default();
+    let step = repo.own_secret(body["step"].as_str().unwrap_or_default());
     let at = seconds(now);
     let Some(user_id) = crate::account_tokens::step_owner(repo.accounts, step, at).await? else {
         return Err(unauthorized());
@@ -807,7 +804,7 @@ pub async fn remove<C: RecordCodec, H: Host>(
         &generation,
         now,
         user_agent(headers),
-        json!({}),
+        repo.home(doc["home_agent"].as_str()),
     )
     .await?;
     signed_in(session, json!({"ok": true}), now, secure)

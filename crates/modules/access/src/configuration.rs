@@ -50,6 +50,7 @@ pub fn validate_configuration(value: &Value) -> Result<()> {
     }
     webagent_accounts::LoginProtection::from_policy(value)?;
     webagent_accounts::RequestLimits::from_policy(value)?;
+    webagent_accounts::groups::ClientAccounts::from_policy(value)?;
     crate::run_limits::RunLimits::from_policy(value)?;
     crate::saved_approvals::Settings::from_policy(value)?;
     crate::outside_access::Settings::from_policy(value)?;

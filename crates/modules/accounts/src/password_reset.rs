@@ -9,16 +9,18 @@
 //! account generation and the address). An entry leaves the queue when it is handled, or after
 //! an hour. Using the link sets the new password with a new generation, so every sign-in ends;
 //! it never signs the person in. Mail is only queued.
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use axum::{http::StatusCode, Json};
 use serde_json::{json, Value};
 use sqlx::Row;
-use webagent_notifications::mail::{self, outbox, Settings};
+use webagent_notifications::mail::{self, outbox, ResetAccount, Settings};
 
 use crate::account_tokens::{self, PASSWORD_RESET};
 use crate::api::{Api, Error, Host};
 use crate::email::LINK_REFUSED;
+use crate::groups::Due;
 use crate::sign_in_changes::{announce, Change};
 use crate::{LoginAttempts, RecordCodec, Repository};
 
@@ -34,14 +36,32 @@ const REQUEST_LIFE_SECONDS: i64 = 60 * 60;
 static DROPPED: AtomicU64 = AtomicU64::new(0);
 
 /// The reset request queue: one entry per address lookup value (a keyed hash, like the other
-/// plain lookup columns), oldest first.
+/// plain lookup columns), oldest first. `agent` is the client's agent somebody asked at, whose
+/// name the mail then carries.
 pub(crate) async fn schema(pool: &sqlx::SqlitePool) -> anyhow::Result<()> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS password_reset_requests(id INTEGER PRIMARY KEY,
-            lookup BLOB NOT NULL UNIQUE,created_at INTEGER NOT NULL);",
+            lookup BLOB NOT NULL UNIQUE,created_at INTEGER NOT NULL,agent TEXT);",
     )
     .execute(pool)
     .await?;
+    let there: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('password_reset_requests')
+        WHERE name='agent')",
+    )
+    .fetch_one(pool)
+    .await?;
+    if !there {
+        let added = sqlx::query("ALTER TABLE password_reset_requests ADD COLUMN agent TEXT")
+            .execute(pool)
+            .await;
+        // Another program may have added it since.
+        if let Err(error) = added {
+            if !error.to_string().contains("duplicate column name") {
+                return Err(error.into());
+            }
+        }
+    }
     Ok(())
 }
 
@@ -98,6 +118,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
         settings: &Settings,
         lookup: &[u8],
+        agent: Option<&str>,
         now: i64,
     ) -> anyhow::Result<bool> {
         let Some(user_id) = crate::account_rows::user_for_email(tx, lookup).await? else {
@@ -115,7 +136,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         // Issuing retires the older link, so a mail a cap would hold back issues nothing: the
         // held count is recorded and the link already mailed keeps working.
         if !crate::mail_stage::admits(tx, &settings.limits, "password_reset", lookup, now).await? {
-            crate::mail_stage::store(
+            self.store_mail(
                 tx,
                 &settings.limits,
                 outbox::NewMail {
@@ -141,20 +162,26 @@ impl<C: RecordCodec> Repository<'_, C> {
             RESET_LIFE_SECONDS,
         )
         .await?;
-        let link = format!("{}/app#reset={token}", settings.app_url);
-        let queued = crate::mail_stage::store(
-            tx,
-            &settings.limits,
-            outbox::NewMail {
-                user_id: &user_id,
-                kind: "password_reset",
-                to_lookup: lookup,
-                expires_at: now + RESET_LIFE_SECONDS,
-                content: self.seal(&mail::reset_message(address, &link).to_value())?,
-            },
-            now,
-        )
-        .await?;
+        let link = format!("{}/app#reset={}", settings.app_url, self.with_group(&token));
+        let whose = if self.group.is_app() {
+            ResetAccount::App
+        } else {
+            ResetAccount::Agent(agent)
+        };
+        let queued = self
+            .store_mail(
+                tx,
+                &settings.limits,
+                outbox::NewMail {
+                    user_id: &user_id,
+                    kind: "password_reset",
+                    to_lookup: lookup,
+                    expires_at: now + RESET_LIFE_SECONDS,
+                    content: self.seal(&mail::reset_message(address, &link, whose).to_value())?,
+                },
+                now,
+            )
+            .await?;
         Ok(queued == outbox::Queued::Queued)
     }
 
@@ -168,7 +195,7 @@ impl<C: RecordCodec> Repository<'_, C> {
     ) -> anyhow::Result<bool> {
         let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let queued = self
-            .queue_reset_link(&mut tx, settings, lookup, now)
+            .queue_reset_link(&mut tx, settings, lookup, None, now)
             .await?;
         tx.commit().await?;
         if queued {
@@ -183,18 +210,29 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// ([`Self::send_requested_resets`]). A repeat for an address still waiting skips the
     /// write, so it can show that someone asked for that address moments ago (entries usually
     /// leave within milliseconds), never whether an account uses it.
-    pub async fn request_password_reset(&self, address: &str, now: i64) -> anyhow::Result<()> {
+    ///
+    /// `agent` is where somebody asked, for an account of a client's group.
+    pub async fn request_password_reset(
+        &self,
+        address: &str,
+        agent: Option<&str>,
+        now: i64,
+    ) -> anyhow::Result<()> {
         let lookup = crate::address_lookup::lookup_with(&self.address_lookup_key().await?, address);
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let added = sqlx::query(
-            "INSERT OR IGNORE INTO password_reset_requests(lookup,created_at) SELECT ?,? \
+            "INSERT OR IGNORE INTO password_reset_requests(lookup,created_at,agent) SELECT ?,?,? \
              WHERE (SELECT COUNT(*) FROM password_reset_requests)<?",
         )
         .bind(lookup.as_slice())
         .bind(now)
+        .bind(agent)
         .bind(REQUEST_QUEUE_LIMIT)
-        .execute(self.accounts)
+        .execute(&mut *tx)
         .await?
         .rows_affected();
+        self.expect_work(Due::Mail, now).await?;
+        tx.commit().await?;
         if added == 0 {
             let waiting: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM password_reset_requests")
                 .fetch_one(self.accounts)
@@ -207,14 +245,27 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(())
     }
 
+    /// The agents that waiting reset requests name.
+    pub async fn reset_agents(&self) -> anyhow::Result<Vec<String>> {
+        Ok(sqlx::query_scalar(
+            "SELECT DISTINCT agent FROM password_reset_requests WHERE agent IS NOT NULL",
+        )
+        .fetch_all(self.accounts)
+        .await?)
+    }
+
     /// The mail sender's part of a reset request. First drop requests over an hour old (also
     /// while mail is not set up). Then, with `settings`, turn each waiting request into a link,
     /// oldest first. The caller sends the queued mails. A request that fails is dropped, not
     /// retried, so one bad entry cannot hold up the rest; the first failure is returned after
     /// the others are handled. Returns how many mails were queued.
+    ///
+    /// `names` has the names of the agents in [`Self::reset_agents`]; a mail about an agent that
+    /// is not in it names none.
     pub async fn send_requested_resets(
         &self,
         settings: Option<&Settings>,
+        names: &HashMap<String, String>,
         now: i64,
     ) -> anyhow::Result<usize> {
         sqlx::query("DELETE FROM password_reset_requests WHERE created_at<=?")
@@ -226,15 +277,21 @@ impl<C: RecordCodec> Repository<'_, C> {
         };
         let (mut queued, mut failed) = (0, None);
         for _ in 0..REQUEST_QUEUE_LIMIT {
-            let Some((id, lookup)) = sqlx::query_as::<_, (i64, Vec<u8>)>(
-                "SELECT id,lookup FROM password_reset_requests ORDER BY id LIMIT 1",
+            let Some((id, lookup, agent)) = sqlx::query_as::<_, (i64, Vec<u8>, Option<String>)>(
+                "SELECT id,lookup,agent FROM password_reset_requests ORDER BY id LIMIT 1",
             )
             .fetch_optional(self.accounts)
             .await?
             else {
                 break;
             };
-            match self.send_requested_reset(settings, id, &lookup, now).await {
+            let name = agent
+                .and_then(|agent| names.get(&agent))
+                .map(String::as_str);
+            let sent = self
+                .send_requested_reset(settings, id, &lookup, name, now)
+                .await;
+            match sent {
                 Ok(sent) => queued += usize::from(sent),
                 Err(error) => {
                     sqlx::query("DELETE FROM password_reset_requests WHERE id=?")
@@ -256,6 +313,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         settings: &Settings,
         id: i64,
         lookup: &[u8],
+        agent: Option<&str>,
         now: i64,
     ) -> anyhow::Result<bool> {
         let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
@@ -267,7 +325,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             == 1;
         let queued = taken
             && self
-                .queue_reset_link(&mut tx, settings, lookup, now)
+                .queue_reset_link(&mut tx, settings, lookup, agent, now)
                 .await?;
         tx.commit().await?;
         Ok(queued)
@@ -309,7 +367,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let key = self.address_lookup_key().await?;
         let mut tx = self.accounts.begin().await?;
         let Some((user_id, bound)) =
-            account_tokens::peek(&mut tx, token, PASSWORD_RESET, now).await?
+            account_tokens::peek(&mut tx, self.own_secret(token), PASSWORD_RESET, now).await?
         else {
             return Ok(None);
         };
@@ -369,7 +427,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let key = self.address_lookup_key().await?;
         let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let Some((user_id, bound)) =
-            account_tokens::consume(&mut tx, token, PASSWORD_RESET, now).await?
+            account_tokens::consume(&mut tx, self.own_secret(token), PASSWORD_RESET, now).await?
         else {
             return Ok(None);
         };
@@ -501,7 +559,9 @@ pub(crate) async fn request_in<C: RecordCodec, H: Host>(
         .filter(|address| mail::valid_address(address))
         .ok_or_else(|| public(StatusCode::BAD_REQUEST, "Enter one email address"))?;
     // Storage trouble is logged by the caller's error mapping; the answer stays the same.
-    repo.request_password_reset(address, now_seconds(request.now))
+    // Set by the host, which opened this agent's group; the app's own accounts have none.
+    let agent = body["agent"].as_str().filter(|_| !repo.group.is_app());
+    repo.request_password_reset(address, agent, now_seconds(request.now))
         .await?;
     Ok((
         StatusCode::ACCEPTED,
@@ -552,7 +612,7 @@ pub async fn confirm<C: RecordCodec, H: Host>(
     crate::authentication_api::origin(headers, secure)?;
     let token = body["token"]
         .as_str()
-        .filter(|token| account_tokens::well_formed(token));
+        .filter(|token| account_tokens::well_formed(repo.own_secret(token)));
     if body["inspect"] == true {
         // A usable link has its own small allowance, so other visitors' requests cannot hide
         // the list; anything else counts against the shared one.
@@ -567,9 +627,9 @@ pub async fn confirm<C: RecordCodec, H: Host>(
             admit(attempts, host, request).await?;
             return Err(public(StatusCode::BAD_REQUEST, LINK_REFUSED));
         };
-        let token = token.unwrap_or_default();
+        let secret = repo.own_secret(token.unwrap_or_default());
         if !attempts
-            .hit(format!("reset-view:{}", &token[..16]), 10, 60, request.now)
+            .hit(format!("reset-view:{}", &secret[..16]), 10, 60, request.now)
             .await
         {
             return Err(public(
@@ -614,7 +674,10 @@ pub async fn confirm<C: RecordCodec, H: Host>(
         Ok(Some(done)) => {
             // The reset clears the account's failed-sign-in slowdown (not address blocks).
             attempts
-                .successful_login(std::net::Ipv4Addr::UNSPECIFIED.into(), &done.username)
+                .successful_login(
+                    std::net::Ipv4Addr::UNSPECIFIED.into(),
+                    &repo.attempt_name(&done.username),
+                )
                 .await;
             if done.removed {
                 announce(host, &done.user_id, Change::RemovedByReset).await;

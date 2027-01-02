@@ -22,7 +22,7 @@ async fn ui_config_serves_app_ui_without_chat_ui_and_requires_auth() {
             .status(),
         StatusCode::UNAUTHORIZED
     );
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -71,7 +71,7 @@ async fn source_review_route_requires_auth_policy_and_existing_session() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -163,7 +163,7 @@ async fn authentication_and_csrf_protect_control_routes() {
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -250,7 +250,7 @@ async fn sse_last_event_id_replays_only_chat_after_reconnect_cursor() {
         .unwrap();
     let expected = app.store.chat_events(&sid, cursor).await.unwrap();
     assert_eq!(expected.len(), 1);
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -292,7 +292,7 @@ async fn sse_last_event_id_replays_only_chat_after_reconnect_cursor() {
 async fn an_open_event_stream_ends_with_its_sign_in() {
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     let auth_key = format!("auth:{}", digest(&json!(token)));
     app.store
         .put_account_doc(
@@ -349,7 +349,7 @@ async fn an_open_event_stream_ends_with_its_sign_in() {
 #[tokio::test]
 async fn expired_and_revoked_sessions_cannot_open_authenticated_routes() {
     let (_root, app) = fixture().await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     let auth_key = format!("auth:{}", digest(&json!(token)));
     app.store
         .put_account_doc(
@@ -773,7 +773,7 @@ async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards
         read_json(&app, &summary, None).await.0,
         StatusCode::UNAUTHORIZED
     );
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -830,7 +830,7 @@ async fn summary_snapshot_returns_only_the_session_row_under_the_snapshot_guards
 async fn a_cursor_read_sends_only_the_runs_written_since_and_falls_back_to_all() {
     let (_root, app) = fixture().await;
     let sid = conversation(&app).await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -1207,7 +1207,7 @@ async fn state_inspection_is_authenticated_policy_controlled_and_session_bounded
     };
     let response = router(app.clone()).oneshot(request(None)).await.unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -1459,7 +1459,7 @@ async fn session_mode_api_requires_auth_and_csrf_and_is_session_scoped() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
 
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -2010,8 +2010,8 @@ async fn phase3_http_isolation_and_membership_revocation() {
         .await
         .unwrap();
     let user_id = account["user_id"].as_str().unwrap().to_owned();
-    let admin_token = uuid();
-    let user_token = uuid();
+    let admin_token = crate::runtime_tests::new_cookie();
+    let user_token = crate::runtime_tests::new_cookie();
     let admin_key = format!("auth:{}", digest(&json!(admin_token)));
     let user_key = format!("auth:{}", digest(&json!(user_token)));
     app.store
@@ -2251,7 +2251,7 @@ async fn phase3_http_isolation_and_membership_revocation() {
 async fn phase3_nondefault_agent_admin_routes_use_its_store_and_filter_denied_abilities() {
     let (_root, app) = fixture().await;
     selection_fixture(&app).await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     let auth_key = format!("auth:{}", digest(&json!(token)));
     let generation = app.store.account_by_id("admin").await.unwrap().unwrap()["generation"].clone();
     app.store
@@ -3004,7 +3004,7 @@ async fn a_member_uses_a_designer_chat_for_their_own_agent_through_the_router() 
         .unwrap();
     let user_id = crate::plus_tier_moved_tests::member(&app, "routedesigner", "free").await;
     let mine = crate::plus_tier_moved_tests::owned_agent(&app, &user_id).await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     let generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
@@ -3128,7 +3128,7 @@ async fn a_member_saves_their_own_agents_chat_look_through_the_settings_rows() {
     let (_root, app) = fixture().await;
     let user_id = crate::plus_tier_moved_tests::member(&app, "routelook", "free").await;
     let mine = crate::plus_tier_moved_tests::owned_agent(&app, &user_id).await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     let generation =
         app.store.account_by_id(&user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
@@ -3179,7 +3179,7 @@ async fn a_member_saves_their_own_agents_chat_look_through_the_settings_rows() {
 
 /// A sign-in for `user_id` through the real cookie and CSRF check, as the login route leaves it.
 async fn designer_sign_in(app: &App, user_id: &str) -> String {
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     let generation = app.store.account_by_id(user_id).await.unwrap().unwrap()["generation"].clone();
     app.store
         .put_account_doc(

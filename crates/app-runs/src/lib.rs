@@ -3,6 +3,7 @@
 use axum::http::StatusCode;
 use serde_json::{json, Value};
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::AccountsStore;
 use webagent_app_state::App;
 use webagent_host_core::ApiError;
@@ -94,7 +95,11 @@ pub async fn stop_session_resources(
     }
     if let Some(browser) = browser.as_ref() {
         if let Some(token) = browser["cookie"].as_str() {
-            app.store.accounts_repository().logout(token).await?;
+            GroupAccounts::of_cookie(&app.store, token)
+                .await?
+                .repository()
+                .logout(token)
+                .await?;
         }
         app.store
             .delete(&format!("administrator_browser:{sid}"))

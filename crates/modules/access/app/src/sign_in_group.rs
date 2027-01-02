@@ -1,0 +1,111 @@
+//! Which group of accounts somebody means who signs in, signs up or asks for a reset link: that of
+//! the agent the page names, or the app's own when it names none.
+use crate::{
+    access, json, now, ApiError, App, HeaderMap, Response, Result, StatusCode, StoreRootExt, Value,
+};
+use webagent_accounts::groups::AccountsId;
+use webagent_accounts_host::group_accounts::GroupAccounts;
+use webagent_storage_host::agent_short_names;
+
+/// Where a request of somebody not signed in is answered.
+pub struct Asked<'a> {
+    pub accounts: GroupAccounts<'a>,
+    /// What the handler gets to read.
+    pub body: Value,
+}
+
+/// The agent a page means by `agent`, its ID or its short name, and the group of its accounts.
+/// A page of somebody not signed in often has only the name: who is not let in by the agent is not
+/// told that it exists. `None`: there is no such agent, which is answered as if none was named, so
+/// that it reads like an agent with the app's accounts.
+async fn named_agent(app: &App, agent: &str) -> Result<Option<(String, AccountsId)>> {
+    if !access::valid_agent_id(agent) {
+        return Ok(None);
+    }
+    if let Some(group) = app.store.accounts_id_of_agent(agent).await? {
+        return Ok(Some((agent.to_owned(), group)));
+    }
+    let Some(id) = agent_short_names::agent_of(&app.store.app_pool, agent).await? else {
+        return Ok(None);
+    };
+    let group = app.store.accounts_id_of_agent(&id).await?;
+    Ok(group.map(|group| (id, group)))
+}
+
+impl<'a> Asked<'a> {
+    /// Reads `agent` from `body`. A group is only ever found through an agent: a page that names
+    /// one itself is refused.
+    pub async fn read(app: &'a App, mut body: Value) -> std::result::Result<Asked<'a>, ApiError> {
+        if !body["accounts_id"].is_null() {
+            return Err(ApiError(
+                StatusCode::BAD_REQUEST,
+                "accounts_id is not accepted; name the agent".into(),
+            ));
+        }
+        let agent = match &body["agent"] {
+            Value::Null => {
+                let accounts = GroupAccounts::App(&app.store);
+                return Ok(Self { accounts, body });
+            }
+            Value::String(agent) if agent.len() <= 128 => agent.clone(),
+            _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid agent".into())),
+        };
+        if let Some((agent, group)) = named_agent(app, &agent).await? {
+            body["agent"] = json!(agent);
+            let accounts = GroupAccounts::open(&app.store, group).await?;
+            return Ok(Self { accounts, body });
+        }
+        body["agent"] = Value::Null;
+        Ok(Self {
+            accounts: GroupAccounts::App(&app.store),
+            body,
+        })
+    }
+}
+
+/// Whether this browser is signed in, as a person or a guest, in another group than `accounts`.
+/// Also when that group cannot be looked at: the page then asks before leaving it.
+pub async fn signed_in_elsewhere(
+    app: &App,
+    accounts: &GroupAccounts<'_>,
+    headers: &HeaderMap,
+) -> std::result::Result<bool, ApiError> {
+    let token = webagent_accounts::session_token(headers);
+    if webagent_accounts::groups::cookie_group(token).is_none_or(|group| group == accounts.id()) {
+        return Ok(false);
+    }
+    let found = async {
+        let old = GroupAccounts::of_cookie(&app.store, token).await?;
+        let found = old.repository().inspect_session(token, now()).await?;
+        anyhow::Ok(found.is_some())
+    };
+    Ok(found.await.unwrap_or_else(|error| {
+        tracing::warn!(%error, "The sign-in this browser has in another group could not be read");
+        true
+    }))
+}
+
+/// Whether `answer` signs this browser in. Asked before waiting for anything: an answer cannot be
+/// borrowed across a wait in a handler.
+pub fn signs_in(answer: &Response) -> bool {
+    answer.status().is_success() && answer.headers().contains_key("set-cookie")
+}
+
+/// After a sign-in in `accounts` worked: ends the one this browser had in another group, since its
+/// cookie is replaced. Within a group everything stays as it was. Its notification devices are the
+/// app's, so they end also when the group cannot be opened.
+pub async fn leave_other_group(app: &App, accounts: &GroupAccounts<'_>, headers: &HeaderMap) {
+    let token = webagent_accounts::session_token(headers);
+    if webagent_accounts::groups::cookie_group(token).is_none_or(|old| old == accounts.id()) {
+        return;
+    }
+    let app_accounts = GroupAccounts::App(&app.store);
+    app_accounts.repository().end_devices_of(token).await;
+    let ended = async {
+        let old = GroupAccounts::of_cookie(&app.store, token).await?;
+        old.repository().logout(token).await
+    };
+    if let Err(error) = ended.await {
+        tracing::warn!(%error, "The sign-in this browser had before could not be ended");
+    }
+}

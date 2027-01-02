@@ -257,7 +257,7 @@ async fn the_issues_route_returns_agent_notes_and_issues() {
         )
         .await
         .unwrap();
-    let token = crate::uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),
@@ -329,7 +329,7 @@ async fn read_routes_reject_public_and_other_admin_accounts() {
             StatusCode::FORBIDDEN,
         ),
     ] {
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":user,"expires":crate::now()+3600,"generation":generation,"csrf":"fixture"})).await.unwrap();
         for route in [
             "/api/v3/admin/diagnostics",
@@ -679,7 +679,7 @@ async fn recorder_end_to_end_live_reload_and_private_capture() {
     assert!(!provider_enabled(&public));
     committed(&public, &run, "tool_result", false);
     committed(&public, &run, "run_status", true);
-    let token = crate::uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store.put_account_doc(&format!("auth:{}",crate::digest(&json!(token))),&json!({"user_id":"admin","expires":crate::now()+3600,"generation":"fixture-generation","csrf":"fixture"})).await.unwrap();
     let uri = format!("/api/v3/sessions/{sid}/runs/{rid}/diagnostics/context/{attempt}");
     let response = crate::api::router(app.clone())

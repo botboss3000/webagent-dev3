@@ -167,19 +167,20 @@ impl<C: RecordCodec> Repository<'_, C> {
         let Some(settings) = self.warning_settings() else {
             return Ok(false);
         };
-        let queued = crate::mail_stage::store(
-            tx,
-            &settings.limits,
-            outbox::NewMail {
-                user_id,
-                kind,
-                to_lookup,
-                expires_at: now + 24 * 60 * 60,
-                content: self.seal(&message(address).to_value())?,
-            },
-            now,
-        )
-        .await?;
+        let queued = self
+            .store_mail(
+                tx,
+                &settings.limits,
+                outbox::NewMail {
+                    user_id,
+                    kind,
+                    to_lookup,
+                    expires_at: now + 24 * 60 * 60,
+                    content: self.seal(&message(address).to_value())?,
+                },
+                now,
+            )
+            .await?;
         if queued == outbox::Queued::Queued {
             mail::wake();
         }

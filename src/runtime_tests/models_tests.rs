@@ -830,7 +830,7 @@ async fn model_selection_unsafe_failures_do_not_change_candidate() {
 #[tokio::test]
 async fn model_catalog_api_uses_profile_admin_role_and_enforces_csrf_and_retries() {
     let (_root, app) = fixture().await;
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),

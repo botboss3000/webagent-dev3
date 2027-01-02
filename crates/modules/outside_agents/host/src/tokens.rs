@@ -290,11 +290,14 @@ pub(crate) async fn fixed_token(
 /// Tell the person that something was connected, in case it was not them. The connection
 /// stands already, so a failure is only logged.
 pub(crate) async fn announce(store: &StorageStore, user: &str, now: i64) {
-    use webagent_accounts_host::AccountsStore as _;
+    use webagent_accounts_host::group_accounts::GroupAccounts;
     use webagent_notifications_host_storage::UserNotices as _;
     let told: Result<()> = async {
-        let accounts = store.accounts_repository();
-        let notice = accounts.outside_agent_connected(user, now).await?;
+        let accounts = GroupAccounts::of_user(store, user).await?;
+        let notice = accounts
+            .repository()
+            .outside_agent_connected(user, now)
+            .await?;
         let owner = store.for_user(user).await?;
         owner
             .add_notice("account_security", "warning", notice)

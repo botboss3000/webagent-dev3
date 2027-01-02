@@ -21,8 +21,8 @@ pub(crate) use fixtures_tests::{
     fixture_model, fixture_uninitialized, grant_everywhere, grant_fixture_levels, grant_host_admin,
     guarded_fixture, guarded_turn, late_single_control_reply, late_single_tool_case,
     live_context_default_stack_journey, live_context_fixture_skill, mode_entry,
-    native_ability_frames, native_call_suffix, native_catalog, queued, request_tools, running,
-    selection_fixture, set_member_access, set_sharing, set_sharing_of, set_task_gate,
+    native_ability_frames, native_call_suffix, native_catalog, new_cookie, queued, request_tools,
+    running, selection_fixture, set_member_access, set_sharing, set_sharing_of, set_task_gate,
     set_tool_permission, share_chats, share_chats_of, shrink_to_base, standard_compaction_row,
     synthetic_codebase_admin, test_rpc_reply, visibility_fixture_ability_access,
     visibility_fixture_base_access, visibility_native_call, warm_failure, warm_stub,
@@ -32,6 +32,7 @@ pub(crate) use fixtures_tests::{
 
 mod abilities_tests;
 mod access_once_tests;
+mod account_groups_tests;
 mod account_lock_tests;
 mod accounts_file_tests;
 mod accounts_move_tests;

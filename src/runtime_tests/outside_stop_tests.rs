@@ -271,7 +271,7 @@ async fn a_new_chat_after_a_stop_is_held_until_the_person_lets_it_continue() {
     let others = chat_of(&app, "other", "a2a").await;
     assert_eq!(hold_of(&app, &others).await, None);
 
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),
@@ -403,7 +403,7 @@ async fn someone_who_only_joined_the_chat_does_not_hold_the_owners_agent() {
 /// Signs `user` in; the cookie of that sign-in.
 async fn signed_in(app: &App, user: &str) -> String {
     let account = app.store.account_by_id(user).await.unwrap().unwrap();
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),

@@ -54,7 +54,7 @@ share a guest.
 - **A website with widgets.** A widget guest returns through its resume token
   (`docs/chat-widget.md`, "Returning visitors"), which works only on its own website (the exact
   origin). The widget keeps a guest's token for its agent and also for the website
-  (`webagent.widget.guest:<origin>` in its own storage, `web/embed/embed-app.js`), so another
+  (`webagent.widget.guest:<guest_scope>`, [accounts-sign-in.md](accounts-sign-in.md)), so another
   agent's widget on that website reconnects the same guest: `POST /api/v3/embed/{agent}/resume`
   takes a plain guest's token from another agent on the same origin when this agent takes
   visitors (`docs/person-limits.md`, "Who can use an agent"; open mode), and gives the guest this agent's visitor membership if it
@@ -129,8 +129,8 @@ creates no guest account and no chat. Case does not matter, and one card replace
 - **Website widget:** the card holds no password field; its button opens sign-in in a popup at the
   app's address (`docs/chat-widget.md`, "Authentication and limitations").
 
-The chat opens the card itself where an account is needed (Bounds below). Both forms use the app's
-own accounts.
+The chat opens the card itself where an account is needed (Bounds below). The card uses the accounts
+of the chat's agent, the sidebar the app's ([accounts-sign-in.md](accounts-sign-in.md)).
 
 ## Bounds
 

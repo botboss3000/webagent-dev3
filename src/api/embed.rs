@@ -20,6 +20,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_access_host_storage::AccountsInit;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::{AccountsStore, ListedAccount};
 pub(crate) use webagent_app_access::guest_rules::{
     agent_owner_tier, forget_visitor, guest_retention_days, guest_target,
@@ -625,10 +626,21 @@ pub(super) async fn descriptor(
         Value::Null
     };
     let visitors = takes_visitors(&app, &id, &config).await?;
+    let group = accounts_of(&app, &id).await?;
+    let guest_scope = app
+        .store
+        .accounts_repository()
+        .website_guests(&group, origin)
+        .await?;
     let mut response = Json(json!({
         "welcome": welcome,
         // Whether somebody without an account may chat here.
         "visitors": visitors,
+        // An agent with accounts of its own: its widget has no sign-in.
+        "guests_only": !group.is_app(),
+        // Under what name the browser keeps the guest it has on this website: one for all agents
+        // with the same accounts. It says nothing about the group.
+        "guest_scope": guest_scope,
         "agent": {"id": id, "name": name, "avatar_color": avatar_color, "avatar_image": avatar_image},
         "config": config["config"],
         "triggers": {
@@ -1080,7 +1092,10 @@ async fn join_site_guest(
         return Err(unauthorized());
     }
     if !has_membership(app, id, user).await? {
-        if !takes_visitors(app, id, config).await? {
+        // `blocked`: a guest of other accounts than this agent's.
+        if !takes_visitors(app, id, config).await?
+            || app.store.live_access(user, id).await?.blocked.is_some()
+        {
             return Err(unauthorized());
         }
         app.store
@@ -1210,7 +1225,8 @@ pub(super) async fn guest(
         site: Some(origin),
         headers: &headers,
     };
-    let accounts = app.store.accounts_repository();
+    let group = GroupAccounts::open(&app.store, accounts_of(&app, &id).await?).await?;
+    let accounts = group.repository();
     let entry = match accounts
         .admit_guest(&limits, &target, &attempt, now())
         .await?
@@ -1221,7 +1237,9 @@ pub(super) async fn guest(
             return Err(ApiError(status, message.into()));
         }
     };
-    let account = app.store.create_guest_account().await?;
+    let account = accounts
+        .create_guest_account(crate::access::initial_guest_access())
+        .await?;
     let user = account["user_id"].as_str().ok_or_else(denied)?;
     accounts.guest_entry_created(entry, user).await?;
     crate::guest_retention::guest_created(&app, user, now()).await?;
@@ -1238,19 +1256,26 @@ pub(super) async fn guest(
     )
     .await
 }
+/// The group of accounts of agent `id`.
+async fn accounts_of(
+    app: &App,
+    id: &str,
+) -> std::result::Result<webagent_accounts::groups::AccountsId, ApiError> {
+    app.store.accounts_id_of_agent(id).await?.ok_or_else(denied)
+}
 async fn source_valid(app: &App, doc: &Value) -> bool {
     match doc["auth_key"].as_str() {
-        Some(key) => app
-            .store
-            .accounts_repository()
-            .session_reference_live(
-                key,
-                doc["user_id"].as_str().unwrap_or("admin"),
-                &doc["generation"],
-                now(),
-            )
-            .await
-            .unwrap_or(false),
+        Some(key) => {
+            let user = doc["user_id"].as_str().unwrap_or("admin");
+            let live = async {
+                let accounts = GroupAccounts::of_user(&app.store, user).await?;
+                accounts
+                    .repository()
+                    .session_reference_live(key, user, &doc["generation"], now())
+                    .await
+            };
+            live.await.unwrap_or(false)
+        }
         None => true,
     }
 }
@@ -2516,7 +2541,7 @@ mod tests {
             StatusCode::FORBIDDEN
         );
         // The two ways in do not take each other's tickets, not even from the same person.
-        let cookie = uuid();
+        let cookie = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", digest(&json!(cookie))),
@@ -4010,7 +4035,7 @@ mod tests {
     }
 
     async fn trial_sign_in(app: &App, user: &str) -> String {
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let record = app.store.account_by_id(user).await.unwrap().unwrap();
         app.store
             .put_account_doc(

@@ -6,7 +6,8 @@
 use crate::account_database::APP_ACCOUNTS;
 use crate::{RecordCodec, Repository};
 use anyhow::{bail, ensure, Context, Result};
-use serde_json::Value;
+use serde::Deserialize;
+use serde_json::{json, Value};
 use sqlx::{Row, SqlitePool};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
@@ -44,13 +45,23 @@ impl AccountsId {
     }
 }
 
+/// The group named in front of `value`, a cookie or a one-time value, and the rest. The group
+/// says where to look and is never a right: everything after that is checked in its file.
+pub fn named_group(value: &str) -> Option<(AccountsId, &str)> {
+    let (group, secret) = value.split_once('.')?;
+    Some((AccountsId::parse(group).ok()?, secret))
+}
+
 /// The clients' groups, and the mark of an index entry whose account is being made or deleted.
 pub(crate) async fn schema(app: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
         "CREATE TABLE IF NOT EXISTS account_groups(accounts_id TEXT PRIMARY KEY,
             owner_id TEXT NOT NULL,file_id TEXT NOT NULL,
             state TEXT NOT NULL CHECK(state IN ('making','in_use','deleting')),
-            created_at INTEGER NOT NULL) WITHOUT ROWID",
+            created_at INTEGER NOT NULL) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS account_group_due(accounts_id TEXT NOT NULL,kind TEXT NOT NULL,
+            next_due_at INTEGER NOT NULL,PRIMARY KEY(accounts_id,kind)) WITHOUT ROWID;
+        CREATE INDEX IF NOT EXISTS account_group_due_at ON account_group_due(kind,next_due_at)",
     )
     .execute(app)
     .await?;
@@ -91,6 +102,17 @@ pub async fn file_of(app: &SqlitePool, id: &AccountsId) -> Result<String> {
     }
 }
 
+/// Whether the client group `id` is there to be used. For a name somebody sent in: what the app
+/// itself wrote down goes to [`file_of`], where a missing group is an error.
+pub async fn usable(app: &SqlitePool, id: &AccountsId) -> Result<bool> {
+    Ok(sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM account_groups WHERE accounts_id=? AND state='in_use')",
+    )
+    .bind(id.as_str())
+    .fetch_one(app)
+    .await?)
+}
+
 /// Every client group that has been finished, with the ID of its file.
 pub async fn finished(app: &SqlitePool) -> Result<Vec<(AccountsId, String)>> {
     sqlx::query("SELECT accounts_id,file_id FROM account_groups WHERE state<>'making'")
@@ -104,6 +126,124 @@ pub async fn finished(app: &SqlitePool) -> Result<Vec<(AccountsId, String)>> {
             ))
         })
         .collect()
+}
+
+/// Limits of the clients' groups of accounts (`client_accounts` in the access policy).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(default, deny_unknown_fields)]
+pub struct ClientAccounts {
+    /// Accounts that can be created in one client's group in 24 hours, from all addresses.
+    pub new_accounts_per_group_per_day: u32,
+    /// Nothing reads this yet: the release after this one does. It is accepted here so that this
+    /// version still starts with a policy file that release wrote.
+    pub enabled: bool,
+}
+impl Default for ClientAccounts {
+    fn default() -> Self {
+        Self {
+            new_accounts_per_group_per_day: 200,
+            enabled: false,
+        }
+    }
+}
+impl ClientAccounts {
+    /// Interpret the shared access-policy document; missing values take the defaults.
+    pub fn from_policy(policy: &Value) -> Result<Self> {
+        let Some(section) = policy.get("client_accounts") else {
+            return Ok(Self::default());
+        };
+        let limits = serde_json::from_value::<Self>(section.clone())
+            .map_err(|error| anyhow::anyhow!("Invalid client_accounts policy: {error}"))?;
+        if !(1..=100_000).contains(&limits.new_accounts_per_group_per_day) {
+            bail!("client_accounts.new_accounts_per_group_per_day must be 1..=100000");
+        }
+        Ok(limits)
+    }
+}
+
+/// Work that waits in the files of client groups, so a pass opens only those. The app's own
+/// accounts are looked at in every pass and have no entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Due {
+    /// Password reset requests and mail of account changes.
+    Mail,
+    /// Ended sign-ins, and details of the guest log that are kept for a limited time.
+    CleanUp,
+}
+impl Due {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Mail => "mail",
+            Self::CleanUp => "clean_up",
+        }
+    }
+}
+/// How long a pass has for one group before another pass takes it up again, in seconds.
+const DUE_AGAIN: i64 = 300;
+/// Most groups one pass takes.
+const DUE_GROUPS: i64 = 50;
+
+/// A group taken for a pass. Say [`DueGroup::done`] when nothing was left; otherwise, also after
+/// a stop, the group is due again in five minutes.
+#[derive(Debug)]
+pub struct DueGroup {
+    pub group: AccountsId,
+    kind: Due,
+    until: i64,
+}
+impl DueGroup {
+    /// Puts the group down for `at`, unless new work came in since it was taken.
+    pub async fn again(&self, app: &SqlitePool, at: i64) -> Result<()> {
+        sqlx::query(
+            "UPDATE account_group_due SET next_due_at=?
+            WHERE accounts_id=? AND kind=? AND next_due_at=?",
+        )
+        .bind(at)
+        .bind(self.group.as_str())
+        .bind(self.kind.name())
+        .bind(self.until)
+        .execute(app)
+        .await?;
+        Ok(())
+    }
+    /// Takes the group off the list, unless new work came in since it was taken.
+    pub async fn done(&self, app: &SqlitePool) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM account_group_due WHERE accounts_id=? AND kind=? AND next_due_at=?",
+        )
+        .bind(self.group.as_str())
+        .bind(self.kind.name())
+        .bind(self.until)
+        .execute(app)
+        .await?;
+        Ok(())
+    }
+}
+
+/// The client groups whose work of `kind` is due, longest first.
+pub async fn take_due(app: &SqlitePool, kind: Due, now: i64) -> Result<Vec<DueGroup>> {
+    let until = now + DUE_AGAIN;
+    sqlx::query_scalar::<_, String>(
+        "UPDATE account_group_due SET next_due_at=? WHERE kind=? AND accounts_id IN
+            (SELECT accounts_id FROM account_group_due WHERE kind=? AND next_due_at<=?
+            ORDER BY next_due_at LIMIT ?) RETURNING accounts_id",
+    )
+    .bind(until)
+    .bind(kind.name())
+    .bind(kind.name())
+    .bind(now)
+    .bind(DUE_GROUPS)
+    .fetch_all(app)
+    .await?
+    .iter()
+    .map(|group| {
+        Ok(DueGroup {
+            group: AccountsId::parse(group)?,
+            kind,
+            until,
+        })
+    })
+    .collect()
 }
 
 /// What the index says about somebody who is not among the app's own accounts.
@@ -144,6 +284,13 @@ pub async fn client_users(app: &SqlitePool) -> Result<Vec<(String, bool)>> {
     .await?)
 }
 
+/// The group a browser cookie says its account is in ([`named_group`]); `None` for a value that
+/// is no cookie of this app.
+pub fn cookie_group(token: &str) -> Option<AccountsId> {
+    let (group, secret) = named_group(token)?;
+    (secret.len() == 36).then_some(group)
+}
+
 // A client group's index entry is there before its account and stays until after it, so "no
 // entry" always means "no such account", unless one of the two files came from an older copy;
 // each opening of the group puts that right. The app's own accounts
@@ -172,6 +319,55 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .await?;
         }
         Ok(())
+    }
+    /// Inside the transaction that leaves work of `kind` in a client group's file, due at `at`:
+    /// written before that transaction commits, so a stop leaves no work nobody looks for. A pass
+    /// that comes too early waits for the file's write lock.
+    pub(crate) async fn expect_work(&self, kind: Due, at: i64) -> Result<()> {
+        if !self.group.is_app() {
+            sqlx::query(
+                "INSERT INTO account_group_due(accounts_id,kind,next_due_at) VALUES(?,?,?)
+                ON CONFLICT(accounts_id,kind) DO UPDATE SET
+                next_due_at=MIN(next_due_at,excluded.next_due_at)",
+            )
+            .bind(self.group.as_str())
+            .bind(kind.name())
+            .bind(at)
+            .execute(self.app_pool)
+            .await?;
+        }
+        Ok(())
+    }
+    pub fn is_app(&self) -> bool {
+        self.group.is_app()
+    }
+    /// `secret` with this group's name in front, as it is given out.
+    pub(crate) fn with_group(&self, secret: &str) -> String {
+        format!("{}.{secret}", self.group.as_str())
+    }
+    /// The part of `value` after the group's name; empty, which nothing accepts, when `value`
+    /// names another group or none.
+    pub(crate) fn own_secret<'v>(&self, value: &'v str) -> &'v str {
+        named_group(value)
+            .filter(|(group, _)| *group == self.group)
+            .map_or("", |(_, secret)| secret)
+    }
+    /// What wrong passwords for `username` are counted under: equal names in two groups are two
+    /// people. No username has a control character, so no name looks like a group's.
+    pub(crate) fn attempt_name(&self, username: &str) -> String {
+        if self.group.is_app() {
+            username.to_owned()
+        } else {
+            format!("{}\n{username}", self.group.as_str())
+        }
+    }
+    /// What a sign-in record keeps of the agent somebody signed in at: a client's person goes back
+    /// to it. `agent` was checked by the host, which found this group through it.
+    pub(crate) fn home(&self, agent: Option<&str>) -> Value {
+        match agent.filter(|_| !self.group.is_app()) {
+            Some(agent) => json!({"home_agent": agent}),
+            None => json!({}),
+        }
     }
     /// At every opening of a client group: its people missing in the index get an entry, and what
     /// a stop left unfinished is settled. An ID the index gives to another group is an error: one
@@ -268,5 +464,53 @@ impl<C: RecordCodec> Repository<'_, C> {
             "Only the app's own accounts can have this"
         );
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_cookie_or_link_names_its_group_or_nothing() {
+        let client = format!("acc_{}", "0a".repeat(16));
+        let secret = uuid::Uuid::new_v4().to_string();
+        for group in [APP_ACCOUNTS, client.as_str()] {
+            let token = format!("{group}.{secret}");
+            assert_eq!(cookie_group(&token).unwrap().as_str(), group);
+            assert_eq!(named_group(&token).unwrap().1, secret);
+        }
+        // The cookie of an older version, and everything else that is none.
+        for token in [
+            secret.clone(),
+            format!(".{secret}"),
+            format!("acc_1.{secret}"),
+            format!("other.{secret}"),
+            format!("{}.{secret}", client.to_uppercase()),
+            format!("{APP_ACCOUNTS}.{secret}0"),
+            format!("{APP_ACCOUNTS}.{client}.{secret}"),
+            String::new(),
+        ] {
+            assert!(cookie_group(&token).is_none(), "{token}");
+        }
+    }
+
+    #[test]
+    fn the_sign_up_limit_of_a_group_is_checked() {
+        let read = |value| ClientAccounts::from_policy(&json!({"client_accounts": value}));
+        let usual = ClientAccounts::from_policy(&json!({})).unwrap();
+        assert_eq!(usual.new_accounts_per_group_per_day, 200);
+        let own = read(json!({"new_accounts_per_group_per_day": 7})).unwrap();
+        assert_eq!(own.new_accounts_per_group_per_day, 7);
+        // A policy file of the next release does not stop this one.
+        assert!(!usual.enabled && read(json!({"enabled": true})).unwrap().enabled);
+        for wrong in [
+            json!({"new_accounts_per_group_per_day": 0}),
+            json!({"new_accounts_per_group_per_day": 100_001}),
+            json!({"new_accounts": 5}),
+            json!(5),
+        ] {
+            assert!(read(wrong.clone()).is_err(), "{wrong}");
+        }
     }
 }

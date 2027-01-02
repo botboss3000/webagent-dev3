@@ -32,7 +32,7 @@ fn post(path: &str, cookie: Option<(&str, &str)>, body: Value) -> Request {
 #[tokio::test]
 async fn push_starts_off_and_the_stop_route_needs_no_sign_in() {
     let (_root, app) = crate::runtime_tests::fixture().await;
-    let (token, csrf) = (crate::uuid(), "push-fixture");
+    let (token, csrf) = (crate::runtime_tests::new_cookie(), "push-fixture");
     app.store
         .put_account_doc(
             &format!("auth:{}", crate::digest(&json!(token))),

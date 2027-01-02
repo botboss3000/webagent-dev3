@@ -90,8 +90,8 @@ Everybody else gets no access with the reason `OtherAccounts` (`AccessBlock`), w
 A level can be given only to somebody the table lets in. The person's record and the owner's are each read before and after the agent's record, from
 their own files (`client_accounts.rs`). A group that cannot be opened is an error for its own people only. Work over everybody skips and logs them (`listed_account` answers
 `Unreadable`, `unless_client` in `groups.rs`), and nobody counts as gone for it. A change of a level reaches the clients' people on it too. Setting `accounts_id` has to raise the agent's
-`revision` in the same statement: kept answers about access are tied to it. Until guests of a group can be made, an agent with a client's accounts takes
-no new guests. A run's comparison counters (`revision_shadow.rs`) have no value for a client account, which counts as changed.
+`revision` in the same statement: kept answers about access are tied to it. A guest is made in the agent's
+group; signing in, mail and clean-up per group: [accounts-sign-in.md](accounts-sign-in.md). A run's comparison counters (`revision_shadow.rs`) have no value for a client account, which counts as changed.
 
 ## Older accounts
 
@@ -190,7 +190,8 @@ passwords, passkeys and sign-ins that were ended since then count again. So befo
 every program of it stopped, run the app's program with `--end-all-sign-ins` on the state folder: it ends
 every sign-in, one-time link, widget credential, event reader and notification device, in `app.db` and every group's file, and
 withdraws every invitation link to a shared chat. Website visitors without an account can't get back to
-their earlier chats after it: they have no password to sign in with. Three things it leaves to a person:
+their earlier chats after it: they have no password to sign in with. If a group's file doesn't open, everything else is
+ended first and the command then fails, naming the group; repeat it once that is settled. Three things it leaves to a person:
 
 - Outside agents have a step of their own (docs/restore-development.md).
 - Webhooks that were removed or changed since the backup are there again: look through every agent's webhooks once the app runs.

@@ -672,8 +672,13 @@ pub(crate) async fn ability_request(
     (status, body)
 }
 
+/// The value of a new sign-in cookie of the app's own accounts.
+pub(crate) fn new_cookie() -> String {
+    format!("app_accounts.{}", uuid())
+}
+
 pub(crate) async fn ability_auth(app: &App) -> String {
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),

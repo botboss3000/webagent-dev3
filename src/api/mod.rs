@@ -700,7 +700,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/usage/models/reset", post(model_usage::reset))
         .route("/usage/models/undo", post(model_usage::undo))
         .route("/usage/models/totals", get(model_usage::totals))
-        .route("/auth/me", get(me))
+        .route("/auth/me", get(me_at))
         .route("/auth/ui-config", get(chat_ui_config_revalidated))
         .route("/auth/profile", put(update_profile))
         .route("/auth/time-zone", put(update_time_zone))
@@ -936,6 +936,10 @@ pub(super) fn router(app: App) -> Router {
             }
         }))
         .layer(middleware::from_fn(diagnostics::http_errors))
+        // Outside it, so the whole request with its error note runs in one task.
+        .layer(middleware::from_fn(
+            webagent_host_core::finish_account_changes,
+        ))
         // `secure` is the same switch that marks the session cookie Secure (V3_SECURE_COOKIE).
         .layer(middleware::from_fn({
             let secure = app.secure;

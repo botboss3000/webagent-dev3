@@ -79,15 +79,12 @@ pub async fn guest_target_of(
     let Ok(scoped) = store.for_agent(agent).await else {
         return Ok(None);
     };
-    let found: Option<(String, String)> =
-        sqlx::query_as("SELECT status,accounts_id FROM agents WHERE id=?")
-            .bind(agent)
-            .fetch_optional(&scoped.agent_pool)
-            .await?;
-    // A guest of the app is nobody to an agent with accounts of its own.
-    if found.is_none_or(|(status, accounts)| {
-        status != "active" || accounts != webagent_accounts::account_database::APP_ACCOUNTS
-    }) {
+    // Every caller makes its guest in the agent's own group of accounts.
+    let status: Option<String> = sqlx::query_scalar("SELECT status FROM agents WHERE id=?")
+        .bind(agent)
+        .fetch_optional(&scoped.agent_pool)
+        .await?;
+    if status.as_deref() != Some("active") {
         return Ok(None);
     }
     let Some(tier) = owner_tier_of(store, agent).await?.1 else {

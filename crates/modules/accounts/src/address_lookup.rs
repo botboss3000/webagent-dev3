@@ -74,6 +74,18 @@ impl<C: RecordCodec> Repository<'_, C> {
         Ok(hmac::Key::new(hmac::HMAC_SHA256, key.expose()))
     }
 
+    /// A name for the guests of the website `origin` in `group`, for a browser to keep them under.
+    /// It differs between groups and says nothing about them. No address holds a zero byte, so it
+    /// is never the lookup of one.
+    pub async fn website_guests(
+        &self,
+        group: &crate::groups::AccountsId,
+        origin: &str,
+    ) -> Result<String> {
+        let key = self.address_lookup_key().await?;
+        let name = format!("website guests\0{}\0{origin}", group.as_str());
+        Ok(hex(&hmac::sign(&key, name.as_bytes()).as_ref()[..16]))
+    }
     /// The keyed lookup value of `address` (case-insensitive).
     pub async fn address_lookup(&self, address: &str) -> Result<Vec<u8>> {
         Ok(lookup_with(&self.address_lookup_key().await?, address))

@@ -664,19 +664,23 @@ pub struct CleanUp {
     pub unused: Vec<(String, String)>,
 }
 
-/// The devices that are on under a sign-in that has not run out, as (device id, sign-in key).
-pub async fn signed_in_devices(pool: &SqlitePool, now: i64) -> Result<Vec<(String, String)>> {
-    Ok(
-        sqlx::query_as("SELECT id,auth_key FROM push_device WHERE status='on' AND auth_expires>?")
-            .bind(now)
-            .fetch_all(pool)
-            .await?,
+/// The devices that are on under a sign-in that has not run out, as (device id, sign-in key,
+/// person).
+pub async fn signed_in_devices(
+    pool: &SqlitePool,
+    now: i64,
+) -> Result<Vec<(String, String, String)>> {
+    Ok(sqlx::query_as(
+        "SELECT id,auth_key,user_id FROM push_device WHERE status='on' AND auth_expires>?",
     )
+    .bind(now)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// The hourly clean-up, a few statements on the application database and no account visited:
-/// old jobs and devices go, the devices in `gone` stop as revoked (as [`signed_in_devices`] gave
-/// them; the caller found their sign-in records missing), devices not opened for 27 days get a last call, and at 30 days they end unused.
+/// old jobs and devices go, the devices in `gone` stop as revoked (with the sign-in key
+/// [`signed_in_devices`] gave; the caller found their sign-in records missing), devices not opened for 27 days get a last call, and at 30 days they end unused.
 pub async fn clean_up(pool: &SqlitePool, gone: &[(String, String)], now: i64) -> Result<CleanUp> {
     let mut done = CleanUp::default();
     sqlx::query("DELETE FROM push_job WHERE state!='waiting' AND done_at<?")

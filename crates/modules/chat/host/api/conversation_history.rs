@@ -104,7 +104,7 @@ mod tests {
     #[tokio::test]
     async fn history_routes_require_auth_csrf_and_owned_session() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = crate::uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),

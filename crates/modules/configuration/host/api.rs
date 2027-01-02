@@ -647,7 +647,7 @@ mod tests {
             .await
             .unwrap();
         let generation = app.store.account_by_id(&id).await.unwrap().unwrap()["generation"].clone();
-        let token = uuid::Uuid::new_v4().to_string();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(token))),

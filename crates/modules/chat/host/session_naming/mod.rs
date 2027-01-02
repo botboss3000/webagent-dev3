@@ -1259,7 +1259,7 @@ mod route_tests {
         let (_root, mut app) = crate::runtime_tests::fixture().await;
         let machine_token = "fixture-machine-token-long-enough-1234";
         app.message_api_token_hash = crate::api::message_api_token_hash(machine_token).unwrap();
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),
@@ -1378,7 +1378,7 @@ mod metadata_event_tests {
         .await
         .unwrap();
         let sid = created["id"].as_str().unwrap();
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", digest(&json!(token))),

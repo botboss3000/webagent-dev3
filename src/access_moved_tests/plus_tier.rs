@@ -97,7 +97,7 @@ pub(crate) async fn account(app: &App, id: &str) -> Value {
 
 /// A sign-in record for `user` at its current generation; returns the cookie value.
 pub(crate) async fn sign_in_as(app: &App, user: &str) -> String {
-    let token = crate::uuid();
+    let token = crate::runtime_tests::new_cookie();
     let record = account(app, user).await;
     app.store
         .put_account_doc(

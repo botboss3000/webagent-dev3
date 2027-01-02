@@ -191,6 +191,10 @@ never used up by it):
 | `default_guest_retention_days` | 30 | Retention of guest chats with administrators' agents or under a plan that sets none, and of a guest with no chat (from its creation); also their sign-in length. Enforced. |
 | `guest_expiry_dry_run` | false | On: the retention pass only reports (API log, audit) what it would delete. Boolean. |
 
+Sign-ups at agents with accounts of their own count apart from the app's: `client_accounts.new_accounts_per_group_per_day`
+(default 200) in the same policy file, for each client separately ([accounts-sign-in.md](accounts-sign-in.md)). The limits
+per address above cover everybody.
+
 A guest who comes by a link to a shared chat counts in all of these. The three request limits of shared chats
 (`per_address_per_minute.invitation`, `per_user_per_minute.people_send`, `per_user_per_minute.help`) are in
 [shared-conversations.md](shared-conversations.md), "Settings"; what to do with them before going back to an older

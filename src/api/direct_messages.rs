@@ -376,7 +376,7 @@ mod tests {
     #[tokio::test]
     async fn route_enforces_cookie_and_csrf_and_preserves_two_step() {
         let (_root, app) = crate::runtime_tests::fixture().await;
-        let token = uuid();
+        let token = crate::runtime_tests::new_cookie();
         let account = app.store.account_by_id("admin").await.unwrap().unwrap();
         app.store.put_account_doc(&format!("auth:{}",digest(&json!(token))),&json!({"user_id":"admin","generation":account["generation"],"expires":now()+3600,"csrf":"fixture"})).await.unwrap();
         let router = crate::api::router(app.clone());

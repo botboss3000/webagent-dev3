@@ -5,19 +5,19 @@
 use super::{auth, now, App, Next, Request, Response, State};
 use crate::access::identity::CredentialKind;
 use axum::http::header::AUTHORIZATION;
-use webagent_accounts_host::AccountsStore;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 
 pub(super) async fn optional(State(app): State<App>, request: Request, next: Next) -> Response {
     let headers = request.headers();
     if headers.contains_key(AUTHORIZATION) {
         return next.run(request).await;
     }
-    let person = match app
-        .store
-        .accounts_repository()
-        .inspect_session(webagent_accounts::session_token(headers), now())
-        .await
-    {
+    let token = webagent_accounts::session_token(headers);
+    let found = async {
+        let accounts = GroupAccounts::of_cookie(&app.store, token).await?;
+        accounts.repository().inspect_session(token, now()).await
+    };
+    let person = match found.await {
         Ok(Some(candidate)) => candidate.finish().is_some_and(|session| {
             matches!(
                 CredentialKind::of_sign_in(&session.document),

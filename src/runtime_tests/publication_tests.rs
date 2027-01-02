@@ -245,7 +245,7 @@ async fn text_attachment_is_saved_once_and_scoped_to_its_session() {
         .await
         .unwrap();
     assert_eq!(saved["text"], "Source fact 42");
-    let token = uuid();
+    let token = crate::runtime_tests::new_cookie();
     app.store
         .put_account_doc(
             &format!("auth:{}", digest(&json!(token))),

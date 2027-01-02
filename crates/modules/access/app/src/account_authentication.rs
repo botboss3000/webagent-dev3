@@ -1,16 +1,19 @@
 //! Thin HTTP adapters preserve the existing host State extractor and authenticated identity.
 use crate::account_management::AccountsHost;
+use crate::sign_in_group::{leave_other_group, signs_in, Asked};
 use crate::*;
 use axum::{extract::Path, response::IntoResponse, Extension, Json};
+use webagent_accounts_host::group_accounts::GroupAccounts;
 pub async fn login(
     State(app): State<App>,
     peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let Asked { accounts, body } = Asked::read(&app, body).await?;
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::authentication_api::login(
-            &app.store.accounts_repository(),
+            &accounts.repository(),
             AccountsHost::of(&app),
             &app.login_attempts,
             &headers,
@@ -31,6 +34,9 @@ pub async fn login(
         webagent_notifications_host_storage::alert(&app.store.app_pool, "login_failed");
     } else if status == StatusCode::TOO_MANY_REQUESTS {
         webagent_notifications_host_storage::alert(&app.store.app_pool, "login_blocked");
+    }
+    if result.as_ref().is_ok_and(signs_in) {
+        leave_other_group(&app, &accounts, &headers).await;
     }
     result
 }
@@ -61,21 +67,42 @@ pub async fn setup_admin(
     .map_err(Into::into)
 }
 pub async fn me(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::authentication_api::me(
-        &app.store.accounts_repository(),
-        AccountsHost::of(&app),
-        &doc,
-    )
-    .await
-    .map_err(Into::into)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::authentication_api::me(&accounts.repository(), AccountsHost::of(&app), &doc)
+        .await
+        .map_err(Into::into)
+}
+/// Where somebody is who asks who they are.
+#[derive(serde::Deserialize)]
+pub struct At {
+    agent: Option<String>,
+}
+/// [`me`] for the page of one agent: `other_accounts` says that the agent has other accounts than
+/// the ones this sign-in is with, so it cannot be used there.
+pub async fn me_at(
+    State(app): State<App>,
+    Extension(doc): Extension<Value>,
+    Query(at): Query<At>,
+) -> Api {
+    let Json(mut me) = me(State(app.clone()), Extension(doc.clone())).await?;
+    if let Some(agent) = at.agent.filter(|agent| access::valid_agent_id(agent)) {
+        let signed_in_with = GroupAccounts::of_request(&app.store, &doc).await?.id();
+        me["other_accounts"] = json!(app
+            .store
+            .accounts_id_of_agent(&agent)
+            .await?
+            .is_some_and(|group| group != signed_in_with));
+    }
+    Ok(Json(me))
 }
 pub async fn update_profile(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::self_service::update_profile(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
@@ -90,12 +117,14 @@ pub async fn update_time_zone(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
-    webagent_accounts::self_service::update_time_zone(&app.store.accounts_repository(), &doc, &body)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::self_service::update_time_zone(&accounts.repository(), &doc, &body)
         .await
         .map_err(Into::into)
 }
 pub async fn session_policy(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::self_service::session_policy(&app.store.accounts_repository(), &doc)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::self_service::session_policy(&accounts.repository(), &doc)
         .await
         .map_err(Into::into)
 }
@@ -104,44 +133,35 @@ pub async fn update_session_policy(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
-    webagent_accounts::self_service::update_session_policy(
-        &app.store.accounts_repository(),
-        &doc,
-        &body,
-    )
-    .await
-    .map_err(Into::into)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::self_service::update_session_policy(&accounts.repository(), &doc, &body)
+        .await
+        .map_err(Into::into)
 }
 pub async fn list_auth_sessions(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::self_service::list_auth_sessions(
-        &app.store.accounts_repository(),
-        &doc,
-        now(),
-    )
-    .await
-    .map_err(Into::into)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::self_service::list_auth_sessions(&accounts.repository(), &doc, now())
+        .await
+        .map_err(Into::into)
 }
 pub async fn revoke_auth_session(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Path(id): Path<String>,
 ) -> Api {
-    webagent_accounts::self_service::revoke_auth_session(
-        &app.store.accounts_repository(),
-        &doc,
-        &id,
-        now(),
-    )
-    .await
-    .map_err(Into::into)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::self_service::revoke_auth_session(&accounts.repository(), &doc, &id, now())
+        .await
+        .map_err(Into::into)
 }
 pub async fn change_password(
     State(app): State<App>,
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::self_service::change_password(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &doc,
         &body,
@@ -163,7 +183,8 @@ fn admission(
     })
 }
 pub async fn email_view(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::email::view(&app.store.accounts_repository(), &doc, now())
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::email::view(&accounts.repository(), &doc, now())
         .await
         .map_err(Into::into)
 }
@@ -174,9 +195,10 @@ pub async fn email_request(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::request(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
@@ -193,9 +215,10 @@ pub async fn email_resend(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::resend(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
@@ -210,8 +233,9 @@ pub async fn email_remove(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::email::remove(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
@@ -228,9 +252,11 @@ pub async fn email_verify(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts =
+        GroupAccounts::of_value(&app.store, body["token"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::email::verify(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
@@ -248,9 +274,10 @@ pub async fn password_reset(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let Asked { accounts, body } = Asked::read(&app, body).await?;
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::password_reset::request(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
@@ -269,9 +296,11 @@ pub async fn password_reset_confirm(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts =
+        GroupAccounts::of_value(&app.store, body["token"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::password_reset::confirm(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
@@ -289,10 +318,11 @@ pub async fn login_second_factor(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let accounts = GroupAccounts::of_value(&app.store, body["step"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::second_factor::second_step(
-            &app.store.accounts_repository(),
+            &accounts.repository(),
             AccountsHost::of(&app),
             &app.login_attempts,
             &headers,
@@ -305,6 +335,9 @@ pub async fn login_second_factor(
     if matches!(&result, Err(error) if error.0 == StatusCode::UNAUTHORIZED) {
         webagent_notifications_host_storage::alert(&app.store.app_pool, "login_failed");
     }
+    if result.as_ref().is_ok_and(signs_in) {
+        leave_other_group(&app, &accounts, &headers).await;
+    }
     result
 }
 pub async fn auth_reauth(
@@ -313,8 +346,9 @@ pub async fn auth_reauth(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::second_factor::reauth_any(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
@@ -327,13 +361,15 @@ pub async fn auth_reauth(
     .map_err(Into::into)
 }
 pub async fn auth_second_factors(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::second_factor::summary(&app.store.accounts_repository(), &doc)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::second_factor::summary(&accounts.repository(), &doc)
         .await
         .map_err(Into::into)
 }
 pub async fn auth_totp_setup(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::second_factor::totp_setup(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &doc,
         now(),
@@ -347,8 +383,9 @@ pub async fn auth_totp_enable(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::second_factor::totp_enable(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &doc,
         &headers,
@@ -364,8 +401,9 @@ pub async fn auth_totp_disable(
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::second_factor::totp_disable(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &doc,
         &headers,
@@ -380,8 +418,9 @@ pub async fn auth_recovery_codes(
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::second_factor::new_recovery_codes(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &doc,
         &headers,
@@ -395,7 +434,9 @@ pub async fn logout(
     State(app): State<App>,
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
-    webagent_accounts::authentication_api::logout(&app.store.accounts_repository(), &headers)
+    let token = webagent_accounts::session_token(&headers);
+    let accounts = GroupAccounts::of_cookie(&app.store, token).await?;
+    webagent_accounts::authentication_api::logout(&accounts.repository(), &headers)
         .await
         .map_err(Into::into)
 }
@@ -426,10 +467,17 @@ pub fn throttle_source(
     })
 }
 /// Public: a challenge for signing in with a passkey alone.
-pub async fn passkey_login_options(State(app): State<App>, peer: Peer, headers: HeaderMap) -> Api {
+pub async fn passkey_login_options(
+    State(app): State<App>,
+    peer: Peer,
+    headers: HeaderMap,
+    body: Option<Json<Value>>,
+) -> Api {
+    let body = body.map_or(Value::Null, |Json(body)| body);
+    let accounts = Asked::read(&app, body).await?.accounts;
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::passkeys::login_options(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
@@ -446,10 +494,11 @@ pub async fn passkey_login_finish(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let Asked { accounts, body } = Asked::read(&app, body).await?;
     let request = admission(&app, peer, &headers)?;
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::passkeys::login_finish(
-            &app.store.accounts_repository(),
+            &accounts.repository(),
             AccountsHost::of(&app),
             &app.login_attempts,
             &headers,
@@ -469,6 +518,9 @@ pub async fn passkey_login_finish(
         }
         _ => {}
     }
+    if result.as_ref().is_ok_and(signs_in) {
+        leave_other_group(&app, &accounts, &headers).await;
+    }
     result
 }
 /// Public: a challenge for using a passkey as the second sign-in step.
@@ -478,9 +530,10 @@ pub async fn login_second_factor_passkey_options(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_value(&app.store, body["step"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
     webagent_accounts::passkeys::step_options(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
@@ -496,8 +549,9 @@ pub async fn auth_reauth_passkey_options(
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::passkeys::reauth_options(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
@@ -513,8 +567,9 @@ pub async fn auth_passkey_register_options(
     headers: HeaderMap,
     Extension(doc): Extension<Value>,
 ) -> Api {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::passkeys::register_options(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &doc,
@@ -531,8 +586,9 @@ pub async fn auth_passkey_register_finish(
     Extension(doc): Extension<Value>,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::passkeys::register_finish(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &doc,
         &headers,
@@ -544,7 +600,8 @@ pub async fn auth_passkey_register_finish(
     .map_err(Into::into)
 }
 pub async fn auth_passkeys(State(app): State<App>, Extension(doc): Extension<Value>) -> Api {
-    webagent_accounts::passkeys::list(&app.store.accounts_repository(), &doc)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::passkeys::list(&accounts.repository(), &doc)
         .await
         .map_err(Into::into)
 }
@@ -554,7 +611,8 @@ pub async fn auth_passkey_rename(
     Path(id): Path<String>,
     Json(body): Json<Value>,
 ) -> Api {
-    webagent_accounts::passkeys::rename(&app.store.accounts_repository(), &doc, &id, &body)
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
+    webagent_accounts::passkeys::rename(&accounts.repository(), &doc, &id, &body)
         .await
         .map_err(Into::into)
 }
@@ -564,8 +622,9 @@ pub async fn auth_passkey_remove(
     Extension(doc): Extension<Value>,
     Path(id): Path<String>,
 ) -> std::result::Result<Response, ApiError> {
+    let accounts = GroupAccounts::of_request(&app.store, &doc).await?;
     webagent_accounts::passkeys::remove(
-        &app.store.accounts_repository(),
+        &accounts.repository(),
         AccountsHost::of(&app),
         &doc,
         &headers,

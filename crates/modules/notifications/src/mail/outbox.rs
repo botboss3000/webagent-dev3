@@ -86,8 +86,8 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
     Ok(tx.commit().await?)
 }
 
-/// A mail the account records hand over (`webagent_accounts`, `mail_stage`): its limits were
-/// checked when it was stored there, in the transaction of the change it belongs to.
+/// A mail the account records hand over (`webagent_accounts`, `mail_stage`). The limits were
+/// checked there against the mail of its own group of accounts only.
 #[derive(Debug)]
 pub struct Staged {
     /// Its random name: the outbox takes each once.
@@ -104,10 +104,31 @@ pub struct Staged {
 
 /// Takes `mail` over; one already taken stays as it is. A row stays 7 days after it is finished
 /// and a mail expires within a day, so a repeat after its row is gone is dropped, not sent.
-pub async fn take_over(pool: &SqlitePool, mail: &Staged) -> Result<()> {
+///
+/// `limits` are applied again here, where the mail of every group of accounts is: one that is
+/// over them is only counted, as if its own group had held it back.
+pub async fn take_over(
+    pool: &SqlitePool,
+    limits: Option<&Limits>,
+    mail: &Staged,
+    now: i64,
+) -> Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    let taken: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM mail_outbox WHERE stage=?)")
+        .bind(&mail.stage)
+        .fetch_one(&mut *tx)
+        .await?;
+    if taken {
+        return Ok(());
+    }
+    let held = match limits {
+        _ if mail.held => true,
+        Some(limits) => !admits(&mut tx, TABLE, limits, &mail.kind, &mail.to_lookup, now).await?,
+        None => false,
+    };
     sqlx::query(
         "INSERT INTO mail_outbox(stage,user_id,kind,to_lookup,created_at,next_try_at,expires_at,\
-         status,finished_at,content) VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING",
+         status,finished_at,content) VALUES(?,?,?,?,?,?,?,?,?,?)",
     )
     .bind(&mail.stage)
     .bind(&mail.user_id)
@@ -116,12 +137,12 @@ pub async fn take_over(pool: &SqlitePool, mail: &Staged) -> Result<()> {
     .bind(mail.created_at)
     .bind(mail.created_at)
     .bind(mail.expires_at)
-    .bind(if mail.held { "held" } else { "queued" })
-    .bind(mail.held.then_some(mail.created_at))
-    .bind(&mail.content)
-    .execute(pool)
+    .bind(if held { "held" } else { "queued" })
+    .bind(held.then_some(mail.created_at))
+    .bind(mail.content.as_ref().filter(|_| !held))
+    .execute(&mut *tx)
     .await?;
-    Ok(())
+    Ok(tx.commit().await?)
 }
 
 /// One mail to queue. `content` is the sealed [`super::Message`]; `to_lookup` the keyed

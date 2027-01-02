@@ -101,7 +101,7 @@ pauses these connections at the next call. An agent that takes visitors only thr
 
 `POST visitor {"request":"…","line":null}`: Origin check; `app.gate`; the rule above; then one of two paths.
 
-- **New visitor**: the outside cap below; `create_outside_guest_account` (an ordinary guest whose account record has `outside_visitor: true`); `guest_entry_created`; `webagent_app_state::guest_created` (`crates/app-state/src/lib.rs:165`); then the code. These are the steps of the widget's
+- **New visitor**: the outside cap below; `create_outside_guest_account` in the agent's group of accounts (an ordinary guest whose account record has `outside_visitor: true`); `guest_entry_created`; `webagent_app_state::guest_created` (`crates/app-state/src/lib.rs:165`); then the code. These are the steps of the widget's
   `guest` (`src/api/embed.rs:1103-1167`) minus the membership. The answer sets the return cookie when the browser has none: `v3_outside`, 32 random bytes, HttpOnly, Secure, SameSite=Strict, path `/api/v3/oauth/consent`, 400 days. Only its SHA-256 is stored.
 - **The earlier visitor** (`line` from `earlier_visitors`): the cookie's digest, agent, way and client must match a stored row whose guest still exists and is still a guest; then the code for that same guest. Nothing is created or counted.
   Otherwise 409 `{"error":"That earlier visit is no longer available. Start as a new visitor."}`

@@ -1,8 +1,10 @@
 //! Thin registration adapters; Access continues to own the shared policy writer and page decisions.
 use crate::account_management::AccountsHost;
+use crate::sign_in_group::{leave_other_group, signed_in_elsewhere, signs_in, Asked};
 use crate::*;
 pub use access::configuration::{page_allowed, validate_configuration, validate_pages};
 use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_accounts_host::group_accounts::GroupAccounts;
 pub async fn mode(app: &App) -> Result<String> {
     Ok(
         webagent_accounts::RegistrationMode::from_policy(&app.store.read_access_policy()?)?
@@ -34,8 +36,9 @@ pub async fn register(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
-    webagent_accounts::registration_api::register(
-        &app.store.accounts_repository(),
+    let Asked { accounts, body } = Asked::read(&app, body).await?;
+    let answer = webagent_accounts::registration_api::register(
+        &accounts.repository(),
         AccountsHost::of(&app),
         &app.login_attempts,
         &headers,
@@ -46,8 +49,11 @@ pub async fn register(
             client: crate::account_authentication::throttle_client(&app, peer, &headers)?,
         },
     )
-    .await
-    .map_err(Into::into)
+    .await?;
+    if signs_in(&answer) {
+        leave_other_group(&app, &accounts, &headers).await;
+    }
+    Ok(answer)
 }
 /// The app's guest sign-in. The body names the agent the visitor is about to chat with
 /// (`agent`, default the onboarding agent), whose guest rules a new guest is admitted under.
@@ -63,7 +69,8 @@ pub async fn guest_login(
         _ => return Err(ApiError(StatusCode::BAD_REQUEST, "Invalid agent".into())),
     };
     let target = crate::guest_rules::guest_target(&app, agent, true).await?;
-    guest_login_to(&app, peer, &headers, target, None).await
+    let leave = body["leave"] == true;
+    guest_in(&app, peer, &headers, agent, target, None, leave).await
 }
 /// Signs a visitor in as a guest of `target` (`None`: no new guests), under the name they typed on
 /// an invitation, checked by `webagent_accounts::registration_api::guest_name`.
@@ -74,9 +81,39 @@ pub async fn guest_login_to(
     target: Option<webagent_accounts::GuestTarget>,
     name: Option<&str>,
 ) -> std::result::Result<Response, ApiError> {
+    let agent = target
+        .as_ref()
+        .map_or("shared_default", |target| target.agent.as_str())
+        .to_owned();
+    guest_in(app, peer, headers, &agent, target, name, false).await
+}
+/// The refusal when the browser has chats as somebody else, which a new guest could not open.
+const ELSEWHERE: &str =
+    "This agent has its own accounts. Continuing leaves the chats you have here";
+/// The guest sign-in among the accounts of `agent`. A browser signed in elsewhere keeps that
+/// sign-in until the page asked and says so with `leave`.
+async fn guest_in(
+    app: &App,
+    peer: Option<axum::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: &HeaderMap,
+    agent: &str,
+    target: Option<webagent_accounts::GuestTarget>,
+    name: Option<&str>,
+    leave: bool,
+) -> std::result::Result<Response, ApiError> {
     let (client, via_edge) = crate::account_authentication::throttle_source(app, peer, headers)?;
-    webagent_accounts::registration_api::guest_login(
-        &app.store.accounts_repository(),
+    // An agent nobody knows takes no guests: the answer of the app's own accounts says so.
+    let group = app.store.accounts_id_of_agent(agent).await?;
+    let accounts = match group {
+        Some(group) => GroupAccounts::open(&app.store, group).await?,
+        None => GroupAccounts::App(&app.store),
+    };
+    // Only for an agent that takes guests: nobody is asked to leave their chats for a refusal.
+    if target.is_some() && !leave && signed_in_elsewhere(app, &accounts, headers).await? {
+        return Err(ApiError(StatusCode::CONFLICT, ELSEWHERE.into()));
+    }
+    let answer = webagent_accounts::registration_api::guest_login(
+        &accounts.repository(),
         AccountsHost::of(app),
         &app.login_attempts,
         headers,
@@ -85,7 +122,11 @@ pub async fn guest_login_to(
         via_edge,
         target,
         name,
+        Some(agent),
     )
-    .await
-    .map_err(Into::into)
+    .await?;
+    if signs_in(&answer) {
+        leave_other_group(app, &accounts, headers).await;
+    }
+    Ok(answer)
 }

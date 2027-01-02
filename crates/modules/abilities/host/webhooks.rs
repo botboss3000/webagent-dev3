@@ -303,7 +303,7 @@ mod tests {
             .await
             .unwrap();
         let account = app.store.account_by_id(&user_id).await.unwrap().unwrap();
-        let session = crate::uuid();
+        let session = crate::runtime_tests::new_cookie();
         app.store
             .put_account_doc(
                 &format!("auth:{}", crate::digest(&json!(session))),

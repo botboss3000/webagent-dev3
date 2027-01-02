@@ -168,22 +168,27 @@ impl<C: RecordCodec> Repository<'_, C> {
         let message = if in_use {
             mail::address_in_use_message(address)
         } else {
-            let link = format!("{}/app#verify={token}", settings.app_url);
+            let link = format!(
+                "{}/app#verify={}",
+                settings.app_url,
+                self.with_group(&token)
+            );
             mail::verify_message(address, &link)
         };
-        let queued = crate::mail_stage::store(
-            &mut tx,
-            &limits,
-            outbox::NewMail {
-                user_id,
-                kind,
-                to_lookup: &lookup,
-                expires_at: now + VERIFY_LIFE_SECONDS,
-                content: self.seal(&message.to_value())?,
-            },
-            now,
-        )
-        .await?;
+        let queued = self
+            .store_mail(
+                &mut tx,
+                &limits,
+                outbox::NewMail {
+                    user_id,
+                    kind,
+                    to_lookup: &lookup,
+                    expires_at: now + VERIFY_LIFE_SECONDS,
+                    content: self.seal(&message.to_value())?,
+                },
+                now,
+            )
+            .await?;
         tx.commit().await?;
         if queued == outbox::Queued::Queued {
             mail::wake();
@@ -217,7 +222,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         let key = self.address_lookup_key().await?;
         let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
         let Some((user_id, bound)) =
-            account_tokens::consume(&mut tx, token, VERIFY_EMAIL, now).await?
+            account_tokens::consume(&mut tx, self.own_secret(token), VERIFY_EMAIL, now).await?
         else {
             return Ok(None);
         };
@@ -270,19 +275,20 @@ impl<C: RecordCodec> Repository<'_, C> {
         let mut queued = false;
         if let Some(old) = old {
             let message = mail::address_changed_message(&old);
-            queued = crate::mail_stage::store(
-                &mut tx,
-                &settings.limits,
-                outbox::NewMail {
-                    user_id: &user_id,
-                    kind: "address_changed",
-                    to_lookup: &crate::address_lookup::lookup_with(&key, &old),
-                    expires_at: now + VERIFY_LIFE_SECONDS,
-                    content: self.seal(&message.to_value())?,
-                },
-                now,
-            )
-            .await?
+            queued = self
+                .store_mail(
+                    &mut tx,
+                    &settings.limits,
+                    outbox::NewMail {
+                        user_id: &user_id,
+                        kind: "address_changed",
+                        to_lookup: &crate::address_lookup::lookup_with(&key, &old),
+                        expires_at: now + VERIFY_LIFE_SECONDS,
+                        content: self.seal(&message.to_value())?,
+                    },
+                    now,
+                )
+                .await?
                 == outbox::Queued::Queued;
         }
         crate::repository::audit(

@@ -470,7 +470,7 @@ for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'des
     await inputs.nth(2).fill(typed);
     await card.locator('.cfr-form-bar .btn-primary').click();
     await card.getByText('Account created and waiting for administrator approval.').waitFor();
-    assert.deepEqual(registerBodies, [{ username: 'new-person', password: typed }]);
+    assert.deepEqual(registerBodies, [{ username: 'new-person', password: typed, agent: 'agent-shared' }]);
     await card.getByRole('button', { name: 'Dismiss' }).click();
     assert.deepEqual(guestBodies, [], 'no guest account is made for a command');
     assert.equal(apiCalls.some((call) => call.startsWith('POST /api/v3/sessions')), false, 'no chat is started for a command');
@@ -501,7 +501,7 @@ test('/login says who is signed in, and a guest who signs in comes back without 
   page.setDefaultTimeout(8000);
   let me = { user: 'someone', display_name: 'Some One', role: 'user', csrf_token: 't' };
   let signedIn = 0;
-  await page.route('**/api/v3/auth/me', (route) => route.fulfill({ json: me }));
+  await page.route('**/api/v3/auth/me*', (route) => route.fulfill({ json: me }));
   await page.route('**/api/v3/auth/login', (route) => { signedIn += 1; return route.fulfill({ json: { ok: true } }); });
   guest = true;
   chats = { active: [], archived: [] };
@@ -528,6 +528,92 @@ test('/login says who is signed in, and a guest who signs in comes back without 
   assert.equal(new URL(page.url()).searchParams.has('session_id'), false, 'the guest chat is not opened for the account');
   assert.equal(new URL(page.url()).pathname, '/agent/agent-shared');
   guest = false;
+  await closePage(page);
+});
+
+// An agent with accounts of its own: whoever is signed in with others is told what going on ends.
+for (const viewport of [{ name: 'phone', width: 390, height: 844 }, { name: 'desktop', width: 1280, height: 720 }]) {
+  test(`an agent with its own accounts asks before another sign-in ends at ${viewport.name} width`, LIMIT, async () => {
+    const page = await browser.newPage({ viewport });
+    page.setDefaultTimeout(8000);
+    let me = { user: 'someone', display_name: 'Some One', role: 'user', csrf_token: 't' };
+    const logins = [];
+    const asked = [];
+    await page.route('**/api/v3/auth/me*', (route) => {
+      const agent = new URL(route.request().url()).searchParams.get('agent');
+      if (agent) asked.push(agent);
+      return route.fulfill({ json: agent ? { ...me, other_accounts: true } : me });
+    });
+    await page.route('**/api/v3/auth/login', (route) => { logins.push(route.request().postDataJSON()); return route.fulfill({ json: { ok: true } }); });
+    guest = true;
+    guestBodies.length = 0;
+    apiCalls.length = 0;
+    chats = { active: [], archived: [] };
+    const open = async () => {
+      await page.goto('about:blank');
+      await page.goto(`http://127.0.0.1:${server.address().port}/agent/agent-shared`);
+      await page.locator('#boot-curtain').waitFor({ state: 'detached' });
+    };
+    const field = page.locator('.composer-input:visible').first();
+    const send = async () => { await field.fill('Hello'); await page.locator('.composer-btn-send:visible').first().click(); };
+    const card = page.locator('#chat-action-panel [data-sign-in-card]');
+    const dialog = page.locator('dialog.confirm-dialog');
+    await open();
+    await send();
+    await card.getByText('This agent has its own accounts.').waitFor();
+    assert.ok(asked.includes('agent-shared'));
+    assert.deepEqual(guestBodies, [], 'an account never turns into a guest by itself');
+    await card.locator('input').nth(0).fill('at-the-shop');
+    await card.locator('input').nth(1).fill(['fixture', 'words'].join('-'));
+    const submit = card.locator('.cfr-form-bar .btn-primary');
+    await submit.click();
+    await dialog.getByText(/^This signs you out of .+ as Some One\.$/).waitFor();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/own-accounts-${viewport.name}.png` });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    assert.deepEqual(logins, [], 'nothing is sent before the answer');
+    await submit.click();
+    await Promise.all([page.waitForEvent('load'), dialog.getByRole('button', { name: 'Sign in' }).click()]);
+    assert.equal(logins.length, 1);
+    assert.equal(logins[0].agent, 'agent-shared');
+
+    // A guest with chats is asked before the first message, and goes on as a guest of the agent.
+    me = { user: 'guest-1', role: 'guest', csrf_token: 't' };
+    chats = { active: [{ id: 'kept' }], archived: [] };
+    await open();
+    await send();
+    await dialog.getByText('Leave your guest chats?').waitFor();
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/own-accounts-guest-${viewport.name}.png` });
+    await dialog.getByRole('button', { name: 'Cancel' }).click();
+    await page.getByText('Not sent: your guest chats are kept.').first().waitFor();
+    assert.deepEqual(guestBodies, []);
+    assert.equal(await field.inputValue(), 'Hello', 'the message stays in the composer');
+    await page.locator('.composer-btn-send:visible').first().click();
+    await dialog.getByRole('button', { name: 'Continue' }).click();
+    await waitForCalls('POST /api/v3/auth/guest-login', 1);
+    assert.deepEqual(guestBodies, [{ agent: 'agent-shared', leave: true }]);
+    guest = false;
+    await closePage(page);
+  });
+}
+
+test('a mailed link keeps the name of its accounts, and anything else is refused unsent', LIMIT, async () => {
+  guest = false;
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 } });
+  page.setDefaultTimeout(8000);
+  const sent = [];
+  await page.route('**/api/v3/auth/email/verify', (route) => { sent.push(route.request().postDataJSON().token); return route.fulfill({ json: { message: 'Confirmed here.' } }); });
+  const open = async (token) => {
+    await page.goto('about:blank');
+    await page.goto(`http://127.0.0.1:${server.address().port}/app#verify=${token}`);
+  };
+  for (const name of ['app_accounts', 'acc_' + '0a'.repeat(16)]) {
+    await open(`${name}.${'ab'.repeat(32)}`);
+    await page.getByText('Confirmed here.').waitFor();
+    assert.equal(sent.at(-1), `${name}.${'ab'.repeat(32)}`);
+  }
+  await open('ab'.repeat(32));
+  await page.getByText('This link is no longer valid. Ask for a new one.').waitFor();
+  assert.equal(sent.length, 2);
   await closePage(page);
 });
 

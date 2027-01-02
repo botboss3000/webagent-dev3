@@ -155,15 +155,63 @@ pub fn address_changed_message(to: &str) -> Message {
     }
 }
 
-/// The password reset mail: fixed text and the link; nothing typed by anyone but the address.
+/// Which account a reset mail is about.
+#[derive(Clone, Copy, Debug)]
+pub enum ResetAccount<'a> {
+    /// One of the app's own.
+    App,
+    /// One of a client's: the person knows the agent they asked at, by this name.
+    Agent(Option<&'a str>),
+}
+
+/// An agent's name for a mail. Its owner typed it, so only letters, digits, spaces, hyphens and
+/// apostrophes stay: nothing a mail program turns into a link. `None` when nothing is left.
+fn plain_name(name: &str) -> Option<String> {
+    let kept: String = name
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || matches!(c, '-' | '\'') {
+                c
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let words: Vec<&str> = kept.split_whitespace().collect();
+    let short: String = words.join(" ").chars().take(60).collect();
+    let short = short.trim();
+    (!short.is_empty()).then(|| short.to_owned())
+}
+
+/// The password reset mail: fixed text, the link and, for a client's account, the agent's name
+/// ([`plain_name`]); otherwise nothing typed by anyone but the address.
 #[must_use]
-pub fn reset_message(to: &str, link: &str) -> Message {
-    let app = brand::name();
+pub fn reset_message(to: &str, link: &str, account: ResetAccount<'_>) -> Message {
+    let agent = match account {
+        ResetAccount::Agent(name) => name.and_then(plain_name),
+        ResetAccount::App => None,
+    };
+    let (subject, whose) = match (account, agent) {
+        (ResetAccount::App, _) => {
+            let app = brand::name();
+            (
+                format!("Reset your {app} password"),
+                format!("the {app} account"),
+            )
+        }
+        (ResetAccount::Agent(_), Some(agent)) => (
+            format!("Reset your password for {agent}"),
+            format!("the account for {agent}"),
+        ),
+        (ResetAccount::Agent(_), None) => {
+            ("Reset your password".to_owned(), "the account".to_owned())
+        }
+    };
     Message {
         to: to.to_owned(),
-        subject: format!("Reset your {app} password"),
+        subject,
         body: format!(
-            "Someone asked to reset the password of the {app} account that uses this email \
+            "Someone asked to reset the password of {whose} that uses this email \
              address.\n\nTo choose a new password, open this link within 30 minutes:\n{link}\n\n\
              If this was not you, ignore this mail. Your password stays as it is.\n"
         ),
