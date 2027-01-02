@@ -1,7 +1,8 @@
 //! The browser service against a scripted WebDriver, ported from the Python package's
 //! `test_runner.py`: every rule, message and result shape the Python tests pinned.
 use super::rules::{
-    origin_of, valid_origin, validate_args, validate_trusted, validate_url, Scope, Sites,
+    compares_value, origin_of, valid_origin, validate_args, validate_trusted, validate_url, Scope,
+    Sites,
 };
 use super::service::{read_artifact, Limits, Service};
 use super::webdriver::{Driver, Factory, Fut, Launch};
@@ -111,6 +112,8 @@ impl Mock {
             let id = args[0][ELEMENT].as_str().unwrap_or("");
             let password_only = args.get(1) == Some(&json!(true));
             json!(CREDENTIAL_FIELDS.contains(&id) && (!password_only || id == "#password"))
+        } else if source.contains("V3_SECRET_FIELD") {
+            json!(args[0][ELEMENT] == "#code")
         } else if source.contains("V3_CHECK") {
             json!(true)
         } else if source.contains("V3_MUTATIONS_START") {
@@ -453,6 +456,7 @@ fn page_scripts_are_pinned() {
         scripts::CENTER,
         scripts::TARGET,
         scripts::CREDENTIAL,
+        scripts::SECRET_FIELD,
         scripts::SIGNIN,
         scripts::MASK,
         scripts::UNMASK,
@@ -461,7 +465,7 @@ fn page_scripts_are_pinned() {
     }
     assert_eq!(
         hex::encode(digest.finalize()),
-        "5b40196a42482c3da9470df38027a6a6120cedc2a67d0eda7641d2963cbf5a8d"
+        "6ac7c6b529e21029ec36355c80749af042979375750bc59a1c77302cf5b7a792"
     );
     // The page sees a JavaScript newline escape, not a raw newline in a string literal.
     assert!(scripts::READ.contains("text+=chunk+'\\n';"));
@@ -1590,6 +1594,69 @@ fn origins_normalize_and_only_https_vault_origins_are_valid() {
     assert!(!valid_origin(&json!("https://example.com/")));
 }
 
+#[test]
+fn a_selector_may_not_compare_a_value() {
+    for selector in [
+        "input[value^=a]",
+        "input[ VALUE *= 'x' i]",
+        "[data-value=\"a\"]",
+        "[*|value=a]",
+        r"[v\61lue=a]",
+        "[/**/value=a]",
+        "a, :is(div, [id='x]'][value$='b'])",
+        ":not([value=''])",
+        "[/*]*/value^='h']",
+        "[\n/*]*/value^='h']",
+    ] {
+        assert!(compares_value(selector, false), "{selector}");
+    }
+    for selector in [
+        "#password",
+        "input[value]",
+        "[name='value']",
+        "a[href*='value=']",
+        r".md\:flex",
+        ".value",
+        "[id='[value=a]']",
+        "[aria-label=\"Set value\"]",
+        "/* [value=a] */ b",
+        "\\",
+    ] {
+        assert!(!compares_value(selector, true), "{selector}");
+    }
+}
+
+#[test]
+fn after_a_vault_value_only_plain_attributes_are_compared() {
+    for selector in ["[ng-reflect-model^=h]", "[title^=h]", "[*|data-x|='h']"] {
+        assert!(!compares_value(selector, false), "{selector}");
+        assert!(compares_value(selector, true), "{selector}");
+    }
+    assert!(!compares_value("a[HREF $= '/x'], [*|id|=b]", true));
+}
+
+#[test]
+fn literal_text_holds_no_keys() {
+    for text in ["bob\u{e004}x", "bob\tx"] {
+        let Value::Object(mut args) = json!({"action":"type","selector":"#user","text":text})
+        else {
+            unreachable!()
+        };
+        assert!(validate_args("browser_input", &mut args).is_err());
+    }
+}
+
+#[tokio::test]
+async fn the_app_itself_takes_made_up_codes() {
+    let f = fixture();
+    f.call(json!({"action":"navigate","url":"/app"})).await;
+    f.call(json!({"action":"read"})).await;
+    let typed = f
+        .call(json!({"action":"type","selector":"#code","text":"123456"}))
+        .await;
+    assert_eq!(typed["status"], "success", "{typed}");
+}
+
 #[tokio::test]
 async fn vault_values_go_only_into_sign_in_fields_on_their_site_and_never_come_back() {
     let f = fixture();
@@ -1635,6 +1702,28 @@ async fn vault_values_go_only_into_sign_in_fields_on_their_site_and_never_come_b
     assert_eq!(code["status"], "success", "{code}");
     let last = driver.page().typed.last().cloned().unwrap_or_default();
     assert!(last.len() == 6 && last.bytes().all(|b| b.is_ascii_digit()));
+    // Literal text never goes into a code field, and no selector may ask what a field holds.
+    read().await;
+    let count = driver.page().typed.len();
+    let literal = input(json!({"action":"type","selector":"#code","text":"123456"})).await;
+    assert!(output(&literal).contains("one-time code"), "{literal}");
+    assert_eq!(driver.page().typed.len(), count);
+    for (tool, args) in [
+        (
+            "browser_read",
+            json!({"action":"read","selector":"input[value^=a]"}),
+        ),
+        (
+            "browser_read",
+            json!({"action":"measure","selector":"#password[value^='P']"}),
+        ),
+    ] {
+        let asked = f.tool(tool, args, &trusted).await;
+        assert!(output(&asked).contains("value attribute"), "{asked}");
+    }
+    read().await;
+    let name = input(json!({"action":"type","selector":"#user","text":"me"})).await;
+    assert_eq!(name["status"], "success", "{name}");
     // A page that echoes the value anywhere has it scrubbed, in plain and URL-encoded form.
     driver.page().log = Some(vec![
         json!({"level":"SEVERE","message":format!("bad login for {value} / Pa55-PRIVATE")}),

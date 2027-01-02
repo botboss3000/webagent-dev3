@@ -14,9 +14,9 @@
 //! is no caller-supplied JavaScript, origin, profile or filesystem path.
 use super::egress::Guard;
 use super::rules::{
-    canonical_id, hash_allowed, origin_of, truthy, validate_args, validate_path, validate_trusted,
-    validate_url, Pages, Preview, Scope, Site, Sites, Trusted, ANY_SITE, APP_SIGNED_OUT,
-    PAGE_BLOCKED,
+    canonical_id, compares_value, hash_allowed, origin_of, truthy, validate_args, validate_path,
+    validate_trusted, validate_url, Pages, Preview, Scope, Site, Sites, Trusted, ANY_SITE,
+    APP_SIGNED_OUT, PAGE_BLOCKED,
 };
 use super::url::{parse_qsl, quote, urlsplit, urlunsplit};
 use super::webdriver::{self as wd, Driver, Element, Factory, Launch};
@@ -245,6 +245,15 @@ fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
     json!({"status":"success","app_signed_in":false,"allowed":allow,"blocked":block,"output":output})
 }
 
+/// Why literal text is not typed into a field for a secret on a website.
+const SECRET_FIELD_TEXT: &str = "This field is for a password, a one-time code, a PIN or a card, \
+     so no literal text is typed there. For a password or code, ask the person to save it with \
+     request_credential and type that vault entry with browser_sign_in fill (an authenticator \
+     secret with totp); nothing was typed";
+/// Why a selector may not test what a field holds on a website.
+const VALUE_SELECTOR: &str = "The selector tests an attribute such as a value attribute, \
+     which may repeat what was typed into a field; select by tag, id, class, name, type or label \
+     instead";
 /// Why a script does not open a preview.
 const PREVIEW_ALONE: &str =
     "preview is a call of its own, not a script step; run the script after it";
@@ -1641,6 +1650,15 @@ impl Service {
         if !sets_display && !matches!(action, "navigate" | "preview" | "delay") {
             self.safe_url(state).await?;
         }
+        if !state.signed_in
+            && state.preview.is_none()
+            && args
+                .get("selector")
+                .and_then(Value::as_str)
+                .is_some_and(|selector| compares_value(selector, !state.secrets.is_empty()))
+        {
+            return Err(Fault::rejected(VALUE_SELECTOR));
+        }
         let result = self.act(state, action, &args, &trusted).await?;
         // A preview's page can move itself at any time: what was seen counts only if the
         // browser is still on the preview.
@@ -1840,7 +1858,26 @@ impl Service {
                     None => args.get("text").and_then(Value::as_str).map(str::to_owned),
                 };
                 let mut redrawn = false;
+                // A page preview and the app itself are tested with made-up values.
+                let guarded = action == "type"
+                    && vault.is_none()
+                    && !state.signed_in
+                    && state.preview.is_none();
                 let applied = loop {
+                    if guarded {
+                        let args = vec![target.reference()];
+                        match wd::execute(state.driver(), scripts::SECRET_FIELD, args).await {
+                            Ok(Value::Bool(false)) => {}
+                            Ok(_) => return Err(Fault::rejected(SECRET_FIELD_TEXT)),
+                            Err(fault @ Fault::Backend { crashed: true, .. }) => return Err(fault),
+                            Err(_) => {
+                                return Err(Fault::rejected(
+                                    "The target changed before anything was typed. Read the page \
+                                     and try again",
+                                ))
+                            }
+                        }
+                    }
                     let sent = if action == "click" {
                         wd::click(state.driver(), &target).await
                     } else {

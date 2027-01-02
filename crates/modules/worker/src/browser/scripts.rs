@@ -1,20 +1,41 @@
 //! The fixed native page scripts, byte-identical to the Python Browser Control adapter they
 //! replace. Model text only ever reaches them as arguments, never as script source.
 
+/// A page script with `secretRule` before it: which fields hold a password, a code, a PIN or a
+/// card. `secret.js` is the Browser Extension's own file (`web/browser-extension/secret.js`,
+/// kept equal by `tests/test_secret_fields.py`). Its `globalThis` is a private object here, so
+/// the page neither sees the rule nor puts another in its place.
+macro_rules! with_secret_rule {
+    ($body:literal) => {
+        concat!(
+            "const secretRule=(()=>{const window={},globalThis=window;\n",
+            include_str!("secret.js"),
+            "\nreturn globalThis.__webagentSecret;})();\n",
+            $body
+        )
+    };
+}
+
 /// Rendered text of a selector's outermost matches, credentials redacted.
-pub const READ: &str = r#"
+pub const READ: &str = with_secret_rule!(
+    r#"
 /* V3_READ */
 // Every match of the selector, outermost only, in document order; rendered text only.
 const roots=[...document.querySelectorAll(arguments[0]||'body')].filter((node,i,all)=>!all.some(other=>other!==node&&other.contains(node)));
 if (!roots.length) return {text:'',missing:true,truncated:false,matches:0};
 const offset=arguments[3],end=offset+arguments[2];
 let text='',count=0,truncated=false;
+const EDITOR='[contenteditable],[role=textbox],[role=searchbox],[role=combobox],[role=spinbutton]';
 for (const root of roots) {
  const walk=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);let node;
  while ((node=walk.nextNode())) {
   if (++count>20000) {truncated=true;break;}
   const parent=node.parentElement;
   if (!parent || parent.closest('script,style,input,textarea,[data-secret],[data-sensitive]')) continue;
+  // A field for a code that is no input, such as an editable box.
+  let box=parent.closest(EDITOR);
+  while (box && !secretRule.of(box)) box=box.parentElement?.closest(EDITOR);
+  if (box) continue;
   // checkVisibility also covers hidden, display:none and visibility:hidden ancestors.
   if (!parent.checkVisibility({checkOpacity:true,checkVisibilityCSS:true})) continue;
   const chunk=node.nodeValue.replaceAll(arguments[1],'[redacted]').trim();
@@ -26,7 +47,8 @@ for (const root of roots) {
 }
 return {text:text.slice(offset,end),missing:false,truncated:truncated,matches:roots.length,
  next_offset:truncated?Math.min(end,text.length):null};
-"#;
+"#
+);
 
 /// Layout facts for rendered matches; page-level checks first.
 pub const MEASURE: &str = r#"
@@ -44,7 +66,8 @@ const label=n=>(n.closest('[data-secret],[data-sensitive]')||n.matches('input,te
 const rows=nodes.map(n=>{const b=n.getBoundingClientRect();
  return {node:n,tag:n.tagName.toLowerCase(),id:n.id||null,label:label(n),box:{x:r(b.x),y:r(b.y),width:r(b.width),height:r(b.height)},
   in_viewport:b.left>=-0.5&&b.top>=-0.5&&b.right<=vw+0.5&&b.bottom<=vh+0.5,
-  overflow:{x:Math.max(0,n.scrollWidth-n.clientWidth),y:Math.max(0,n.scrollHeight-n.clientHeight)}};});
+  // A field's own overflow would tell how long its value is.
+  overflow:n.matches('input,textarea')?{x:0,y:0}:{x:Math.max(0,n.scrollWidth-n.clientWidth),y:Math.max(0,n.scrollHeight-n.clientHeight)}};});
 const brief=x=>({label:x.label,id:x.id,width:x.box.width,height:x.box.height});
 const small=rows.filter(x=>x.box.width<44||x.box.height<44).sort((a,b)=>Math.min(a.box.width,a.box.height)-Math.min(b.box.width,b.box.height));
 const clipped=rows.filter(x=>x.overflow.x>0||x.overflow.y>0);
@@ -258,9 +281,13 @@ return {watched_ms:Math.round(performance.now()-w.t0),matches:w.matches,...w.cou
 "#;
 
 /// Re-checks an input target at dispatch against the region last read.
-pub const TARGET: &str = r#"
+pub const TARGET: &str = with_secret_rule!(
+    r#"
 /* V3_TARGET */
-const credential=n=>n.matches('input')&&['password','email','text','tel','number',''].includes(n.getAttribute('type')||'')&&
+// A field for a code known by its label or hint only; a card is none a sign-in asks for.
+const coded=n=>n.matches('input')&&secretRule.of(n)&&!/cc-|card|cvc|cvv|csc|cvn|ccnum/i.test(
+ [n.id,n.name,n.autocomplete,n.placeholder,n.getAttribute('aria-label'),...[...(n.labels||[])].map(l=>l.textContent)].join(' '));
+const credential=n=>coded(n)||n.matches('input')&&['password','email','text','tel','number',''].includes(n.getAttribute('type')||'')&&
  (n.type==='password'||n.type==='email'||/user|e-?mail|login|otp|one.?time|code|pass/i.test([n.id,n.name,n.autocomplete].join(' ')));
 const target=document.querySelector(arguments[0]);
 // The target must lie inside a region the agent read; other parts of the page may change freely.
@@ -269,21 +296,42 @@ if (!target||!target.isConnected||!observed.some(region=>region.contains(target)
 const secret=target.matches('input[type=password],input[type=file]') || target.closest('[data-secret],[data-sensitive]')!==null ||
  /password|secret|token|credential|api.?key/i.test([target.id,target.name,target.autocomplete].join(' '));
 // The visible label (never an input value) lets the result say what was actually used.
-const label=(target.getAttribute('aria-label')||target.innerText||'').trim().slice(0,80);
+const label=(target.getAttribute('aria-label')||([target,...target.querySelectorAll('[contenteditable],[role]')].some(n=>secretRule.of(n))?'':target.innerText)||'').trim().slice(0,80);
 return {allowed:true,secret:secret,credential:credential(target),href:target.closest('a[href]')?.href||'',tag:target.tagName.toLowerCase(),label:label};
-"#;
+"#
+);
 
 /// Whether an element is a sign-in field a vault value may go into; with a second argument `true` only
 /// a password field. What the website filled in itself (a remembered user name) makes room.
-pub const CREDENTIAL: &str = r#"
+pub const CREDENTIAL: &str = with_secret_rule!(
+    r#"
 /* V3_CREDENTIAL */
-const credential=n=>n.matches('input')&&['password','email','text','tel','number',''].includes(n.getAttribute('type')||'')&&
+// A field for a code known by its label or hint only; a card is none a sign-in asks for.
+const coded=n=>n.matches('input')&&secretRule.of(n)&&!/cc-|card|cvc|cvv|csc|cvn|ccnum/i.test(
+ [n.id,n.name,n.autocomplete,n.placeholder,n.getAttribute('aria-label'),...[...(n.labels||[])].map(l=>l.textContent)].join(' '));
+const credential=n=>coded(n)||n.matches('input')&&['password','email','text','tel','number',''].includes(n.getAttribute('type')||'')&&
  (n.type==='password'||n.type==='email'||/user|e-?mail|login|otp|one.?time|code|pass/i.test([n.id,n.name,n.autocomplete].join(' ')));
 const n=arguments[0];
 if (!credential(n)||(arguments[1]===true&&n.type!=='password')) return false;
 if (n.value&&!n.readOnly) {n.value='';n.dispatchEvent(new Event('input',{bubbles:true}));}
 return true;
-"#;
+"#
+);
+
+/// Whether literal text typed into an element would land in a field for a password, a code, a PIN
+/// or a card: the element itself, the one its label stands for, or one inside it.
+pub const SECRET_FIELD: &str = with_secret_rule!(
+    r#"
+/* V3_SECRET_FIELD */
+const n=arguments[0];
+if (secretRule.of(n)) return true;
+if (n.matches('input,textarea,select')||n.isContentEditable) return false;
+// What is typed into a frame lands in whatever field it has chosen.
+if (n.matches('iframe,frame,object,embed')) return true;
+const inside=(root,depth)=>[...root.querySelectorAll('*')].some(x=>(x.matches('input,textarea,[contenteditable],[role]')&&secretRule.of(x))||Boolean(x.shadowRoot&&depth<20&&inside(x.shadowRoot,depth+1)));
+return Boolean(n.control&&secretRule.of(n.control))||Boolean(n.shadowRoot&&inside(n.shadowRoot,0))||inside(n,0);
+"#
+);
 
 /// Whether a visible password field asks the user to sign in.
 pub const SIGNIN: &str = r#"
@@ -299,27 +347,64 @@ pub const ROUTE: &str = r#"
 return document.body?.dataset.route || '';
 "#;
 
-/// Covers credentials and editable content before a capture.
-pub const MASK: &str = r#"
+/// Covers credentials and editable content before a capture, also in the page's own frames and
+/// open shadow roots, and above an open dialog.
+pub const MASK: &str = with_secret_rule!(
+    r#"
 /* V3_MASK */
-const masks=[];
-const candidates=[...document.querySelectorAll('input,textarea,[data-secret],[data-sensitive]')];
+const boxes=[],whole={left:0,top:0,right:innerWidth,bottom:innerHeight};
+const add=(rect,x,y,clip)=>{
+ const left=Math.max(rect.left+x,clip.left),top=Math.max(rect.top+y,clip.top);
+ const right=Math.min(rect.right+x,clip.right),bottom=Math.min(rect.bottom+y,clip.bottom);
+ if (right>left&&bottom>top&&boxes.length<2000) boxes.push({left,top,width:right-left,height:bottom-top});
+};
+const FIELDS='input,textarea,[data-secret],[data-sensitive]';
+const field=n=>n.matches(FIELDS)||(n.matches('[contenteditable],[role]')&&secretRule.of(n));
+const innerOf=n=>{try {return /^i?frame$/i.test(n.tagName)?n.contentDocument:null;} catch(error) {return null;}};
+const anyField=(root,depth)=>[...root.querySelectorAll('*')].some(n=>field(n)||(depth<20&&((n.shadowRoot&&anyField(n.shadowRoot,depth+1))||(innerOf(n)&&anyField(innerOf(n),depth+1)))));
+const plain=n=>{
+ for (let at=n;at;at=at.assignedSlot||at.parentElement||at.getRootNode().host) {
+  const s=getComputedStyle(at);
+  if ((s.transform!=='none'&&!/^matrix\(1, 0, 0, 1, [-\d.e]+, [-\d.e]+\)$/.test(s.transform))||(s.scale&&s.scale!=='none')||(s.rotate&&s.rotate!=='none')||(s.zoom&&s.zoom!=='1'&&s.zoom!=='normal')) return false;
+ }
+ return true;
+};
+const scan=(root,x,y,clip,depth)=>{
+ for (const n of root.querySelectorAll('*')) {
+  if (field(n)) add(n.getBoundingClientRect(),x,y,clip);
+  if (depth>=20) continue;
+  if (n.shadowRoot) scan(n.shadowRoot,x,y,clip,depth+1);
+  // Another website's frame cannot be looked into.
+  const inner=innerOf(n);
+  if (!inner) continue;
+  const rect=n.getBoundingClientRect(),style=getComputedStyle(n);
+  const box={left:Math.max(clip.left,rect.left+x),top:Math.max(clip.top,rect.top+y),right:Math.min(clip.right,rect.right+x),bottom:Math.min(clip.bottom,rect.bottom+y)};
+  // Drawn larger, smaller or turned: places inside it cannot be told, so it is covered whole.
+  if (!plain(n)) {if (anyField(inner,0)) add(rect,x,y,clip);}
+  else scan(inner,x+rect.left+n.clientLeft+parseFloat(style.paddingLeft||0),y+rect.top+n.clientTop+parseFloat(style.paddingTop||0),box,depth+1);
+ }
+};
 const walk=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
 let node,count=0;
 while ((node=walk.nextNode()) && ++count<=5000) {
- if ((node.nodeValue.includes(arguments[0]) || (arguments[1] && node.nodeValue.includes(arguments[1]))) && node.parentElement) candidates.push(node.parentElement);
+ if ((node.nodeValue.includes(arguments[0]) || (arguments[1] && node.nodeValue.includes(arguments[1]))) && node.parentElement) add(node.parentElement.getBoundingClientRect(),0,0,whole);
 }
-for (const node of candidates.slice(0,2000)) {
- const rect=node.getBoundingClientRect();
- if (!rect.width||!rect.height) continue;
+scan(document,0,0,whole,0);
+const layer=document.createElement('div');
+layer.setAttribute('data-v3-private-mask','1');
+Object.assign(layer.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',maxWidth:'none',maxHeight:'none',margin:'0',border:'0',padding:'0',
+ background:'transparent',overflow:'visible',pointerEvents:'none',zIndex:'2147483647'});
+for (const box of boxes) {
  const mask=document.createElement('div');
- mask.setAttribute('data-v3-private-mask','1');
- Object.assign(mask.style,{position:'fixed',left:rect.left+'px',top:rect.top+'px',
-  width:rect.width+'px',height:rect.height+'px',background:'#555',zIndex:'2147483647'});
- document.documentElement.appendChild(mask);masks.push(mask);
+ Object.assign(mask.style,{position:'fixed',left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px',background:'#555'});
+ layer.appendChild(mask);
 }
-return masks.length;
-"#;
+document.documentElement.appendChild(layer);
+// Above an open dialog too, which is drawn over everything else whatever its z-index.
+if (boxes.length) try {layer.popover='manual';layer.showPopover();} catch(error) {layer.removeAttribute('popover');}
+return boxes.length;
+"#
+);
 
 /// Removes the capture masks.
 pub const UNMASK: &str = r#"
