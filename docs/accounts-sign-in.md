@@ -49,8 +49,9 @@ in at (`home_agent` in `/auth/me`).
 Somebody whose account sign-in ended without their own Sign Out (it ran out, was ended from another browser, the password changed, the
 account was suspended, or a release ended all sign-ins) gets "You were signed out" in the middle of every open page of the app
 (`web/shell/sign-in-again.js`): the sign-in form over the whole page. It can't be closed and has no time limit, and comes back after a
-reload until an account is signed in here, also where visitors may use the app. It does not say which of these it was: the server answers
-all of them alike.
+reload until an account is signed in here, also where visitors may use the app. The server answers all of them alike,
+so the words are general; only the tab where the app knows the reason (the password was changed there, or too many wrong tries ended
+the sign-in) says it too.
 
 - **What counts.** Any 401 of a page makes it ask `/auth/me`; only a 401 there, or a guest in the account's place, shows the box.
   A restart, a lost connection, a 403 or a wrong password does not. An open page notices within about a minute, sooner when it is used.

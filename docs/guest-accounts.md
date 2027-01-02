@@ -81,10 +81,10 @@ before creating anything (`crates/modules/accounts/src/registration_api.rs`: `gu
 
 - The upgrade happens only in open mode, and only when the request's own cookie names a guest that is
   active, approved, not a test account, and whose stored generation still matches the session
-  document. Otherwise sign-up creates a new account as before; restricted mode always does.
+  document. Otherwise sign-up creates a new account; restricted mode always does.
 - Input checks and the registration rate admission (`Admission::Registration`) apply to both paths.
 - The upgrade spends no `new_accounts` charge: it creates no account, so the daily sign-up cap
-  (50 by default) is untouched. Every other sign-up spends one, exactly as before.
+  (50 by default) is untouched. Every other sign-up spends one.
 - The chosen username must not belong to another account, or the call fails with 409.
 
 `Repository::upgrade_guest` (in `crates/modules/accounts/src/repository.rs`) then does the conversion
@@ -95,8 +95,7 @@ initial access (user role, Free tier), bumps `access_revision`, and audits `acco
 issues a new generation, so every earlier sign-in of that guest — other tabs, other devices — stops
 working. The account id and all stored chats stay the same.
 
-Sign-up then logs out the old guest token and issues a real session through the normal login path, so
-the visitor is signed in when the call returns; no second sign-in is needed. Agent memberships are
+Sign-up then logs out the old guest token and issues a real session, so the visitor is signed in when the call returns. Agent memberships are
 not copied by the upgrade: access records re-evaluate against the agent's own policy and the new
 role, which is why the account generation rotates and old guest sessions end. In chats of other people the
 person joined as a guest, the "(guest)" mark stays until they join that chat again.
@@ -110,17 +109,15 @@ sidebar sign-in form therefore asks in a dialog before sending the sign-in (`web
 which Manage account shows a guest too; the shared `confirmDialog`): "Leave your guest chats?", with Cancel and Sign in.
 Cancel or Escape sends nothing and keeps what was typed; Sign in continues, and the dialog is not
 shown again on that page. "Sign in with a passkey" would ask the same way, but it is
-hidden until it is validated (`docs/roadmap/passkey-sign-in.md`). With no guest account or no
-chats there is no dialog and the first press signs in; if the chat list cannot be read, it asks.
-Create account never asks, and nothing looks the username up. It takes a username and the password typed
+hidden until it is validated (`docs/roadmap/passkey-sign-in.md`). Without chats there is no dialog; if the chat list cannot be read, it asks.
+Create account never asks. It takes a username and the password typed
 twice, says at once while typing when they differ, and sends nothing until both match; the display name starts as the username and can be changed in
 Manage account.
 
 ## In the chat
 
-Typing `/login` or `/signup` in a chat opens the same form on a card in the panel above the message
-box, where approvals show (`web/chat/core/sign-in-panel.js`). Either command opens a card with both
-forms, `/login` on Sign in and `/signup` on Create account; it also has "Forgot password?". The
+Typing `/login` or `/signup` in a chat opens the same form, on Sign in or on Create account, on a card in the panel
+above the message box (`web/chat/core/sign-in-panel.js`); it also has "Forgot password?". The
 command is never sent: nothing typed after it reaches the agent, a model or the stored draft, and it
 creates no guest account and no chat. Case does not matter, and one card replaces another.
 
