@@ -1840,6 +1840,28 @@
       "approved_by": "Browser sign-ins to vault",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "guest-becomes-person",
+      "hint": "A guest gets an account or signs in? Test their level (effective_level_id on the People list), not only their ID and chats: the website chat's explicit Visitor row outlives the guest unless forget_guest_entry removes it.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/accounts/src/client_people.rs",
+        "crates/modules/client_pass/host/src/identify.rs",
+        "src/runtime_tests/client_pass_tests.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:b5946e10-7873-4ca6-8d78-cc7dbcc76ad8",
+        "task:client-pass-rules"
+      ],
+      "state": "active",
+      "approved_by": "Website pass: rules",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
