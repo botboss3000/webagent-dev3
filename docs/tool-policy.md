@@ -308,8 +308,7 @@ tool's `record` rung in its `tool.json` (details in `retention`):
 | `summary` | commands and edits | the outcome, short fields and the end of long text; listed inputs become their size |
 | `kept` (the default), `ledger`, `ledger_guarded` | everything else | the whole call |
 
-- The same level decides how much of a call a compaction summary is written from; see
-  [compaction.md](compaction.md).
+- The same level decides how much of a call a compaction summary reads ([compaction.md](compaction.md)).
 - A trimmed row records the fingerprint and size of what it replaced
   (`original_sha256`, `original_bytes`), so it stays checkable.
 - Calls the compacted conversation still carries word for word (`checkpoint_input`) are
@@ -342,10 +341,7 @@ deleted.
 
 ## 8. The critical tool guard
 
-Moved to its own page: [critical-tool-guard.md](critical-tool-guard.md). It covers what the guard
-sees, automations and tools approved at setup, the MCP call card, the rule, models, outcome and
-record, the whose-money answer (record only: nothing is held, refused or routed by it), training
-examples, the mode and the settings.
+On its own page: [critical-tool-guard.md](critical-tool-guard.md).
 
 ## 9. Tool guidance layers (intended design)
 
