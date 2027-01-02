@@ -254,6 +254,23 @@ test('stepping in while the pointer moves stops the press, while typing it stops
   assert.deepEqual(page.sent.filter(([tag]) => tag === 'insert-text'), [['insert-text', 'a lo']]);
 });
 
+test('a scroll that leaves the page where it was says so', async () => {
+  const { act, entry, page } = made([{ role: 'button', name: 'Next' }]);
+  let at = 0;
+  entry.tab.evaluate = (code) => (code.includes('scrollY') ? String(at) : '[]');
+  page.onSend = (tag) => { if (tag === 'wheel') at += 600; };
+  const moved = (await act({ action: 'scroll', dy: 600 })).output;
+  assert.deepEqual([moved.scroll_y, moved.not_moved], [600, undefined]);
+  page.onSend = () => {}; // a list in the middle took it, or the page is at its end
+  const stays = (await act({ action: 'scroll', dy: 600 })).output;
+  assert.equal(stays.scroll_y, 600);
+  assert.match(stays.not_moved, /list or panel/);
+  let asked = 0; // too busy to answer before the scroll: it is scrolled all the same
+  entry.tab.evaluate = (code) => { if (code.includes('scrollY') && !asked++) throw new Error('timeout'); return code.includes('scrollY') ? '600' : '[]'; };
+  const busy = (await act({ action: 'scroll', dy: 600 })).output;
+  assert.deepEqual([busy.scroll_y, busy.not_moved], [600, undefined]);
+});
+
 test('scrolling holds the agent only for a moment and voids nothing', async () => {
   const { act, entry } = made([{ role: 'button', name: 'Next' }]);
   await act({ action: 'read' });

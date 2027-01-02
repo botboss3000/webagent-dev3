@@ -509,10 +509,13 @@ export function createAgent(host) {
       const { width, height } = host.view();
       free(entry);
       host.shows(entry, { caption: 'Scrolling' });
+      const where = () => Number(entry.tab.evaluate('Math.round(scrollY)', { timeoutMs: 500 })) || 0;
+      let before; // stays empty when the page is too busy to say
+      try { before = where(); } catch { /* it is scrolled all the same */ }
       host.send(entry, 'wheel', { x: width / 2, y: height / 2, deltaX: 0, deltaY: dy });
       await settle(entry, 1500);
-      const at = entry.tab.evaluate('Math.round(scrollY)', { timeoutMs: 500 });
-      return { output: report(entry, { scroll_y: Number(at) || 0 }) };
+      const at = where();
+      return { output: report(entry, { scroll_y: at, ...(at === before ? { not_moved: 'The page itself did not move: a list or panel in its middle may have scrolled instead, or the page ends here. A screenshot shows which; read gives the whole page without scrolling.' } : {}) }) };
     },
     async click(entry, { ref }, yes) {
       const handle = find(entry, ref);
