@@ -16,10 +16,11 @@ use webagent_app_state::App;
 use webagent_models::catalog_switch::{payer_reader, Reader};
 use webagent_notifications::agent_news::{self, Waiting, READ_AFTER};
 use webagent_notifications::choices::{self, FAILED, FINISHED, HELP, NEEDS, RESUMED, SCHEDULED};
+use webagent_notifications::help_alerts;
 use webagent_notifications::push::decide::{self, Completed, Outcome};
 use webagent_notifications::push::events::{limit_group, Kind};
 use webagent_notifications::push::jobs::{self, Job};
-use webagent_notifications::push::{presence, Settings};
+use webagent_notifications::push::{help, presence, Settings};
 use webagent_store_host::store::StoreExt;
 use webagent_store_host::Store;
 
@@ -27,6 +28,8 @@ use webagent_store_host::Store;
 const LOOK_EVERY: u64 = 60;
 /// Seconds before a row the database was too busy for is tried again.
 const BUSY_AGAIN: i64 = 30;
+/// Most requests for a person one look brings back.
+const REQUESTS: i64 = 20;
 /// Longest title and text kept, in characters.
 const TITLE_MAX: usize = 120;
 const TEXT_MAX: usize = 400;
@@ -86,10 +89,12 @@ pub(crate) async fn serve(app: App) {
                 }
             }
         }
-        let next = agent_news::next_due(pool)
-            .await
-            .ok()
-            .flatten()
+        let entry = agent_news::next_due(pool).await.ok().flatten();
+        let request = help_alerts::next_back(pool).await.ok().flatten();
+        let next = entry
+            .into_iter()
+            .chain(request)
+            .min()
             .map_or(LOOK_EVERY, |due| {
                 u64::try_from(due - now()).unwrap_or(1).clamp(1, LOOK_EVERY)
             });
@@ -124,6 +129,9 @@ pub(crate) async fn remind(store: &Store, now: i64) -> Result<()> {
             // Busy is not decided.
             Err(_) => agent_news::move_reminder(pool, row.id, Some(now + BUSY_AGAIN)).await?,
         }
+    }
+    for alert in help_alerts::due_back(pool, now, REQUESTS).await? {
+        help::bring_back(pool, &alert, now).await?;
     }
     Ok(())
 }

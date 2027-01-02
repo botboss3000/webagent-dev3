@@ -11,6 +11,9 @@ const MAX_MESSAGE_CHARS: usize = 2_000;
 
 pub const SEVERITIES: [&str; 3] = ["info", "warning", "critical"];
 
+/// When a row was read at time `?`: one that was put away is unread again once its time came.
+const READ_AT: &str = "CASE WHEN remind_at<=? THEN NULL ELSE read_at END";
+
 /// Per-account app notifications on the storage handle; import the trait to call them on `Store`.
 pub trait UserNotices {
     /// Add one notification; older ones past the retention window or row cap are dropped.
@@ -54,6 +57,18 @@ pub trait UserNotices {
     fn unread_notices<'a>(
         &'a self,
     ) -> impl std::future::Future<Output = Result<Vec<(i64, String)>>> + Send + 'a;
+    /// Put one notification away until `until`: read now, unread again then. Whether it is there.
+    fn put_notice_away(
+        &self,
+        id: i64,
+        until: i64,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + '_;
+    /// The ids of the notifications that came back after `since`, up to `now`, and are unread.
+    fn returned_notices(
+        &self,
+        since: i64,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<Vec<i64>>> + Send + '_;
     /// Mark one notification, or every unread one when `id` is `None`, as read.
     fn mark_notices_read<'a>(
         &'a self,
@@ -127,6 +142,7 @@ async fn save(
         "INSERT INTO user_notices(kind,severity,body,created_at,read_at,reference) VALUES(?,?,?,?,?,?)
         ON CONFLICT(reference) WHERE reference IS NOT NULL DO UPDATE SET
         kind=excluded.kind,severity=excluded.severity,body=excluded.body,
+        remind_at=CASE WHEN excluded.read_at IS NULL THEN user_notices.remind_at END,
         read_at=CASE WHEN excluded.read_at IS NOT NULL
             THEN COALESCE(user_notices.read_at,excluded.read_at) ELSE user_notices.read_at END",
     )
@@ -199,12 +215,14 @@ impl UserNotices for StorageStore {
     }
     fn notices<'a>(&'a self) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         webagent_boundary::future(async move {
-            let rows = sqlx::query(
-            "SELECT id,kind,severity,body,created_at,read_at FROM user_notices ORDER BY id DESC LIMIT ?",
-        )
-        .bind(KEEP_ROWS)
-        .fetch_all(&self.pool)
-        .await?;
+            let rows = sqlx::query(&format!(
+                "SELECT id,kind,severity,body,created_at,{READ_AT} AS read_at FROM user_notices \
+                 ORDER BY id DESC LIMIT ?"
+            ))
+            .bind(webagent_host_core::now() as i64)
+            .bind(KEEP_ROWS)
+            .fetch_all(&self.pool)
+            .await?;
             let mut notices = Vec::with_capacity(rows.len());
             let mut unread = 0;
             for row in rows {
@@ -233,11 +251,47 @@ impl UserNotices for StorageStore {
     ) -> impl std::future::Future<Output = Result<Vec<(i64, String)>>> + Send + 'a {
         webagent_boundary::future(async move {
             Ok(sqlx::query_as(
-                "SELECT id,kind FROM user_notices WHERE read_at IS NULL ORDER BY id DESC LIMIT ?",
+                "SELECT id,kind FROM user_notices WHERE read_at IS NULL OR remind_at<=? \
+                 ORDER BY id DESC LIMIT ?",
             )
+            .bind(webagent_host_core::now() as i64)
             .bind(KEEP_ROWS)
             .fetch_all(&self.pool)
             .await?)
+        })
+    }
+    fn put_notice_away(
+        &self,
+        id: i64,
+        until: i64,
+    ) -> impl std::future::Future<Output = Result<bool>> + Send + '_ {
+        webagent_boundary::future(async move {
+            let put = sqlx::query(
+                "UPDATE user_notices SET remind_at=?,read_at=COALESCE(read_at,?) WHERE id=?",
+            )
+            .bind(until)
+            .bind(webagent_host_core::now() as i64)
+            .bind(id)
+            .execute(&self.pool)
+            .await?;
+            Ok(put.rows_affected() > 0)
+        })
+    }
+    fn returned_notices(
+        &self,
+        since: i64,
+        now: i64,
+    ) -> impl std::future::Future<Output = Result<Vec<i64>>> + Send + '_ {
+        webagent_boundary::future(async move {
+            Ok(
+                sqlx::query_scalar(
+                    "SELECT id FROM user_notices WHERE remind_at>? AND remind_at<=?",
+                )
+                .bind(since)
+                .bind(now)
+                .fetch_all(&self.pool)
+                .await?,
+            )
         })
     }
     fn mark_notices_read<'a>(
@@ -248,17 +302,25 @@ impl UserNotices for StorageStore {
             let now = webagent_host_core::now() as i64;
             let result = match id {
                 Some(id) => {
-                    sqlx::query("UPDATE user_notices SET read_at=? WHERE id=? AND read_at IS NULL")
-                        .bind(now)
-                        .bind(id)
-                        .execute(&self.pool)
-                        .await?
+                    sqlx::query(
+                        "UPDATE user_notices SET read_at=?,remind_at=NULL \
+                         WHERE id=? AND (read_at IS NULL OR remind_at<=?)",
+                    )
+                    .bind(now)
+                    .bind(id)
+                    .bind(now)
+                    .execute(&self.pool)
+                    .await?
                 }
                 None => {
-                    sqlx::query("UPDATE user_notices SET read_at=? WHERE read_at IS NULL")
-                        .bind(now)
-                        .execute(&self.pool)
-                        .await?
+                    sqlx::query(
+                        "UPDATE user_notices SET read_at=?,remind_at=NULL \
+                         WHERE read_at IS NULL OR remind_at<=?",
+                    )
+                    .bind(now)
+                    .bind(now)
+                    .execute(&self.pool)
+                    .await?
                 }
             };
             Ok(result.rows_affected())

@@ -49,7 +49,7 @@ const read = (item) => {
 
 /** Puts what a card stands for away for `minutes`; the server brings it back. */
 async function putAway(item, minutes) {
-  const tries = await Promise.allSettled(item.entries.map((id) => api('/notifications/agents/later', 'POST', { id, minutes })));
+  const tries = await Promise.allSettled(item.away.map((one) => api('/notifications/agents/later', 'POST', { ...one, minutes })));
   // One of several may be gone meanwhile: the others still come back.
   const put = tries.find((one) => one.status === 'fulfilled');
   if (!put) throw tries[0].reason;
@@ -65,6 +65,7 @@ function show(item) {
   if (old && shares(item.type)) {
     item.count = old.item.count + 1;
     item.entries = [...old.item.entries, ...item.entries];
+    item.away = [...old.item.away, ...item.away];
   }
   const id = item.key;
   const card = createCard(item, {
@@ -76,7 +77,7 @@ function show(item) {
       if (item.entries.length) void read(item);
     },
     close: () => stack.remove(id),
-    later: item.agent && item.entries.length ? (minutes) => putAway(item, minutes) : null,
+    later: item.away.length ? (minutes) => putAway(item, minutes) : null,
     changed: stack.layout,
     answering: (on) => { const entry = shown.get(id); if (entry) entry.busy = on; stack.hold(id, on); },
     answered: () => void read(item),
@@ -85,7 +86,7 @@ function show(item) {
   const waits = WAITS.includes(item.type) ? 'answer' : 'rest';
   stack.add(id, card.element, choices.stay?.[waits] ?? choices.defaults.stay[waits]);
   shown.set(id, { item, stack });
-  if (item.entry && WAITS.includes(item.type)) {
+  if (item.entry && (WAITS.includes(item.type) || (item.type === 'failed' && item.count === 1))) {
     waysToAnswer(item.entry).then((ways) => { if (ways && shown.get(id)?.item === item) card.offer(ways); }).catch(() => {});
   }
 }
@@ -94,7 +95,9 @@ function ofAgent(entry) {
   const known = pictures().find((one) => one.id === entry.agent.id);
   const key = shares(entry.type) ? `${entry.type}:${entry.agent.id}` : `chat:${entry.session_id}:${entry.type}`;
   return { key, type: entry.type, severity: entry.severity, title: entry.title || 'Chat', text: entry.text, count: 1,
-    agent: { ...known, id: entry.agent.id, name: entry.agent.name || known?.name || 'Agent' }, session: entry.session_id, entries: entry.id ? [entry.id] : [], entry };
+    agent: { ...known, id: entry.agent.id, name: entry.agent.name || known?.name || 'Agent' }, session: entry.session_id, entries: entry.id ? [entry.id] : [],
+    // How the server knows what is put away: its entry, or the chat somebody waits in.
+    away: [entry.id ? { id: entry.id } : { chat: entry.session_id }], entry };
 }
 
 /** Somebody who asks for a person in a chat of an agent this person works for (GET /staff-requests). */
@@ -109,7 +112,7 @@ function ofApp(notice) {
   if (notice.agents_more) names.push(notice.agents_more + ' more');
   const affects = names.length ? (notice.kind === 'model_recovered' ? ' Back for ' : ' Affects ') + names.join(', ') + '.' : '';
   return { key: notice.model ? 'model:' + notice.model : 'notice:' + notice.id, type, severity: notice.severity,
-    title: type ? kindName(type) : 'Notification', text: notice.message + affects, count: 1, entries: [notice.id] };
+    title: type ? kindName(type) : 'Notification', text: notice.message + affects, count: 1, entries: [notice.id], away: [{ notice: notice.id }] };
 }
 
 async function readChoices() {
@@ -122,10 +125,10 @@ async function look() {
   asking = true;
   const mine = person;
   try {
-    const since = marks ? `?agents=${marks.agents}&notices=${marks.notices}&help=${marks.help}` : '';
+    const since = marks ? `?agents=${marks.agents}&notices=${marks.notices}&help=${marks.help}&back=${marks.back}` : '';
     const news = await api('/notifications/fresh' + since);
     if (mine !== person) return;
-    const next = { agents: news.agents, notices: news.notices, help: news.help };
+    const next = { agents: news.agents, notices: news.notices, help: news.help, back: news.back };
     const seen = onScreen();
     for (const [id, { item, stack }] of [...shown]) if (item.session && seen.has(item.session)) stack.remove(id);
     const caused = causedHere(person);
@@ -157,7 +160,7 @@ export async function popMessage({ type, title, text, href }) {
     const shipped = choices.known.find((one) => one.id === known)?.popup;
     // In quiet hours it waits on the page.
     if (choices.quiet_now || !(choices.types[known]?.popup ?? shipped)) return true;
-    show({ key: href, type, severity: 'info', title, text, href, count: 1, entries: [] });
+    show({ key: href, type, severity: 'info', title, text, href, count: 1, entries: [], away: [] });
     ring(soundFor(choices, known));
     return true;
   } catch { return false; }

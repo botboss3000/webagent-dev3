@@ -10,8 +10,8 @@
 //   the same tag comes without sound; the places named in `closed` are closed first. Only the
 //   title and text come from the message, cut to the server's own limits; icons are fixed.
 // Buttons (`buttons`, at most two; an iPhone shows none): the message names them, the words and what
-//   each may do are fixed here (BUTTONS). Approve, Deny, a choice and the reminder are sent from
-//   here with the browser's own sign-in; when that fails the notification comes back and says so.
+//   each may do are fixed here (BUTTONS). Approve, Deny, a choice, "Try again" and the reminder are
+//   sent from here with the browser's own sign-in; when that fails the notification comes back and says so.
 //   Every other button opens the chat or a page. The server decides what may be approved here.
 // notificationclick: remember the chat, or the page, for the app (Cache Storage, read by device.js when the
 //   app becomes visible), bring the newest app window forward and tell it which chat to open
@@ -28,10 +28,12 @@ const OPENED_KEY = '/web/push/opened';
 const CHAT_ID = /^[A-Za-z0-9-]{1,64}$/;
 // The pages a notification may open instead of a chat.
 const PAGE = /^\/(plans|notifications|(notifications|admin\/messages)\/[A-Za-z0-9-]{1,64})$/;
+// The words of the button that tries again, and what it says in the chat.
+const TRY_AGAIN = 'Try again';
 // Name → words and, for a button that opens a page instead of the chat, that page.
 const BUTTONS = {
   approve: ['Approve'], deny: ['Deny'], later: ['Remind me in 1 hour'], choice: [],
-  review: ['Review'], answer: ['Answer'], result: ['See the result'], error: ['See what happened'],
+  review: ['Review'], answer: ['Answer'], result: ['See the result'], error: ['See what happened'], retry: [TRY_AGAIN],
   open: ['Open the chat'], join: ['Join the chat'], message: ['Read it'],
   model: ['See the agents', '/notifications'], limits: ['See my limits', '/plans'], all: ['See all', '/notifications'],
 };
@@ -165,6 +167,9 @@ function request(action, data) {
     return ['/approvals/' + encodeURIComponent(data.approval) + '/decision', { decision: action, from: 'phone', client_request_id: id }];
   }
   if (action === 'later' && data.event) return ['/notifications/agents/later', { event: data.event, minutes: LATER_MINUTES }];
+  if (action === 'retry' && data.chat) {
+    return ['/sessions/' + encodeURIComponent(data.chat) + '/messages', { text: TRY_AGAIN, attachment_ids: [], client_message_id: id }];
+  }
   const option = action.startsWith('choice:') && data.choice && data.choice.options[Number(action.slice(7))];
   if (option) {
     return ['/sessions/' + encodeURIComponent(data.chat) + '/components/' + encodeURIComponent(data.choice.panel) + '/answer',

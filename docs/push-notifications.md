@@ -195,6 +195,10 @@ clears its alerts and tells the agent that asked; alerts whose request was taken
 are removed, also those that came after their chat was deleted; a request still waiting after
 `help_reminder_hours` is reminded of once. A chat that cannot be read is left for the next pass.
 
+Beside that one reminder for everybody, each person can put a request away and be told of it again
+([agent-notifications.md](agent-notifications.md), "Remind me later"); its event ends in
+`later:<person>:<time>` and quiet hours let it through.
+
 ## When a message arrives
 
 A message between a user and the administrators ([app-messages.md](app-messages.md)) queues one

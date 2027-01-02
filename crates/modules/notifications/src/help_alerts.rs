@@ -11,13 +11,30 @@ pub async fn schema(pool: &SqlitePool) -> Result<()> {
         "CREATE TABLE IF NOT EXISTS help_alerts(
             session_id TEXT NOT NULL,user_id TEXT NOT NULL,request_id TEXT NOT NULL,
             agent_id TEXT NOT NULL,owner_id TEXT NOT NULL,requested_at INTEGER NOT NULL,
-            reminded_at INTEGER,PRIMARY KEY(session_id,user_id));
+            reminded_at INTEGER,remind_at INTEGER,back_at INTEGER,
+            PRIMARY KEY(session_id,user_id));
         CREATE INDEX IF NOT EXISTS help_alerts_user ON help_alerts(user_id,requested_at);
         CREATE INDEX IF NOT EXISTS help_alerts_agent ON help_alerts(agent_id,requested_at);
         CREATE INDEX IF NOT EXISTS help_alerts_age ON help_alerts(requested_at);",
     )
     .execute(pool)
     .await?;
+    // What one person put away came after the table.
+    for column in ["remind_at", "back_at"] {
+        let has: bool = sqlx::query_scalar(
+            "SELECT EXISTS(SELECT 1 FROM pragma_table_info('help_alerts') WHERE name=?)",
+        )
+        .bind(column)
+        .fetch_one(pool)
+        .await?;
+        if !has {
+            sqlx::query(&format!(
+                "ALTER TABLE help_alerts ADD COLUMN {column} INTEGER"
+            ))
+            .execute(pool)
+            .await?;
+        }
+    }
     Ok(())
 }
 
@@ -76,7 +93,10 @@ pub async fn put(
         "INSERT INTO help_alerts(session_id,user_id,request_id,agent_id,owner_id,requested_at) \
          VALUES(?,?,?,?,?,?) ON CONFLICT(session_id,user_id) DO UPDATE SET \
          reminded_at=CASE WHEN help_alerts.request_id=excluded.request_id \
-         THEN help_alerts.reminded_at END,request_id=excluded.request_id,\
+         THEN help_alerts.reminded_at END,\
+         remind_at=CASE WHEN help_alerts.request_id=excluded.request_id \
+         THEN help_alerts.remind_at END,back_at=CASE WHEN help_alerts.request_id=excluded.request_id \
+         THEN help_alerts.back_at END,request_id=excluded.request_id,\
          agent_id=excluded.agent_id,owner_id=excluded.owner_id,requested_at=excluded.requested_at \
          WHERE excluded.requested_at>=help_alerts.requested_at",
     )
@@ -219,6 +239,83 @@ pub async fn mark_reminded(
     .await?
     .rows_affected()
         > 0)
+}
+
+/// Seconds after which an alert that came back shows in an open app, so that no look that runs
+/// beside [`bring_back`] misses it.
+const BACK_AFTER: i64 = 2;
+
+/// Puts `user_id`'s alert about the request of chat `session_id` away until `until`. Whether
+/// there is one.
+pub async fn put_away(
+    pool: &SqlitePool,
+    user_id: &str,
+    session_id: &str,
+    until: i64,
+) -> Result<bool> {
+    let put = sqlx::query(
+        "UPDATE help_alerts SET remind_at=?,back_at=NULL WHERE session_id=? AND user_id=?",
+    )
+    .bind(until)
+    .bind(session_id)
+    .bind(user_id)
+    .execute(pool)
+    .await?;
+    Ok(put.rows_affected() > 0)
+}
+
+/// The alerts put away whose time came.
+pub async fn due_back(pool: &SqlitePool, now: i64, limit: i64) -> Result<Vec<HelpAlert>> {
+    let rows: Vec<AlertRow> = sqlx::query_as(&format!(
+        "SELECT {COLUMNS} FROM help_alerts WHERE remind_at<=? ORDER BY remind_at LIMIT ?"
+    ))
+    .bind(now)
+    .bind(limit)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows.into_iter().map(HelpAlert::from).collect())
+}
+
+/// When the next one put away comes back.
+pub async fn next_back(pool: &SqlitePool) -> Result<Option<i64>> {
+    Ok(
+        sqlx::query_scalar("SELECT MIN(remind_at) FROM help_alerts WHERE remind_at IS NOT NULL")
+            .fetch_one(pool)
+            .await?,
+    )
+}
+
+/// Marks a due alert as back. False when it was already, or went meanwhile.
+pub async fn bring_back(conn: &mut SqliteConnection, alert: &HelpAlert, now: i64) -> Result<bool> {
+    let back = sqlx::query(
+        "UPDATE help_alerts SET remind_at=NULL,back_at=? \
+         WHERE session_id=? AND user_id=? AND request_id=? AND remind_at<=?",
+    )
+    .bind(now + BACK_AFTER)
+    .bind(&alert.session_id)
+    .bind(&alert.user_id)
+    .bind(&alert.request_id)
+    .bind(now)
+    .execute(conn)
+    .await?;
+    Ok(back.rows_affected() > 0)
+}
+
+/// The chats whose alert came back to `user_id` after `since`, up to `now`.
+pub async fn returned(
+    pool: &SqlitePool,
+    user_id: &str,
+    since: i64,
+    now: i64,
+) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar(
+        "SELECT session_id FROM help_alerts WHERE user_id=? AND back_at>? AND back_at<=?",
+    )
+    .bind(user_id)
+    .bind(since)
+    .bind(now)
+    .fetch_all(pool)
+    .await?)
 }
 
 /// Deletes a deleted chat's alerts.

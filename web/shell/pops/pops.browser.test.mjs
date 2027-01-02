@@ -13,7 +13,7 @@ let browser;const errors=[];
 async function setup(){
  const known=[['needs',true],['help',true],['failed',true],['finished',true],['resumed',true],['scheduled',true],['message',false],['announce',false],['model',false],['storage',false]].map(([id,agent])=>({id,agent,page:true,popup:true,phone:true}));
  const look={appearance:{theme:{base:{light:'#0f5c49',dark:'#0f5c49'},accent:{light:'#ffd9c7',dark:'#ffd9c7'},shape:{radius_px:18}}}};
- window.fx={asked:[],posts:[],fresh:{agents:100,notices:5,help:3,entries:[],app:[],asked:[]},session:{runs:[],components:[]},choices:{revision:1,types:{},agents:{},stay:{},sound:null,known,defaults:{stay:{answer:0,rest:8},sound:'chime'}},refuse:'',
+ window.fx={asked:[],posts:[],fresh:{agents:100,notices:5,help:3,back:50,entries:[],app:[],asked:[]},session:{runs:[],components:[]},choices:{revision:1,types:{},agents:{},stay:{},sound:null,known,defaults:{stay:{answer:0,rest:8},sound:'chime'}},refuse:'',
   counts:{notices:[7],agents:3,help:0,alerts:false,messages:{count:0,newest:null},announcements:{count:0,newest:null},team:null}};
  const json=(value,status=200)=>new Response(JSON.stringify(value),{status,headers:{'content-type':'application/json'}});
  const real=window.fetch.bind(window);
@@ -59,7 +59,7 @@ try{
   assert.deepEqual(await page.evaluate(()=>['chat-button','bell-button'].map(id=>document.getElementById(id).dataset.unread)),['3','1']);
   // The first look only takes the marks; the second asks from them.
   assert.equal(await cards.count(),0);await arrive([]);
-  assert.match(await page.evaluate(()=>fx.asked[1]),/\?agents=100&notices=5&help=3$/);
+  assert.match(await page.evaluate(()=>fx.asked[1]),/\?agents=100&notices=5&help=3&back=50$/);
 
   // An agent's card wears its look, at the right; the app's own stands at the left (a phone has one corner).
   await arrive([entry(1,'failed',{severity:'warning',text:'Stopped: no answer'})],[{id:8,kind:'model_inactive',model:'m1',severity:'warning',message:'Sonnet stopped working.',agents:[{id:'a1',name:'Marlow'}],agents_more:2,created_at:1,read_at:null}]);
@@ -98,6 +98,26 @@ try{
   // One of several that share a card is gone: the others still come back.
   await page.evaluate(()=>{fx.gone=41;fx.stay=fx.choices.stay;fx.choices.stay={rest:0};});await arrive([entry(41,'finished'),entry(42,'finished')]);await cards.getByText('Finished 2 tasks').waitFor();
   await clock.click();await cards.getByRole('button',{name:'In 1 hour'}).click();await cards.getByText('Comes back').waitFor();await page.clock.runFor(2500);assert.equal(await cards.count(),0);
+  await page.evaluate(()=>{fx.choices.stay=fx.stay;});
+  await page.evaluate(()=>{fx.choices.stay={rest:0};});
+  // The app's own and a request for a person can be put away too, each by what the server knows it as.
+  await arrive([],[{id:12,kind:'storage_level',severity:'warning',message:'Storage is nearly full.',created_at:1,read_at:null}]);await posts();
+  await clock.click();await cards.getByRole('button',{name:'In 1 hour'}).click();await cards.getByText('Comes back').waitFor();
+  assert.deepEqual((await posts())[0],['/notifications/agents/later',{notice:12,minutes:60}]);await page.clock.runFor(2500);
+  await arrive([],[],[{session_id:'s8',agent:{id:'a1',name:'Marlow'},person:'Maya',reason:null,requested_at:4}]);await posts();
+  await cards.getByRole('button',{name:'Join and reply'}).waitFor();await clock.click();await cards.getByRole('button',{name:'In 1 hour'}).click();await cards.getByText('Comes back').waitFor();
+  assert.deepEqual((await posts())[0],['/notifications/agents/later',{chat:'s8',minutes:60}]);await page.clock.runFor(2500);assert.equal(await cards.count(),0);
+  // What failed can be tried again, once: not while the chat waits, went on since, or is only read.
+  const broke=id=>entry(id,'failed',{severity:'critical',text:'Failed: no answer'}),retry=cards.getByRole('button',{name:'Try again'});
+  const ended={id:'r',status:'failed',created_at:1766399000};
+  for(const [n,session] of [{runs:[{...ended,status:'paused'}]},{runs:[ended,{...ended,created_at:1766400500}]},{runs:[ended],can_send:false}].entries()){
+   await page.evaluate(s=>{fx.session=s;},session);await arrive([broke(50+n)]);assert.equal(await cards.count(),1);assert.equal(await retry.count(),0);
+   await cards.getByRole('button',{name:'Dismiss'}).click();await page.clock.runFor(400);
+  }
+  await page.evaluate(s=>{fx.session=s;},{runs:[ended]});await arrive([broke(55)]);await retry.waitFor();await shot('try-again');await posts();
+  await retry.click();await cards.getByText('Sent: Try again').waitFor();await page.waitForFunction(()=>fx.posts.length>1);
+  const tried=await posts();assert.deepEqual([tried[0][0],tried[0][1].text,tried[1]],['/sessions/s55/messages','Try again',['/notifications/agents/read',{id:55}]]);
+  await page.clock.runFor(2500);assert.equal(await cards.count(),0);
   await page.evaluate(()=>{fx.choices.stay=fx.stay;});
   // A message waits on the page in quiet hours.
   assert.equal(await page.evaluate(async()=>{fx.choices.quiet_now=true;const said=await (await import('/web/shell/pops/pops.js')).popMessage({type:'message',title:'Hi',text:'x',href:'#/notifications/c'});fx.choices.quiet_now=false;return said;}),true);

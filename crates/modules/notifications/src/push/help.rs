@@ -4,11 +4,11 @@
 //! into one job for each of their devices. Ids and times only: no name, reason or chat text.
 use super::events::Kind;
 use super::jobs::{self, Staged};
-use crate::help_alerts;
+use crate::help_alerts::{self, HelpAlert};
 use crate::staging::event_id;
 use anyhow::Result;
 use serde_json::{json, Value};
-use sqlx::{Sqlite, SqliteConnection, Transaction};
+use sqlx::{Sqlite, SqliteConnection, SqlitePool, Transaction};
 
 /// A request for staff as its alerts carry it.
 #[derive(Clone, Copy, Debug)]
@@ -42,14 +42,23 @@ pub fn request_of<'a>(owner: &str, event_id: &'a str) -> Option<&'a str> {
     key.split(':').next().filter(|request| !request.is_empty())
 }
 
-/// Whether `event_id` is the one reminder of a request of a chat of `owner`.
+/// What the event of a request of a chat of `owner` is, after its [`event_prefix`]: `ask`, the one
+/// reminder everybody gets (`remind`) or the one a person asked for (`later`).
+fn step_of<'a>(owner: &str, event_id: &'a str) -> Option<&'a str> {
+    let prefix = event_prefix(owner, request_of(owner, event_id)?);
+    event_id.strip_prefix(prefix.as_str())?.split(':').next()
+}
+
+/// Whether `event_id` reminds of a request of a chat of `owner`.
 #[must_use]
 pub fn is_reminder(owner: &str, event_id: &str) -> bool {
-    request_of(owner, event_id).is_some_and(|request| {
-        event_id
-            .strip_prefix(event_prefix(owner, request).as_str())
-            .is_some_and(|key| key.starts_with("remind:"))
-    })
+    matches!(step_of(owner, event_id), Some("remind" | "later"))
+}
+
+/// Whether the person asked for this reminder themselves ([`bring_back`]).
+#[must_use]
+pub fn is_asked_for(owner: &str, event_id: &str) -> bool {
+    step_of(owner, event_id) == Some("later")
 }
 
 /// Stage one alert for each of `recipients` in the chat owner's transaction. Written also while
@@ -178,6 +187,38 @@ pub async fn remind(
         jobs::enqueue(&mut *conn, staged, now).await?;
     }
     Ok(true)
+}
+
+/// The chat whose request the device event `event_id` tells `person` of.
+pub async fn chat_of(pool: &SqlitePool, person: &str, event_id: &str) -> Result<Option<String>> {
+    let alerts = help_alerts::for_user(pool, person, i64::MAX).await?;
+    Ok(alerts
+        .into_iter()
+        .find(|alert| request_of(&alert.owner_id, event_id) == Some(alert.request_id.as_str()))
+        .map(|alert| alert.session_id))
+}
+
+/// Brings back a request its person put away: new in the open app, and on their devices. Whether
+/// it still waits is read when it is shown or sent.
+pub async fn bring_back(pool: &SqlitePool, alert: &HelpAlert, now: i64) -> Result<()> {
+    let mut tx = pool.begin_with("BEGIN IMMEDIATE").await?;
+    if help_alerts::bring_back(&mut tx, alert, now).await? {
+        let prefix = event_prefix(&alert.owner_id, &alert.request_id);
+        let staged = Staged {
+            event_id: &format!("{prefix}later:{}:{now}", alert.user_id),
+            kind: Kind::Help,
+            person: &alert.user_id,
+            owner: &alert.owner_id,
+            session_id: &alert.session_id,
+            run_id: None,
+            event_at: now,
+            expires_at: None,
+        };
+        jobs::enqueue(&mut tx, staged, now).await?;
+    }
+    tx.commit().await?;
+    jobs::wake();
+    Ok(())
 }
 
 /// The request whose alerts the event-list row `event_type`/`event_id` of `owner` ends, if any.

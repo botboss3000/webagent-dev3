@@ -1,6 +1,6 @@
 // How a notification that waits for an answer can be answered where it stands: an approval with
 // Approve and Deny, a question with its choices or a written reply, somebody asking for a person
-// by joining their chat with the first words. The chat is read when the card appears, so an
+// by joining their chat with the first words; one that failed can be tried again. The chat is read when the card appears, so an
 // answer given elsewhere meanwhile leaves nothing to press.
 import { api } from '../api.js';
 import { decisions } from '../../chat/core/decisions.js';
@@ -60,6 +60,17 @@ function choice(session, row) {
   } })) };
 }
 
+/** What failed can be told to try again, unless the chat went on since, waits or may not be written in. */
+function again(session, entry, data) {
+  const runs = data.runs || [];
+  const over = runs.every((run) => ['completed', 'failed', 'stopped', 'cancelled'].includes(run.status) && !run.uncertain);
+  if (!runs.length || !over || runs.some((run) => run.created_at > entry.created_at) || !maySend(data)) return null;
+  const { label, send } = reply(session, 'Try again');
+  return { buttons: [{ label, run: () => send(label) }] };
+}
+
+const maySend = (data) => data.can_send !== false && data.access?.can_send !== false;
+
 /**
  * `{detail, buttons: [{label, main, run}], reply: {label, send}, inChat}` for an entry of GET
  * /notifications/fresh; null when it is only to be read. `run` and `send` resolve to what happened.
@@ -67,13 +78,14 @@ function choice(session, row) {
 export async function waysToAnswer(entry) {
   const session = entry.session_id;
   if (entry.type === 'help') return { buttons: [], reply: reply(session, 'Join and reply', () => api(path(session) + '/join', 'POST', {})) };
-  if (entry.type !== 'needs') return null;
+  if (!['needs', 'failed'].includes(entry.type)) return null;
   const data = await api(path(session));
+  if (entry.type === 'failed') return again(session, entry, data);
   const waiting = (data.runs || []).find((run) => run.status === 'waiting_approval' && run.pending?.id);
   if (waiting) return (waiting.can_decide === false || waiting.pending.can_decide === false) ? null : approval(waiting.pending);
   const open = (data.components || []).filter((row) => row?.component?.authority === 'user_reply' && !row.component.lifecycle?.user_state && !row.component.lifecycle?.dismissed);
   if (open.length) return (open.length === 1 && open[0].component.type === 'choice' && open[0].can_answer !== false && choice(session, open[0])) || { buttons: [], inChat: true };
   // A run that stopped for another reason, or goes on, asks nothing that words alone answer.
   if ((data.runs || []).some((run) => ['uncertain', 'recovery', 'running', 'queued'].includes(run.status) || run.uncertain)) return { buttons: [], inChat: true };
-  return data.can_send === false || data.access?.can_send === false ? null : { buttons: [], reply: reply(session, 'Reply') };
+  return !maySend(data) ? null : { buttons: [], reply: reply(session, 'Reply') };
 }
