@@ -169,10 +169,10 @@ that does not answer stays an error. A record that opens but whose status, level
   gone), people alerted when somebody asks for a person, the administrator in whose name the background watches work
   (another active one takes over until the next restart).
 - **Only a damaged profile, or a damaged database of the person's own:** the Users page, an agent's people and the messages
-  keep the person, without what cannot be read (`profile.unreadable`, counts that are null), and their widget
-  trial notice is tried again every hour. A busy
+  keep the person, without what cannot be read (`profile.unreadable`, counts that are null). A busy
   database is not a damaged one: then the whole list is an error, to be tried again.
-- **Later:** a widget trial notice is tried again every hour and holds up nobody else's.
+- **Later:** a widget trial notice, also when only the person's own database does not open, is tried again every hour and
+  holds up nobody else's.
 - **Held:** other people's automations on an agent that account owns. They run nothing and keep what they miss for after
   the repair; those people's other automations go on (docs/removable-modules.md).
 - **Done all the same:** the work of its ended outside connections is stopped.

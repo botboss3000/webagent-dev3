@@ -422,7 +422,8 @@ impl MainNotesStoreExt for Store {
         main_chat_users_schema(&self.app_pool).await?;
         Ok(sqlx::query_scalar(
             "SELECT id FROM agent_directory WHERE owner_id=?1
-             UNION SELECT agent_id FROM main_chat_users WHERE user_id=?1 ORDER BY 1",
+             UNION SELECT m.agent_id FROM main_chat_users m
+                 JOIN agent_directory d ON d.id=m.agent_id WHERE m.user_id=?1 ORDER BY 1",
         )
         .bind(&self.user_id)
         .fetch_all(&self.app_pool)

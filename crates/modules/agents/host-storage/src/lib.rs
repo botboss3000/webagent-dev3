@@ -561,6 +561,15 @@ impl AgentStorageStoreExt for Store {
             if marker["version"] != 1 || marker["source_sha256"].as_str() != Some(digest.as_str()) {
                 bail!("Agent migration marker or legacy source changed");
             }
+            // The old rows stay as rollback material, also those of agents deleted since. Only a
+            // recorded deletion counts: an agent missing for another reason still stops the start.
+            let deleted: Vec<String> = sqlx::query_scalar(
+                "SELECT agent_id FROM agent_deletions
+                 WHERE agent_id NOT IN (SELECT id FROM agent_directory)",
+            )
+            .fetch_all(&self.app_pool)
+            .await?;
+            sources.retain(|source| !deleted.contains(&source.agent.id));
         }
         for source in &sources {
             let id = &source.agent.id;
@@ -698,10 +707,18 @@ impl AgentStorageStoreExt for Store {
             bail!("Invalid agent identity");
         }
         let mut tx = self.app_pool.begin().await?;
-        sqlx::query("DELETE FROM agent_directory WHERE id=?")
+        let removed = sqlx::query("DELETE FROM agent_directory WHERE id=?")
             .bind(id)
             .execute(&mut *tx)
-            .await?;
+            .await?
+            .rows_affected();
+        // An agent whose row was lost before is not recorded as deleted.
+        if removed == 1 {
+            sqlx::query("INSERT OR IGNORE INTO agent_deletions(agent_id) VALUES(?)")
+                .bind(id)
+                .execute(&mut *tx)
+                .await?;
+        }
         // A stopped agent is kept for repair. Setting a mark writes first as well, so none can
         // appear between this look and the commit.
         let marked: bool =
@@ -1235,6 +1252,64 @@ mod tests {
             "Agent agent_3 could not be opened at start"
         );
     }
+    /// The old row of an agent from before the split outlives its deletion.
+    #[tokio::test]
+    async fn a_deleted_agent_from_before_the_split_does_not_stop_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        for id in ["agent_5", "agent_6"] {
+            let metadata = store.seal(&json!({"owner_id":"admin"})).unwrap();
+            sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES(?,'Old','','openai_subscription','fixture','active',?,1,1,1)")
+                .bind(id)
+                .bind(metadata)
+                .execute(&store.agent_pool)
+                .await
+                .unwrap();
+        }
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        mark_deletion(dir.path(), "agent_5").unwrap();
+        store.unregister_agent("agent_5").await.unwrap();
+        store.remove_agent_files("agent_5").await.unwrap();
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        assert!(!dir.path().join("agent_data/agent_5").exists());
+        store.for_agent("agent_6").await.unwrap();
+        // A real start opens everything again.
+        drop(Store::open(dir.path()).await.unwrap());
+        // An agent that is gone without a recorded deletion is still refused, also when a
+        // deletion is tried afterwards.
+        sqlx::query("DELETE FROM agent_directory WHERE id='agent_6'")
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+        for _ in 0..2 {
+            let error = store.migrate_agent_storage(dir.path()).await.unwrap_err();
+            assert_eq!(error.to_string(), "The start check refused agent agent_6");
+            store.unregister_agent("agent_6").await.unwrap();
+        }
+    }
+    /// An agent that came back after its deletion and is lost then is not taken for deleted.
+    #[tokio::test]
+    async fn a_deleted_agent_that_came_back_and_is_lost_still_stops_the_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::open(dir.path()).await.unwrap();
+        let metadata = store.seal(&json!({"owner_id":"admin"})).unwrap();
+        sqlx::query("INSERT INTO agents(id,name,description,provider,model,status,metadata,revision,created_at,updated_at) VALUES('agent_7','Old','','openai_subscription','fixture','active',?,1,1,1)")
+            .bind(metadata)
+            .execute(&store.agent_pool)
+            .await
+            .unwrap();
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        store.unregister_agent("agent_7").await.unwrap();
+        store.migrate_agent_storage(dir.path()).await.unwrap();
+        for change in [
+            "INSERT INTO agent_directory(id,owner_id) VALUES('agent_7','admin')",
+            "DELETE FROM agent_directory WHERE id='agent_7'",
+        ] {
+            sqlx::query(change).execute(&store.app_pool).await.unwrap();
+        }
+        let error = store.migrate_agent_storage(dir.path()).await.unwrap_err();
+        assert_eq!(error.to_string(), "The start check refused agent agent_7");
+    }
     /// #519: an agent known only to the directory (made after the split) is named as well.
     #[tokio::test]
     async fn a_refused_agent_made_after_the_split_is_named() {
@@ -1332,6 +1407,11 @@ mod tests {
         assert!(stopped(open_agent_pool(dir.path(), STOPPED).await));
         assert!(stopped(store.register_agent(STOPPED, "admin").await));
         assert!(stopped(store.unregister_agent(STOPPED).await));
+        let recorded: i64 = sqlx::query_scalar("SELECT count(*) FROM agent_deletions")
+            .fetch_one(&store.app_pool)
+            .await
+            .unwrap();
+        assert_eq!(recorded, 0);
         assert!(stopped(store.remove_agent_files(STOPPED).await));
         assert!(store
             .open_agent_ids()

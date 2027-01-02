@@ -116,7 +116,8 @@ Approved committed changes advance a Notes version and transactionally emit
 `main_notes.updated`. Pending proposals do not advance that version. The fixed
 `main-notes-review` subscription bootstraps through `crates/modules/extensions/host/modules.rs::tick_package`
 only while the Main Notes ability is on, Main Chat is enabled and the schedule is permitted;
-`tick_package` leaves ability-off agents out of the tick inputs, and `admit` and the Main Chat
+`tick_package` leaves ability-off agents out of the tick inputs (an agent deleted since is not in the
+list it goes through, `main_chat_agent_ids`), and `admit` and the Main Chat
 schedule binding check in `tool_call` also require `ability_on`. It persists across restarts
 without duplicate IDs.
 The Automation reducer consumes changes with a durable cursor and deduplicated
