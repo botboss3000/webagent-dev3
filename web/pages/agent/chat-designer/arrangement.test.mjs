@@ -118,6 +118,13 @@ test('a chat style and the app’s look leave the website chat’s layout and si
   assert.deepEqual(dropArrangement(own), {'widget.layout': own['widget.layout'], 'widget.window': own['widget.window']});
 });
 
+test('a chat style and a controls preset leave the session shelf’s views alone', () => {
+  const own = {sessions: {common: {menu: {order: ['pin']}, views: {first: 'list'}}}}, views = {sessions: {common: {views: {first: 'list'}}}};
+  assert.deepEqual(dropArrangement(own), views);
+  assert.deepEqual(pickStyle({header: {common: {band: {gap_px: 9}}}}, views), {header: {common: {band: {gap_px: 9}}}, ...views});
+  assert.deepEqual(lookOnly(own), {});
+});
+
 test('a style keeps the arrangement and an arrangement keeps the style', () => {
   const own = {header: {common: {rows: [{left: ['mode']}], band: {gap_px: 4}}}, sessions: {common: {menu: {order: ['pin']}}}};
   assert.deepEqual(lookOnly(own), {header: {common: {band: {gap_px: 4}}}});

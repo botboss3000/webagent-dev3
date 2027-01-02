@@ -41,13 +41,12 @@
 .cd-screen { position: absolute; inset: 0; z-index: 60; overflow: hidden; border-radius: inherit; }
 .cd-screen.is-still, .cd-screen.is-still * { transition: none !important; }
 .cd-screen .chat-shelf { position: absolute; inset: 0 0 0 auto; box-sizing: border-box; width: min(360px, 88%); }
-.cd-screen .chat-shelf-head { padding-block: var(--space-3); }
 .cd-screen .popover { position: absolute; width: 280px; max-width: calc(100% - 24px); overflow-y: auto; }
 /* The swiped row keeps the border a row has under the finger, which shows where it ends. */
 .cd-screen .chat-shelf-swipe[data-swipe-row="open"] > .chat-shelf-row { border-color: var(--border); }
 /* A held row's menu opens from the row, over the rows below it. */
-.cd-screen-held { position: relative; z-index: 2; }
-.cd-screen .cd-screen-menu { top: calc(100% - 10px); left: min(40px, calc(100% - 220px)); width: 220px; max-height: none; transition: none; }
+.cd-screen-held { position: relative; }
+.cd-screen .cd-screen-menu { top: calc(100% - 10px); left: min(40px, calc(100% - 220px)); width: 220px; max-height: none; z-index: 4; transition: none; } /* over the rows and the section headings */
 .cd-screen-empty { margin: 0; padding: 12px; }
 .cd-views { flex: none; }
 /* On a phone each box's name takes two short lines, so all five still fit beside each other. */

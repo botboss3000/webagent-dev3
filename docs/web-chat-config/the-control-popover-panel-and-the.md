@@ -101,6 +101,9 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   (`designer-screens.js`, from the chat's own parts with sample content; the list's second row stands
   swiped aside with its buttons, and its third has its menu open over the rows below). Ticked, each opens with the chat's own motion and glows
   once it is fully open; unticked, the glow goes first and then it closes with that motion. Pressing an action there lights its row in the part's Content. The session list has Content only.
+  Its sample opens in the agent's first view; its list and section button, its headings and Close work there, without
+  saving or picking anything. **Views** heads its Content at the full level: **Opens in** (Sections or List), and a switch for each
+  view. Without one of them the shelf has no button, and the last one can't be switched off.
 
 - **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
   header button, agent messages, your messages, message box, text field, each message-box button,

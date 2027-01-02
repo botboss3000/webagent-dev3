@@ -2,7 +2,7 @@
 // the session list does (web/chat/controls/session-dropdown/row.js): the agent avatar with its
 // Main Chat or pinned ring, the title and flag above, the notification and time below, then the
 // current list mode's icon (sections or list). A press opens the session shelf
-// (chat/session/shelf.js); the chat fills it through `showSession(item, agent)` when a session
+// (chat/session/shelf.js); the chat fills it through `showSession(item, agent, views)` when a session
 // attaches and as its runs change. Settle and Archive are in the header's session menu (chat.js),
 // never on the bar. The button itself is the control: the header paints it and puts the touch
 // target on it, so anything wrapped around it would take its taps.
@@ -37,8 +37,8 @@ export function create() {
   modeIcon.setAttribute('aria-hidden', 'true');
   button.append(avatar, block, modeIcon);
 
-  let current = { item: null, agent: null };
-  const sectionMode = () => readMode() === 'section';
+  let current = { item: null, agent: null, views: null };
+  const sectionMode = () => readMode(current.views) === 'section';
   const syncModeIcon = () => {
     const mode = sectionMode() ? 'sections' : 'list';
     if (modeIcon.dataset.mode !== mode) {
@@ -60,8 +60,8 @@ export function create() {
       fillBlock(block, item, item.main_chat ? 'Main Chat' : item.title || 'New Session', { ignoreDismissed: sectionMode() });
     }
   }
-  button.showSession = (item, agent = null) => {
-    current = { item, agent };
+  button.showSession = (item, agent = null, views = null) => {
+    current = { item, agent, views };
     draw();
   };
   // Blank until a session attaches: no session, Main Chat included, is shown before it is chosen.

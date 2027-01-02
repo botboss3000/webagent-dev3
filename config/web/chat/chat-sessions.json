@@ -1,10 +1,11 @@
 {
-  "_instructions": "The actions a session row offers: menu.order is the right-click and long-press menu, swipe.order the buttons a left swipe shows on a touch screen (at most three fit). Ids and their member levels are in config/web/chat-controls.json (groups menu and swipe).",
+  "_instructions": "The actions a session row offers: menu.order is the right-click and long-press menu, swipe.order the buttons a left swipe shows on a touch screen (at most three fit). Ids and their member levels are in config/web/chat-controls.json (groups menu and swipe). views is how the chat's session shelf groups them: views.first is the view it opens in (section or list) until a person picks the other, and views.shown is both, or the one view it keeps, which leaves the switch out of the shelf.",
   "version": 1,
   "components": {
     "sessions": [
       "menu",
-      "swipe"
+      "swipe",
+      "views"
     ]
   },
   "common": {
@@ -22,6 +23,10 @@
         "rename",
         "archive"
       ]
+    },
+    "views": {
+      "first": "section",
+      "shown": "both"
     }
   },
   "desktop": {},

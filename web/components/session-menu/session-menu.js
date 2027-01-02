@@ -9,6 +9,7 @@
 //   bindSessionMenu(container, { rowSelector, itemFor, actionsFor, orderFor, onError })
 //
 // opens it on right-click, or a long press (touch and pen), on any row under `container`.
+// `modeFor(item)` is the view of the list it opens on (`section` or `list`), the person's own by default.
 // `rowAt(event)` may find the row by pointer position instead of `rowSelector`.
 // `leadFor(row)` may add rows above the session's own (the chat header's window rows), each
 // [key, title, icon, action, confirm text]; an item with no id then shows only those (no session
@@ -40,7 +41,7 @@ export function rowActions(item, order) {
   return order.filter((id) => !(item.shared === true && OWNER_ONLY.has(id)) && !(fixed && id === 'archive'));
 }
 
-function entries(item, actions, order) {
+function entries(item, actions, order, mode) {
   // A header with no session open yet shows only its window rows.
   if (!item.id) return [];
   const archived = item.status === 'archived' || item._origin === 'archived';
@@ -52,7 +53,7 @@ function entries(item, actions, order) {
     ];
   }
   // Section mode ignores dismissal, so the flag row is hidden there; Settle/Un-settle is in both.
-  const sectionMode = readMode() === 'section';
+  const sectionMode = mode === 'section';
   const flag = sectionMode ? null : flagToggle(item);
   const settle = canMark(item) && actions.settle && order.includes('flag')
     && ['settle', item.settled ? 'Un-settle session' : 'Settle session', item.settled ? 'circle-x' : 'circle-check', actions.settle];
@@ -148,7 +149,7 @@ function placeholder(count) {
 }
 
 /** Opens the menu for `item` at `point` (a pointer position) or under `anchor`. */
-export function openSessionMenu({ item, anchor = null, point = null, actions, order = null, lead = null, onError = () => {} }) {
+export function openSessionMenu({ item, anchor = null, point = null, actions, order = null, mode = readMode(), lead = null, onError = () => {} }) {
   const list = document.createElement('div');
   list.className = 'popover-menu session-menu';
   list.setAttribute('role', 'menu');
@@ -196,7 +197,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
     if (item.id) separate();
   }
   const listed = order || MENU_ACTIONS;
-  const rows = entries(item, actions, listed);
+  const rows = entries(item, actions, listed, mode);
   for (const [key, title, icon, fn, confirm] of rows) add(key, title, icon, fn, confirm);
   const archived = item.status === 'archived' || item._origin === 'archived';
   if (item.id && (archived || listed.includes('copy_session_id') || isAdministrator())) {
@@ -244,7 +245,7 @@ export function openSessionMenu({ item, anchor = null, point = null, actions, or
 }
 
 /** Right-click or long-press on a row opens its menu; the press that opened it does not also click the row. */
-export function bindSessionMenu(container, { rowSelector, rowAt = null, itemFor, actionsFor, orderFor = () => null, leadFor = () => null, onError, signal }) {
+export function bindSessionMenu(container, { rowSelector, rowAt = null, itemFor, actionsFor, orderFor = () => null, modeFor = () => readMode(), leadFor = () => null, onError, signal }) {
   // rowAt(event) finds the row by position instead, for a row that lets the pointer through.
   const rowOf = (event) => (rowAt ? rowAt(event) : event.target.closest(rowSelector));
   let timer = 0;
@@ -256,7 +257,7 @@ export function bindSessionMenu(container, { rowSelector, rowAt = null, itemFor,
     const lead = leadFor(row);
     if (!item.id && !lead?.length) return false;
     opened = Date.now();
-    openSessionMenu({ item, point, actions: actionsFor(item, row), order: orderFor(item), lead, onError });
+    openSessionMenu({ item, point, actions: actionsFor(item, row), order: orderFor(item), mode: modeFor(item), lead, onError });
     return true;
   };
   const cancel = () => { clearTimeout(timer); timer = 0; start = null; };

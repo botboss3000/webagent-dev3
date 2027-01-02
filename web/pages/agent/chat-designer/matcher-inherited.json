@@ -590,6 +590,10 @@
       "rename",
       "archive"
      ]
+    },
+    "views": {
+     "first": "section",
+     "shown": "both"
     }
    },
    "desktop": {},

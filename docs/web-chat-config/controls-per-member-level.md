@@ -37,7 +37,7 @@ The rule is in `crates/modules/chat/src/controls.rs`.
 - **Websites** follow the same rule: `website_actions` in the catalogue lets a website sign-in use the
   session and message actions its level holds, on its own chats with that agent; `false` refuses them all. Settings, builds and administrator sign-in stay refused.
 
-`chat-sessions.json` (component `sessions`) orders a session row's right-click menu and swipe buttons;
+`chat-sessions.json` (component `sessions`) orders a session row's right-click menu and swipe buttons (its `views` is in `docs/session-sections.md`);
 `gutters` in `chat-messages.json` orders the buttons under each side's messages, with an optional
 `more` list per side (else `more_menu.order` serves both). Each session detail (`tasks`, `builds`,
 `artifacts`, `actions`, `main-notes`, `sub-agents`, `issues`) is a control of its own, as a Chat options

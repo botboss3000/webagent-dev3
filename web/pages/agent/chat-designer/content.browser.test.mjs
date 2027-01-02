@@ -89,11 +89,24 @@ try{
   assert.ok(motion.opened.some(one=>one.off>20),'it slides in');assert.ok(motion.opened.every(one=>!one.glow||one.off<1),'no glow on the way');assert.ok(motion.opened.at(-1).glow&&motion.opened.at(-1).off<1);
   assert.ok(motion.closed.some(one=>one.off>20),'it slides out');assert.ok(motion.closed.every(one=>one.gone||!one.glow||one.off<1),'the glow went first');assert.ok(motion.closed.at(-1).gone);
   await press(shelfTick);await page.locator('.cd-screen-menu').waitFor();await page.waitForTimeout(400);
-  const shelfRows=await page.locator('.cd-screen .chat-shelf-list').evaluate(list=>{const all=[...list.children],menu=list.querySelector('.cd-screen-menu').getBoundingClientRect(),box=one=>one.getBoundingClientRect();
+  // The section view first, as the app opens it; its button and headings work and pick nothing.
+  const shelfMode=page.locator('.cd-screen .chat-shelf-mode'),shelfHeads=page.locator('.cd-screen .chat-shelf-section-head'),pickedBefore=await page.locator('.cd-part-select').inputValue();
+  assert.equal(await shelfHeads.count(),6);assert.deepEqual(await page.locator('.cd-screen .chat-shelf-swipe .btn-label').allTextContents(),['Settle','Archive','Rename']);
+  const putAway=page.locator('.cd-screen .chat-shelf-section-rows[data-section="settled"]');
+  await press(shelfHeads.nth(4));await putAway.waitFor();await press(shelfHeads.nth(4));await putAway.waitFor({state:'detached'});
+  await press(shelfMode);assert.equal(await shelfHeads.count(),0);assert.equal(await page.locator('.cd-part-select').inputValue(),pickedBefore);
+  const shelfRows=await page.locator('.cd-screen .chat-shelf-sections').evaluate(box0=>{const list=box0.parentElement,all=[...box0.children],menu=list.querySelector('.cd-screen-menu').getBoundingClientRect(),box=one=>one.getBoundingClientRect();
    return {kinds:all.slice(0,4).map(one=>one.classList[0]),even:all.slice(1).every((one,i)=>Math.abs(box(one).top-box(all[i]).bottom)<2),behind:all.slice(3).filter(one=>box(one).top<menu.bottom).length,past:box(all.at(-1)).bottom>menu.bottom,wide:list.scrollWidth<=list.clientWidth};});
   assert.deepEqual(shelfRows.kinds,['chat-shelf-row','chat-shelf-swipe','cd-screen-held','chat-shelf-row']);
   assert.ok(shelfRows.even&&shelfRows.past&&shelfRows.wide&&shelfRows.behind>=2,'rows stand behind the menu: '+JSON.stringify(shelfRows));
-  await press(shelfTick);await page.locator('.cd-screen').waitFor({state:'detached'});
+  // The view it opens in, and a view taken out: the button goes, and the last view stays.
+  const viewRow=name=>pop.locator('.cfr-row').filter({hasText:name}).first();
+  await press(viewRow('Opens in').getByRole('radio',{name:'List'}));await until(async()=>await shelfHeads.count()===0&&await shelfMode.count()===1,'the sample opens in the list');
+  await press(viewRow('List view').locator('input'));await until(async()=>await shelfMode.count()===0&&await shelfHeads.count()===6,'only the sections');
+  assert.ok(await viewRow('Section view').locator('input').isDisabled());
+  await press(viewRow('List view').locator('input'));await until(async()=>await shelfMode.count()===1,'the button is back');
+  await press(viewRow('Opens in').getByRole('radio',{name:'Sections'}));await until(async()=>await shelfHeads.count()===6,'as the app has it');
+  await press(page.locator('.cd-screen [data-screen-act="close"]'));await page.locator('.cd-screen').waitFor({state:'detached'});assert.equal(await shelfTick.isChecked(),false);
 
   // Chat options holds Tasks; the message box takes it over, and Chat options has it no more.
   await content('Chat Options');

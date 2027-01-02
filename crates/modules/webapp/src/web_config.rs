@@ -1349,6 +1349,9 @@ fn check_text(path: &str, key: &str, text: &str) -> Check<()> {
         "hover" => &["grow", "lift", "tilt", "none"],
         "entrance" => &["none", "pop", "slide", "fade"],
         "place" => &["above", "beside"],
+        // The session shelf's views (chat-sessions.json `views`).
+        "first" => &["section", "list"],
+        "shown" => &["both", "section", "list"],
         "open_motion" => &[
             "none", "pop", "rise", "bounce", "spin", "unfold", "stamp", "blur", "wipe",
         ],

@@ -158,8 +158,8 @@ export function step(draft, state, at, id, group, delta) {
 const ARRANGEMENT = [['header', ['rows']], ...STAGE_IDS.map(stage => ['composer', [stage]]), ['controls', ['controls', 'chat-options', 'items']],
   ['gutters', ['gutters']], ['sessions', ['menu']], ['sessions', ['swipe']], ['widget.launcher', ['launcher', 'corner_buttons']]];
 // What Identity → Website chat widget sets (widget-layout.js): the website chat's layout and size. A chat style, or going
-// back to the app's look, leaves it alone, like the arrangement.
-const WIDGET_LAYOUT = [['widget.layout', ['layout']], ['widget.layout', ['panel']],
+// back to the app's look, leaves it alone, like the arrangement. So are the session shelf's views, which a controls preset leaves too.
+const WIDGET_LAYOUT = [['sessions', ['views']], ['widget.layout', ['layout']], ['widget.layout', ['panel']],
   ...['width', 'width_unit', 'height', 'height_unit', 'resizable'].map(key => ['widget.window', ['window', key]])];
 const without = (overlay, places) => {
   const next = structuredClone(overlay || {});

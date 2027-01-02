@@ -38,6 +38,7 @@ import {createChip, createTickHead, createTicks} from '../../../components/confi
 import {createActionRow, createConfigGroup, createConfigList, createControlRow, createOrderRow, createRowHeading, createSelectRow, createToggleRow, createValuesRow} from '../../../components/config-rows/config-rows.js';
 import {settingInput} from './setting-input.js';
 import {addScreenStyles, drawScreen} from './designer-screens.js';
+import {viewsOf} from '../../../chat/session/sections.js';
 import {createAsk} from './designer-ask.js';
 import {matchRequest} from './designer-matcher.js';
 import {csrf} from '../../../shell/api.js';
@@ -159,6 +160,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   const titled = path => {
     if (path[0] === 'styles') return 'Style ' + path.slice(1).map(titleOf).join(' › ');
     const [component, layer, ...rest] = path;
+    if (component === 'sessions' && rest[0] === 'views') return 'Session list › ' + (rest[1] === 'first' ? 'Opens in' : 'Views') + ' (' + (PROFILE_TITLES[layer] || layer) + ')';
     return (COMPONENT_TITLES[component] || titleOf(component)) + ' › ' + rest.map(titleOf).join(' › ') + ' (' + (PROFILE_TITLES[layer] || layer) + ')';
   };
   function changed({redraw = true} = {}) {
@@ -490,6 +492,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   // What the chat opens over itself, shown open in the sample while its box is ticked: one at a time.
   let screen = '';
   let live = null; // the one in the sample now (designer-screens.js)
+  const sampleList = {}; // the view and sections picked in the sample's session list
   let sliding = false; // one is on its way in or out: nothing glows meanwhile
   let slideTurn = 0, slideTimer = 0;
   const screenTicks = SCREENS.map(([id, label]) => {
@@ -539,7 +542,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       .map(place => [place.key, place.ids.filter(id => hasControl(place.group + '.' + id))
         .map(id => ({id, title: catalogue.controls[place.group]?.[id]?.title || titleOf(id)}))]));
     const sheetUp = view === 'mobile' && getAt(effective.components.controls?.[view], ['controls', 'chat-options', 'phone_surface']) !== 'popover';
-    const made = drawScreen(screen, {shown, agent: meta(), sheet: sheetUp});
+    const made = drawScreen(screen, {shown, agent: meta(), sheet: sheetUp, views: shelfViews(), kept: sampleList});
     const next = made.element;
     surface.append(next);
     window.lucide?.createIcons?.();
@@ -558,10 +561,12 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     made.measure();
     return made;
   }
-  // The part a press on the open list or panel picks: one of its actions, or all of it.
+  const shelfViews = () => effective.components.sessions?.[view]?.views;
+  // The part a press on the open list or panel picks: one of its actions, or all of it. What works in the sample picks nothing.
   const onScreen = target => {
     const area = screen && target.closest?.('.cd-screen:not([data-leaving])');
     if (!area) return null;
+    if (target.closest('[data-screen-act]')) return {part: '', sub: '', element: null};
     const item = target.closest('[data-screen-item]');
     if (item) return {part: screen, sub: item.dataset.screenItem, element: item};
     const element = target.closest('[data-screen-body]');
@@ -758,6 +763,10 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     const keyed = event.detail === 0;
     if (!keyed && !onSample(event.clientX, event.clientY)) { popover.close(); return; } // a click away
     requestTouchVibration(event);
+    if (live && event.target.closest?.('.cd-screen:not([data-leaving]) [data-screen-act]')) {
+      if (live.act(event.target)) { showScreen(''); popover.close(); } else findPicked();
+      return;
+    }
     const over = onScreen(event.target);
     if (over && !over.part) { popover.close(); return; } // the dimmed chat behind it
     const found = over || wholeFirst((keyed ? partOf(event.target) : partAt(canvas, event.clientX, event.clientY, event.target)) || {part: view === 'widget' ? 'window' : 'frame', sub: '', element: device});
@@ -1429,16 +1438,18 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     paintScreen();
     // The picked part is found again in the new sample, so its glow stays on. A message or panel
     // pressed in the sample is one of many, so its glow goes unless it was picked from the list.
-    const picked = popover.current;
-    if (picked?.element && !picked.element.isConnected) {
-      const many = ['bubble-agent', 'bubble-user', 'panels'].includes(picked.part) && !picked.listed;
-      const again = many ? null : elementOf(picked.part, picked.sub);
-      if (again) { picked.element = again; follow(() => popover.focus()); } else unfollow();
-      markGrab();
-    }
+    findPicked();
     if (pendingPick) { const {part, sub} = pendingPick; pendingPick = null; pickFromList(part, sub); }
     markBusy();
     popover.settle();
+  }
+  function findPicked() {
+    const picked = popover.current;
+    if (!picked?.element || picked.element.isConnected) return;
+    const many = ['bubble-agent', 'bubble-user', 'panels'].includes(picked.part) && !picked.listed;
+    const again = many ? null : elementOf(picked.part, picked.sub);
+    if (again) { picked.element = again; follow(() => popover.focus()); } else unfollow();
+    markGrab();
   }
   // The Widget sample is clipped and shadowed as the real window is (chat/widget/window.js paintLook):
   // the chat card's corners and outer shadow, or the window's own radius until the card reports them.
@@ -2059,6 +2070,24 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     // The parts whose controls can be chosen; the messages' need the catalogue of controls.
     function hasContent(part) { return LAYOUT_PARTS.has(part) || (part in CONTENT_AREAS && !!rights); }
     // Content as a list: at the top level the buttons under the messages in their order, at a lower level a switch per control.
+    // The session list's views: the one it opens in, and whether each is there. One always stays.
+    function viewRows() {
+      const {shown, first} = viewsOf(shelfViews()), box = node('div');
+      const save = (key, value) => {
+        const path = ['views', key], layer = layoutLayer(draft, web.inherited, 'sessions', view, path);
+        setAt(draft, ['sessions', layer, ...path], value === getAt(web.inherited.components.sessions?.[layer], path) ? undefined : value);
+        changed();
+      };
+      const list = createConfigList(box, {label: 'Views', plain: true});
+      createControlRow(list, {title: 'Opens in', hover: false, hint: shown.length > 1 ? 'Until a person picks the other one.' : ''}).slot
+        .append(createSlideToggle({label: 'Opens in', value: first, keep: 'session list view', disabled: shown.length < 2,
+          options: [{value: 'section', label: 'Sections'}, {value: 'list', label: 'List'}], onChange: value => save('first', value)}).element);
+      for (const [id, title, other] of [['section', 'Section view', 'list'], ['list', 'List view', 'section']]) {
+        const on = shown.includes(id), last = on && shown.length < 2;
+        createToggleRow(list, {title, value: on, disabled: last, tip: last ? 'One view always stays.' : '', onSave: next => save('shown', next ? 'both' : other)});
+      }
+      return [node('h4', 'cd-scope-title', 'Views'), ...box.children];
+    }
     function controlsBody(part) {
       const scroll = node('div', 'cd-pop-body cd-layout-body');
       const area = CONTENT_AREAS[part] || part;
@@ -2093,6 +2122,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         }
         return scroll;
       }
+      if (area === 'sessions' && isTop()) scroll.append(...viewRows());
       for (const {ids, ...rest} of shown) {
         // A lower level lists only what it can be given: the controls that always show are left out.
         const place = {...rest, ids: isTop() ? ids : ids.filter(id => !isFixed(catalogue, rest.group + '.' + id))};
