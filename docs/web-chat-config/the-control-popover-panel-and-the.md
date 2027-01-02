@@ -76,7 +76,7 @@ shown to the agent's managers) edits the agent's `chat-config/web` overlay by po
 the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
 files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
 card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
-size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name under **Select a component** above it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), shows that part's
+size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name under **Component** above it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), shows that part's
 options and opens a message box by the click. Pressing the part again, pressing away from the chat, or Escape lets it go. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 
@@ -87,19 +87,23 @@ the caller may use it (`available`; administrators only unless its `audience` is
 draft the same way, and otherwise shows that the AI designer is not available yet. A guest has the options alone.
 
 - **Options panel**: always there, beside the sample or, on a phone and in a page column too narrow for
-  both (the conversation open beside the page), as the sheet. With nothing picked it is **Whole
-  chat**: the `appearance.theme` keys every part inherits (Everywhere), then the chat card's own options with its
+  both (the conversation open beside the page), as the sheet. With nothing picked it is the whole chat's, headed **Chat
+  configurations**: the `appearance.theme` keys every part inherits (Everywhere), then the chat card's own options with its
   templates. With a part picked it is that part's.
-- **Start with template** (above the sample): the app's default (no template: an empty overlay)
+- **Template** (above the sample): the app's default (no template: an empty overlay)
   and every template in `web/pages/new-agent/templates/` (the same list as the Create agent page,
   docs/agent-chat-templates.md). Picking one replaces the whole draft with that template's
   overlay and redraws the sample; Save then sends the change from the saved overlay as one merge
   patch. The row names the template the draft
-  matches, or "<template> (changed)" once a part is edited. **Start with controls preset** below it is described
+  matches, or "<template> (changed)" once a part is edited. **Controls** below it is described
   under Controls per member level.
-- **Show session list** and **Show chat options** (beside the layouts) draw those open over the sample
-  (`designer-screens.js`, from the chat's own parts with sample content; the list has one row with its menu and one
-  swiped aside). Pressing an action there lights its row in the part's Content. The session list has Content only.
+- **Session shelf** and **Chat options** (beside the layouts, on the same row on every screen; on a phone each name takes two lines) draw those open over the sample
+  (`designer-screens.js`, from the chat's own parts with sample content; the list's second row stands
+  swiped aside with its buttons, and its third has its menu open over the rows below). Ticked, each opens with the chat's own motion and glows
+  once it is fully open; unticked, the glow goes first and then it closes with that motion. Pressing an action there lights its row in the part's Content. The session list has Content only.
+  Its sample opens in the agent's first view; its list and section button, its headings and Close work there, without
+  saving or picking anything. **Views** heads its Content at the full level: **Opens in** (Sections or List), and a switch for each
+  view. Without one of them the shelf has no button, and the last one can't be switched off.
 
 - **Parts** (`PARTS` in `designer-model.js`): chat card, widget window, launcher, header, each
   header button, agent messages, your messages, message box, text field, each message-box button,
@@ -107,7 +111,7 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   every `surface` expanded to the full surface schema and every `appearance` block to the
   validator's schema. Every key any template or look sets is an option too, so a part can be
   built from nothing to the level of any template. The input for one option (slider, dropdown,
-  colour and so on) is `settingInput` in `setting-input.js`; the Components page (`docs/ui-components.md`) draws
+  colour and so on) is `settingInput` in `setting-input.js`, made of the app's shared controls and setting rows; the Components page (`docs/ui-components.md`) draws
   the same lists with it, over sample parts and without saving. Every bubble, chip, header band and divider,
   and every message-box and header control, takes a surface even where the app sets none.
   Surface padding takes one number or two (top and bottom, sides); margin one or four. The first
@@ -153,21 +157,23 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   every look in `config/web/looks.json` that paints the part, cut to the part's paths in every layer with the
   look's own styles those values name (`partTemplates` in `designer-model.js`). Picking one
   replaces only that part's values; the row marks the template the part matches, or Custom.
-- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`). It starts closed to
-  its handle and title, and closes to them with every pick, so the message box and the sample have the room; a tap or a
-  swipe up on the handle opens it low, with a picked action's row in view. The save pill floats over its foot (`raise` in
-  `save-pill.js`), and the last options scroll clear of it. The sample eases (0.2 s, as the shelf slides) to fit the
-  room above it, so each change shows as it is made and Save stays in reach. A swipe on its handle
-  or title makes it tall or low again, and a swipe down from low closes it; a tap on the handle
-  switches between the two heights. In a narrow page column on a wider screen the sheet keeps to that column, starts
+- **Phone sheet**: the sheet is the shared slide-in shelf from the bottom edge (`side: 'bottom'`), in the look the chat's options
+  have there. It starts closed to
+  its handle and heading, and closes to them with every pick, so the message box and the sample have the room; a tap or a
+  swipe up on either opens it low, with a picked action's row in view. Closed it is one line tall (68 px), with the save pill
+  at the heading's right; where the whole heading, the level and Save don't fit on that line, only Save shows there and the level
+  is back once the sheet opens or nothing waits. Open, the pill floats over its foot (`raise` in `save-pill.js`), and the last options scroll clear of it. The sheet lies over the page: the sample keeps its
+  size at every height, and the page scrolls just enough to bring the picked part into the room above the sheet, with room at its end for the rest. A swipe on its handle
+  or title makes it tall or low again, and a swipe down from low closes it; each tap on the handle
+  takes the next height: closed, low, tall, and closed again. In a narrow page column on a wider screen the sheet keeps to that column, starts
   low instead of closed and stays as the person left it. With room for both the options stand beside the sample, clear of the save pill.
 - **Picked part**: the part being edited (in Content mode, the grid's picked cell or control) gets a soft glow that pulses and slowly turns through the
-  colours. It follows the part through the resize and any scroll; over a message it is cut at the
-  header's lower edge and the message box's upper edge, and once the sample has resized the
+  colours. It follows the part through any scroll; over a message it is cut at the
+  header's lower edge and the message box's upper edge, and the
   transcript scrolls so the picked message shows whole in the room between them. When the pick
   moves to another part the old glow shrinks to nothing and the new one grows from nothing where
   it lands; a redraw of the sample moves it without either. Reduced motion keeps the glow still,
-  the move and the resize immediate. Presses in the sample show no tap flash and select no text.
+  the move and the scroll immediate. Presses in the sample show no tap flash and select no text.
 - **Drag and pinch**: the picked part can be changed in the sample itself. A part with a
   `margin_px` (messages, the header's band, the message box, the field, the chips, the chat card,
   each control) moves with a drag in any direction, once the press has moved a few pixels. The

@@ -17,7 +17,7 @@ import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createRichTextEditor } from '../rich-text-editor/rich-text-editor.js';
 import { icon } from '../icon/icon.js';
 import { ADDRESSES } from './web-address.js';
-import { createSwitch, createSelect, createTextField, createStepper, createChoiceCards } from '../config-controls/config-controls.js';
+import { createSwitch, createSelect, createTextArea, createTextField, createStepper, createChoiceCards } from '../config-controls/config-controls.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
@@ -28,8 +28,8 @@ const node = (tag, className = '', text = '') => {
 
 /** The bordered list a group of rows lives in (its dividers inset from the edges, config-rows.css);
  *  plain places the rows directly on the caller's stage. */
-export function createConfigList(host, {label = '', plain = false} = {}) {
-  const list = node('div', plain ? 'cfr-stage' : 'list cfr-list');
+export function createConfigList(host, {label = '', plain = false, beside = false} = {}) {
+  const list = node('div', (plain ? 'cfr-stage' : 'list cfr-list') + (beside ? ' cfr-beside' : ''));
   if (label) list.setAttribute('aria-label', label);
   host.append(list);
   return list;
@@ -63,6 +63,94 @@ export function createBriefRow(list, {title, hint, field = null, className = ''}
   row.classList.add('cfr-brief', ...className.split(' ').filter(Boolean));
   if (field) control.append(field);
   return {row, control, name: row.querySelector('.list-title'), hint: row.querySelector('.list-hint')};
+}
+
+/** A group of rows that opens in place: its title, `count` after it and an arrow. `lead` is an element before the title,
+ *  such as a picture. `fill(stage)` draws the rows when it first opens. Returns the <details> and its stage. */
+export function createConfigGroup(host, {title, count, lead = null, open = false, fill} = {}) {
+  const group = node('details', 'cfr-group'), head = node('summary', 'cfr-group-head'), stage = node('div', 'cfr-stage');
+  if (lead) head.append(lead);
+  head.append(node('span', 'cfr-group-title', title));
+  if (count !== undefined) head.append(node('span', 'cfr-group-count', String(count)));
+  head.insertAdjacentHTML('beforeend', icon('chevron', 16));
+  group.append(head, stage);
+  let drawn = false;
+  const draw = () => { if (group.open && !drawn) { drawn = true; fill?.(stage); } };
+  group.open = open;
+  draw();
+  group.addEventListener('toggle', draw);
+  host?.append(group);
+  return {group, head, stage};
+}
+
+/** A small heading between the rows of one list. */
+export function createRowHeading(list, title) {
+  const heading = node('div', 'cfr-heading', title);
+  list?.append(heading);
+  return heading;
+}
+
+/** A setting that can have a value of its own for some of several layouts (or levels, or themes): its title, then a line
+ *  for each value. `changed` marks the title; `note` stands at its right where nothing can be ticked.
+ *  addValue({label, ticks, controls, wide, app, onReset}) adds one: `label` says whose value it is, where there are
+ *  several; `ticks` (createTicks) choose where it counts; `controls` are its fields, `wide` ones the whole width.
+ *  A value of this agent's own gets a button back to the app's (`onReset`); another shows "App" (`app`, its hover text). */
+export function createValuesRow(list, {title, changed = false, note = ''} = {}) {
+  const row = node('div', 'list-row cfr-row cfr-no-hover cfr-values');
+  const head = node('div', 'cfr-values-head'), name = node('div', 'list-title', title);
+  if (changed) name.append(Object.assign(node('span', 'cfr-changed'), {title: 'Changed for this agent'}));
+  head.append(name);
+  if (note) head.append(node('span', 'cfr-note', note));
+  row.append(head);
+  list?.append(row);
+  return {row, addValue({label = '', ticks = null, controls = [], wide = false, app = '', onReset = null}) {
+    const value = node('div', 'cfr-value' + (wide ? ' is-wide' : ''));
+    if (label) {
+      const line = node('div', 'cfr-values-head');
+      line.append(node('span', 'cfr-value-label', label));
+      if (ticks) line.append(ticks);
+      value.append(line);
+    } else if (ticks) head.append(ticks);
+    const line = node('div', 'cfr-value-line'), fields = node('div', 'cfr-fields');
+    if (onReset) {
+      const reset = node('button', 'btn btn-icon btn-quiet cfr-reset');
+      reset.type = 'button';
+      reset.innerHTML = icon('undo', 15);
+      reset.title = 'Use the app’s value';
+      reset.setAttribute('aria-label', 'Use the app’s value for ' + title);
+      reset.addEventListener('click', event => { requestTouchVibration(event); onReset(); });
+      line.append(reset);
+    } else if (app) line.append(Object.assign(node('span', 'cfr-app', 'App'), {title: app}));
+    fields.append(...controls);
+    line.append(fields);
+    value.append(line);
+    row.append(value);
+    return value;
+  }};
+}
+
+/** A thing in an order, such as a button in a bar: its name, arrows to move it (`earlier` and `later` are {label,
+ *  onPress, disabled}; a list that can't be reordered leaves them out) and its actions ({label, words, onPress,
+ *  disabled, hint}; `label` is the button's, `words` what it is called aloud). `buttons` are the actions' own. */
+export function createOrderRow(list, {title, earlier = null, later = null, actions = []} = {}) {
+  const row = node('div', 'list-row cfr-row cfr-no-hover cfr-order'), bar = node('div', 'cfr-order-actions');
+  const make = ({label, words = label, onPress, disabled = false, hint = ''}, className, glyph = '') => {
+    const button = node('button', 'btn btn-quiet ' + className, glyph ? '' : label);
+    button.type = 'button';
+    if (glyph) button.innerHTML = icon(glyph, 16);
+    button.disabled = disabled;
+    button.setAttribute('aria-label', words);
+    if (hint) button.title = hint;
+    button.addEventListener('click', event => { requestTouchVibration(event); onPress(event); });
+    bar.append(button);
+    return button;
+  };
+  row.append(node('div', 'list-title', title), bar);
+  if (earlier) make(earlier, 'btn-icon', 'chevron-left');
+  if (later) make(later, 'btn-icon', 'chevron');
+  const buttons = actions.map(action => make(action, 'btn-sm'));
+  list?.append(row);
+  return {row, buttons};
 }
 
 /* One save path for every row. Returns commit(value, previous, revert). */
@@ -241,67 +329,66 @@ export function createChoiceRow(list, {title, hint, tip, hover = true, options =
     setValue: next => { cards.setValue(next); current = next; }, setDisabled: cards.setDisabled};
 }
 
-/** A long text row: the shared Markdown editor under the title. Saves 900 ms after typing stops. */
-export function createLongTextRow(list, {title, hint, tip, hover = true, value = '', placeholder, defaultText = '', maxLength,
+/** A long text row: a plain field of several lines under the title. Saves 900 ms after typing stops. `defaultText` is
+ *  what applies while it is empty, shown in grey; setDefaultText(text) changes it. */
+export function createLongTextRow(list, {title, hint, tip, hover = true, value = '', placeholder, defaultText = '', maxLength, bytes,
   minHeight = 120, maxHeight = 340, disabled = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
   let saved = value;
   let timer = null;
   const commit = saver({key, form, onSave, control, error, draft});
-  const editor = createRichTextEditor({value, label: title, placeholder, defaultText, maxLength, minHeight, maxHeight, disabled,
-    onChange: next => {
-      const text = next.replace(/\n$/, '');
+  const area = createTextArea({value, label: title, placeholder, defaultText, maxLength, bytes, minHeight, maxHeight, disabled,
+    onInput: text => {
       if (form && key) { form.set(key, text); return; }
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (text === saved) return;
         const previous = saved;
         saved = text;
-        commit(text, previous, prior => { editor.setValue(prior); saved = prior; });
+        commit(text, previous, prior => { area.setValue(prior); saved = prior; });
       }, 900);
     }});
   if (form && key) form.set(key, value, true);
-  control.append(editor.element);
-  return {row, control: editor.element, editor, getValue: editor.getValue,
-    setValue: next => { editor.setValue(next); saved = next; }, setDisabled: editor.setDisabled};
+  control.append(area.element);
+  return {row, control: area.input, getValue: area.getValue, setDefaultText: area.setDefaultText,
+    setValue: next => { area.setValue(next); saved = next; }, setDisabled: area.setDisabled};
 }
 
-/** A row of web addresses: a field for each with a button that takes it away, and one empty field for the
- *  next, which appears as soon as the last one is filled.
- *  A typed address is completed when its field is left (web-address.js): "google.com" becomes
- *  "https://www.google.com". `kind` is 'website', 'page' or 'site' (ADDRESSES). The value is one text, as
- *  saved: an address per line, without the fields that hold none; those say so and keep their text.
- *  `control` is aria-invalid while there is such a field; onInvalid() runs when that changes. */
-export function createAddressRow(list, {title, hint, tip, hover = false, value = '', kind = 'website', placeholder = 'Enter url', disabled = false,
-  onInvalid, key, form, onSave, draft} = {}) {
+/* A row of fields for a list of short texts: one for each, with a button that takes it away, and one empty field for
+   the next, which appears as soon as the last one is filled, until there are `max`. `split(value)` and `join(texts)`
+   turn the saved value into texts and back. `as` is how one text is handled: show(text) as it is shown,
+   complete(typed) as it should read once its field is left, save(shown) as it is saved ('' for one that can't be),
+   problem(typed) what to say then. */
+function fieldsRow(list, {title, hint, tip, hover, value, placeholder, disabled, each, remove, inputMode = 'text', maxLength, max = Infinity,
+  split, join, as, unique = false, pasted = split, onInvalid, key, form, onSave, draft}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
   const commit = saver({key, form, onSave, control, error, draft});
-  const as = ADDRESSES[kind];
-  const split = text => String(text ?? '').split(as.between).filter(Boolean);
-  const group = node('div', 'cfr-addresses');
+  const once = texts => (unique ? [...new Set(texts)] : texts);
+  const alike = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const group = node('div', 'cfr-fieldlist');
   group.setAttribute('role', 'group');
   group.setAttribute('aria-label', title);
   let saved = value, given = value, off = disabled, timer = null;
-  const fields = () => [...group.querySelectorAll('.cfr-address > input')];
-  // An address nobody touched is saved as it was, whatever it is shown as.
+  const fields = () => [...group.querySelectorAll('.cfr-fieldlist-item > input')];
+  // A text nobody touched is saved as it was, whatever it is shown as.
   const read = input => (input.value === input.dataset.shown ? input.dataset.saved : (shown => shown && as.save(shown))(as.complete(input.value)));
   const wrong = input => Boolean(input.value.trim()) && !read(input);
   const getValue = () => {
-    const all = [...new Set(fields().map(read).filter(Boolean))];
-    // The same addresses are the same text, however the saved one was written.
-    return [saved, given].find(text => JSON.stringify([...new Set(split(text))]) === JSON.stringify(all)) ?? all.join('\n');
+    const all = once(fields().map(read).filter(Boolean));
+    // The same texts are the same value, however the saved one was written.
+    return [saved, given].find(one => alike(once(split(one)), all)) ?? join(all);
   };
   const check = () => {
     const bad = fields().filter(wrong), before = group.hasAttribute('aria-invalid');
     for (const input of fields()) if (bad.includes(input)) input.setAttribute('aria-invalid', 'true'); else input.removeAttribute('aria-invalid');
     if (bad.length) group.setAttribute('aria-invalid', 'true'); else group.removeAttribute('aria-invalid');
-    error.textContent = bad.length ? `“${bad[0].value.trim()}” is not a web address, so it isn’t saved.` : '';
+    error.textContent = bad.length ? as.problem(bad[0].value.trim()) : '';
     if (before !== bad.length > 0) onInvalid?.();
   };
   const send = () => {
     clearTimeout(timer);
     const next = getValue();
-    if (next === saved && !form) return;
+    if (alike(next, saved) && !form) return;
     const previous = saved;
     saved = next;
     void commit(next, previous, setValue).then(() => { if (fields().some(wrong)) check(); });
@@ -313,29 +400,36 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
     check();
   };
   function add(text = '', after = null) {
-    const item = node('div', 'cfr-address'), input = node('input', 'ac-input'), away = node('button', 'btn btn-icon btn-quiet');
-    Object.assign(input, {type: 'text', inputMode: 'url', autocomplete: 'off', autocapitalize: 'off', spellcheck: false, placeholder, disabled: off,
-      value: text && as.show(text)});
+    const item = node('div', 'cfr-fieldlist-item'), input = node('input', 'ac-input'), away = node('button', 'btn btn-icon btn-quiet');
+    Object.assign(input, {type: 'text', inputMode, autocomplete: 'off', placeholder, disabled: off, value: text && as.show(text)});
+    if (inputMode === 'url') Object.assign(input, {autocapitalize: 'off', spellcheck: false});
+    if (maxLength) input.maxLength = maxLength;
     Object.assign(input.dataset, {saved: text, shown: input.value});
-    input.setAttribute('aria-label', title + ' address');
+    input.setAttribute('aria-label', each);
     input.addEventListener('input', () => { room(input); clearTimeout(timer); timer = setTimeout(send, 700); });
     input.addEventListener('blur', () => leave(input));
     input.addEventListener('keydown', event => { if (event.key === 'Enter') { event.preventDefault(); next(); } });
-    // Several pasted at once each get a field.
+    // Several pasted at once each get a field, as far as there is room.
     input.addEventListener('paste', event => {
-      const [first, ...rest] = split(event.clipboardData?.getData('text'));
+      const [first, ...rest] = pasted(event.clipboardData?.getData('text') || '').map(one => (maxLength ? one.slice(0, maxLength) : one));
       if (!rest.length || input.value.trim()) return;
       event.preventDefault();
       input.value = first;
       let last = item;
-      for (const one of rest) { last = add('', last); last.firstChild.value = one; leave(last.firstChild); }
+      for (const one of rest) {
+        if (fields().filter(field => field.value.trim()).length >= max) break;
+        const spare = fields().length >= max ? fields().find(field => !field.value.trim()) : null;
+        last = spare ? spare.parentElement : add('', last);
+        last.firstChild.value = one;
+        leave(last.firstChild);
+      }
       room(input);
       leave(input);
     });
     away.type = 'button';
     away.innerHTML = icon('close', 15);
     away.title = 'Remove';
-    away.setAttribute('aria-label', 'Remove this address');
+    away.setAttribute('aria-label', remove);
     away.disabled = off;
     away.addEventListener('click', event => {
       requestTouchVibration(event);
@@ -351,15 +445,15 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
     return item;
   }
   const empty = () => fields().filter(input => !input.value.trim());
-  // Always one empty field: a new one under the last when all are filled, and no second one when `here` is emptied.
+  // Always one empty field, while there is room: a new one under the last when all are filled, and no second one when `here` is emptied.
   function room(here = null) {
     const free = empty();
-    if (!free.length) add();
+    if (!free.length) { if (fields().length < max) add(); }
     else for (const input of free) if (free.includes(here) ? input !== here : input !== free.at(-1)) input.parentElement.remove();
   }
   const next = () => empty()[0]?.focus();
-  function setValue(text) {
-    saved = given = text ?? '';
+  function setValue(now) {
+    saved = given = now;
     group.replaceChildren();
     for (const one of split(saved)) add(one);
     room();
@@ -369,7 +463,30 @@ export function createAddressRow(list, {title, hint, tip, hover = false, value =
   setValue(value);
   if (form && key) form.set(key, value, true);
   return {row, control: group, getValue, setValue,
-    setDisabled: next => { off = !!next; for (const part of control.querySelectorAll('input, button')) part.disabled = off; }};
+    setDisabled: to => { off = !!to; for (const part of control.querySelectorAll('input, button')) part.disabled = off; }};
+}
+
+/** A row for a list of short texts, such as starter questions: a field for each with a button that takes it away, and
+ *  an empty one for the next, which appears once the last is filled, until there are `max`. The value is an array of
+ *  texts, trimmed, without the empty ones. `each` names one of them aloud ("Starter question"). */
+export function createListRow(list, {title, hint, tip, hover = false, value = [], placeholder = 'Add another', each = title, max, maxLength,
+  disabled = false, key, form, onSave, draft} = {}) {
+  const tidy = text => String(text ?? '').replace(/\s+/g, ' ').trim();
+  return fieldsRow(list, {title, hint, tip, hover, value, placeholder, disabled, each, remove: 'Remove this one', max, maxLength,
+    split: texts => (texts || []).map(tidy).filter(Boolean), join: texts => texts, pasted: text => text.split(/\n/).map(tidy).filter(Boolean),
+    as: {show: text => text, complete: tidy, save: text => text, problem: () => ''}, key, form, onSave, draft});
+}
+
+/** A row of web addresses, in fields as createListRow's. A typed address is completed when its field is left
+ *  (web-address.js): "google.com" becomes "https://www.google.com". `kind` is 'website', 'page' or 'site' (ADDRESSES).
+ *  The value is one text, as saved: an address per line, without the fields that hold none; those say so and keep
+ *  their text. `control` is aria-invalid while there is such a field; onInvalid() runs when that changes. */
+export function createAddressRow(list, {title, hint, tip, hover = false, value = '', kind = 'website', placeholder = 'Enter url', disabled = false,
+  onInvalid, key, form, onSave, draft} = {}) {
+  const {between, show, complete, save} = ADDRESSES[kind];
+  return fieldsRow(list, {title, hint, tip, hover, value: value ?? '', placeholder, disabled, each: title + ' address', remove: 'Remove this address', inputMode: 'url', unique: true,
+    split: text => String(text ?? '').split(between).filter(Boolean), join: all => all.join('\n'),
+    as: {show, complete, save, problem: typed => `“${typed}” is not a web address, so it isn’t saved.`}, onInvalid, key, form, onSave, draft});
 }
 
 /** A read-only text row (skills, prompt slots): the shared editor without its toolbar. */

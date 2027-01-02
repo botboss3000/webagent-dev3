@@ -441,27 +441,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "rounded",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#d9622b",
-                "light": "#d9622b"
-              },
-              "ink": {
-                "dark": "#1f3a2c",
-                "light": "#1f3a2c"
-              },
-              "radius_px": 8,
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Gear, rentals and trail questions"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -551,6 +530,23 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "rounded",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#d9622b",
+                "light": "#d9622b"
+              },
+              "ink": {
+                "dark": "#1f3a2c",
+                "light": "#1f3a2c"
+              },
+              "radius_px": 8,
+              "style": "flat"
+            }
           }
         },
         "divider": {
@@ -567,10 +563,7 @@
         "rows": [
           {
             "center": [],
-            "left": [
-              "agent-avatar",
-              "agent-name"
-            ],
+            "left": [],
             "right": [
               "session-title"
             ]
@@ -605,9 +598,7 @@
           {
             "center": [],
             "left": [
-              "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "sidebar"
             ],
             "right": [
               "session-title"
@@ -635,9 +626,7 @@
           {
             "center": [],
             "left": [
-              "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "window-grip"
             ],
             "right": [
               "session-button",

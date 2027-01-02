@@ -2,6 +2,7 @@
 // websites (who may use it, and new guests a day, are on Members & Access); the code to add, the
 // layout and size (widget-layout.js) and the page triggers (docs/widget-triggers.md) show while it is
 // on. Every card's edits wait for the page's save pill, which saves them all.
+import {createTextArea} from '../../../components/config-controls/config-controls.js';
 import {createAddressRow, createSelectRow, createToggleRow} from '../../../components/config-rows/config-rows.js';
 import {copyText} from '../../../components/models/clipboard.js';
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
@@ -15,18 +16,18 @@ const node = (tag, className = '', text = '') => Object.assign(document.createEl
 const lines = value => (Array.isArray(value) ? value : String(value || '').split(/\s+/)).filter(Boolean).join('\n');
 
 /** A text area row in a config list, for the shared row draft (createRowDraft). */
-export function createAreaRow(list, {title, hint, value = '', rows = 4, placeholder = '', code = false, onSave}) {
+export function createAreaRow(list, {title, hint, value = '', minHeight = 76, placeholder = '', code = false, onSave}) {
   const row = node('div', 'list-row cfr-row cfr-stacked cfr-no-hover');
   const text = node('div', 'list-text cfr-label');
   const field = node('div', 'cfr-field');
-  const area = Object.assign(document.createElement('textarea'), {className: 'ac-input embed-area' + (code ? ' is-code' : ''), rows, placeholder, value, spellcheck: false});
-  area.setAttribute('aria-label', title);
-  area.addEventListener('input', () => { onSave(area.value); });
+  const area = createTextArea({label: title, value, placeholder, minHeight, onInput: onSave});
+  area.input.spellcheck = false;
+  area.input.classList.toggle('embed-code', code);
   text.append(node('div', 'list-title', title), node('div', 'list-hint', hint));
-  field.append(area);
+  field.append(area.element);
   row.append(text, field);
   list.append(row);
-  return {row, control: area, getValue: () => area.value, setValue: next => { area.value = next; }};
+  return {row, control: area.input, getValue: area.getValue, setValue: area.setValue};
 }
 
 /** What the server would refuse in the return pages: each on an allowed website, one for each, without #. */
@@ -125,7 +126,7 @@ export async function renderEmbedding(host, request, {agentId}) {
   if (!host.isConnected) return;
   const values = () => ({rules: JSON.stringify(triggers.rules, null, 2)});
   const rules = createRowDraft(values(), changed);
-  rules.add(createAreaRow, events.list, 'rules', {title: 'Rules', hint: 'A JSON list.', rows: 8, code: true});
+  rules.add(createAreaRow, events.list, 'rules', {title: 'Rules', hint: 'A JSON list.', minHeight: 160, code: true});
   const parsed = () => {
     try { const list = JSON.parse(rules.now.rules); return Array.isArray(list) ? list : null; }
     catch { return null; }

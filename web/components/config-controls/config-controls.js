@@ -1,7 +1,7 @@
 'use strict';
 
-// Shared form controls: the switch, dropdown, text field, number stepper and choice
-// cards every page uses. One file so they share one look and one behaviour; their
+// Shared form controls: the switch, dropdown, text field, number stepper, slider, segments, chips,
+// ticks and choice cards every page uses. One file so they share one look and one behaviour; their
 // styles are in controls.css beside this file (loaded by index.html for every page).
 //
 // A control only draws itself and reports changes through onChange. Saving, rows,
@@ -11,6 +11,7 @@
 
 import { joinList } from '../select-list/select-list.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
+import { createRollingNumber } from '../rolling-number/rolling-number.js';
 import { groupTyped, numberText, textNumber } from './number-text.js';
 
 const ARROW = d => '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
@@ -85,6 +86,89 @@ export function createTextField({label = '', value = '', placeholder = '', maxLe
   input.addEventListener('blur', () => onChange?.(input.value));
   return {element: input, input, getValue: () => input.value,
     setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; }};
+}
+
+let counted = 0; // names each count in words, which its field points to
+
+/** A field of several lines, plain text. It is `minHeight` tall, grows with its text to `maxHeight` and then scrolls.
+ *  `defaultText` is what applies while it is empty: it stands there in grey, whole. How many characters it holds, of
+ *  `maxLength` when it has a limit, rolls along at its bottom right. `bytes`: the server counts that limit in bytes, where a
+ *  letter with an accent or an emoji takes more than one; so does the count. onInput(value) on every keystroke. */
+export function createTextArea({label = '', value = '', placeholder = '', defaultText = '', maxLength, bytes = false, minHeight = 60, maxHeight = 340,
+  disabled = false, onInput} = {}) {
+  const element = node('div', 'ctl-area'), text = node('div', 'ctl-area-text'), input = node('textarea', 'ac-input');
+  const standIn = node('div', 'ctl-area-default'), count = node('div', 'ctl-area-count'), said = node('span');
+  const size = () => (bytes ? new TextEncoder().encode(input.value).length : input.value.length);
+  const number = createRollingNumber({value: bytes ? new TextEncoder().encode(value).length : value.length}), limit = maxLength ? maxLength.toLocaleString('en-US') : '';
+  element.style.setProperty('--area-min', minHeight + 'px');
+  element.style.setProperty('--area-max', maxHeight + 'px');
+  input.value = value;
+  input.placeholder = placeholder;
+  input.disabled = disabled;
+  if (maxLength) input.maxLength = maxLength;
+  if (label) input.setAttribute('aria-label', label);
+  standIn.setAttribute('aria-hidden', 'true');
+  count.append(number.element, ...(limit ? [node('span', '', '/ ' + limit)] : []));
+  count.setAttribute('aria-hidden', 'true');
+  // A screen reader hears the count on entering the field, not at each keystroke.
+  said.hidden = true;
+  said.id = 'ctl-area-said-' + (counted += 1);
+  input.setAttribute('aria-describedby', said.id);
+  text.append(input, standIn);
+  element.append(text, count, said);
+  // The box around the text is the field too: a press beside the text goes to it.
+  element.addEventListener('mousedown', event => { if (event.target === input) return; event.preventDefault(); if (!grip.contains(event.target)) input.focus(); });
+  // The browser's own resize corner belongs to the text, so it would stand above the count. This one is the box's: a drag
+  // sets the height of the text, between its least and its most, and from then on it keeps that height.
+  const grip = node('div', 'ctl-area-grip');
+  grip.innerHTML = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1.5 10.5l9-9M6.5 10.5l4-4"/></svg>';
+  grip.setAttribute('aria-hidden', 'true');
+  element.append(grip);
+  let drag = null;
+  grip.addEventListener('pointerdown', event => {
+    if (event.button > 0 || drag) return;
+    event.preventDefault();
+    grip.setPointerCapture(event.pointerId);
+    drag = {id: event.pointerId, y: event.clientY, from: text.getBoundingClientRect().height};
+  });
+  grip.addEventListener('pointermove', event => {
+    if (event.pointerId !== drag?.id) return;
+    const height = Math.round(Math.min(maxHeight, Math.max(minHeight, drag.from + event.clientY - drag.y)));
+    if (!element.classList.contains('is-sized') && height === Math.round(drag.from)) return;
+    element.classList.add('is-sized');
+    input.style.height = '';
+    text.style.height = height + 'px';
+  });
+  for (const end of ['pointerup', 'pointercancel', 'lostpointercapture']) grip.addEventListener(end, event => { if (event.pointerId === drag?.id) drag = null; });
+  grip.addEventListener('click', event => event.preventDefault()); // in a label, it would put the cursor in the text
+  // A pull on the corner is not a pull on the page (refresh.js, rubber-band.js).
+  grip.addEventListener('touchstart', event => event.stopPropagation(), {passive: true});
+  // Where the browser can't size a field to its text, it grows here.
+  const grow = () => {
+    if (element.classList.contains('is-sized') || globalThis.CSS?.supports?.('field-sizing', 'content')) return;
+    input.style.height = 'auto';
+    if (input.scrollHeight) input.style.height = input.scrollHeight + 2 + 'px';
+  };
+  const paint = () => {
+    const shown = !input.value && !!standIn.textContent;
+    element.classList.toggle('is-default', shown);
+    standIn.hidden = !shown;
+    number.setValue(size());
+    count.classList.toggle('is-over', !!maxLength && number.getValue() > maxLength);
+    grow();
+    said.textContent = number.getValue().toLocaleString('en-US') + (limit ? ' of ' + limit : '') + ' characters';
+  };
+  const setDefaultText = next => {
+    standIn.textContent = next || '';
+    input.placeholder = next ? '' : placeholder;
+    if (next) input.setAttribute('aria-placeholder', next); else input.removeAttribute('aria-placeholder');
+    paint();
+  };
+  input.addEventListener('input', () => { paint(); onInput?.(input.value); });
+  setDefaultText(defaultText);
+  requestAnimationFrame(grow); // it has no height before it is on the page
+  return {element, input, getValue: () => input.value, setValue: next => { input.value = next ?? ''; paint(); }, setDefaultText,
+    setDisabled: off => { input.disabled = !!off; }};
 }
 
 /** A state field: a dropdown's box naming a state in its colour. `show(words, tone)`, with tone 'off' (grey),
@@ -227,4 +311,82 @@ export function createChoiceCards({label = '', options = [], value = '', disable
   const setValue = next => { for (const input of inputs) input.checked = input.value === next; current = next; };
   return {element, input: inputs[0] || null, getValue: () => current, setValue,
     setDisabled: off => { for (const input of inputs) input.disabled = !!off; }};
+}
+
+/** A slider with its number in a small field beside it; `unit` is drawn in the field. A value that is not a
+ *  number shows as "not set" (a faint slider, an empty field). onInput(number) at each step while it slides;
+ *  onChange(number) when it is let go or the field is left, with undefined for an emptied field. */
+export function createSlider({label = '', value, min = 0, max = 100, step = 1, unit = '', disabled = false, onInput, onChange} = {}) {
+  const element = node('span', 'ctl-slider'), range = node('input', 'ctl-range'), box = node('span', 'ctl-slider-value');
+  const input = node('input', 'ac-input ac-input-sm');
+  Object.assign(range, {type: 'range', min, max, step, disabled});
+  Object.assign(input, {type: 'number', min, max, step, placeholder: '–', disabled});
+  if (label) { range.setAttribute('aria-label', label); input.setAttribute('aria-label', label + ' value'); }
+  box.append(input);
+  if (unit) {
+    box.append(node('span', 'ctl-slider-unit', unit));
+    box.style.setProperty('--ctl-unit-ch', String([...unit].length));
+  }
+  element.append(range, box);
+  const is = next => typeof next === 'number' && Number.isFinite(next);
+  let current;
+  const paint = () => {
+    element.classList.toggle('is-unset', !is(current));
+    range.style.setProperty('--ctl-filled', (is(current) && max > min ? Math.min(1, Math.max(0, (current - min) / (max - min))) : 0) * 100 + '%');
+  };
+  const setValue = next => {
+    current = is(next) ? next : undefined;
+    range.value = current ?? min;
+    input.value = current ?? '';
+    paint();
+  };
+  range.addEventListener('input', () => { current = Number(range.value); input.value = range.value; paint(); onInput?.(current); });
+  range.addEventListener('change', () => { setValue(Number(range.value)); onChange?.(current); });
+  input.addEventListener('change', () => {
+    setValue(input.value === '' ? undefined : Math.min(max, Math.max(min, Number(input.value))));
+    onChange?.(current);
+  });
+  setValue(value);
+  return {element, input, range, getValue: () => current, setValue,
+    setDisabled: off => { range.disabled = input.disabled = !!off; }};
+}
+
+/** A chip: one of a row of words to press. With `picked` true or false it is one choice of several (put the row in
+ *  a role="radiogroup"); without, it does something, such as adding what it names. */
+export function createChip({label = '', hint = '', picked, disabled = false, onPress} = {}) {
+  const element = node('button', 'ctl-chip', label);
+  element.type = 'button';
+  element.disabled = disabled;
+  if (hint) element.title = hint;
+  const setPicked = next => { element.setAttribute('role', 'radio'); element.setAttribute('aria-checked', String(!!next)); };
+  if (picked !== undefined) setPicked(picked);
+  element.addEventListener('click', event => { requestTouchVibration(event); onPress?.(event); });
+  return {element, input: element, setPicked, setDisabled: off => { element.disabled = !!off; }};
+}
+
+/** A few small boxes to tick, in columns of one width so that rows of them line up under a heading (createTickHead).
+ *  options are {value, label, hint, checked, disabled}; onChange(value, checked). `inputs` maps each value to its box. */
+export function createTicks({label = '', options = [], onChange} = {}) {
+  const element = node('span', 'ctl-ticks'), inputs = new Map();
+  element.setAttribute('role', 'group');
+  if (label) element.setAttribute('aria-label', label);
+  for (const option of options) {
+    const box = node('label', 'ctl-tick'), input = node('input');
+    Object.assign(input, {type: 'checkbox', checked: !!option.checked, disabled: !!option.disabled});
+    input.setAttribute('aria-label', option.label);
+    if (option.hint) box.title = option.hint;
+    input.addEventListener('click', event => requestTouchVibration(event));
+    input.addEventListener('change', () => onChange?.(option.value, input.checked));
+    box.append(input);
+    inputs.set(option.value, input);
+    element.append(box);
+  }
+  return {element, inputs};
+}
+
+/** The heading over columns of ticks: options are {label, short}. */
+export function createTickHead(options = []) {
+  const element = node('span', 'ctl-ticks ctl-ticks-head');
+  for (const {label, short} of options) element.append(Object.assign(node('span', '', short), {title: label}));
+  return element;
 }

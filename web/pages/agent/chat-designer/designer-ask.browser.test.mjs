@@ -162,6 +162,7 @@ try{
    // Opened to the top, the options leave the message box in view above them.
    await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='tall','the options at their tallest');
    await until(async()=>(await page.locator('.cd-composer').boundingBox()).y>=0,'the message box in view above them');
+   await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='folded','the options closed again');
    await pop.locator('.cd-grip').click();await until(async()=>await pop.getAttribute('data-snap')==='low','the options low again');
   }
 

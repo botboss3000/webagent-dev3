@@ -6,7 +6,7 @@
 // one control each. A control has one place in its group, or is in the warehouse. Who has a control
 // is the `controls` document's lowest level (docs/web-chat-config.md, Controls per member level).
 
-import {getAt, layOver, setAt} from '../../../components/appearance/appearance-model.js';
+import {draftEffective, getAt, layOver, setAt} from '../../../components/appearance/appearance-model.js';
 import {HEADER_KEPT, PROFILES, STAGES, cellPath, layoutCells, layoutLayer, keepOwn, writeLayout} from './designer-model.js';
 
 const STAGE_IDS = STAGES.map(([id]) => id);
@@ -27,9 +27,12 @@ const LISTS = [
 const MORE_ONLY = new Set(['context', 'cost', 'model', 'message_id', 'refresh', 'report']);
 /** Chat controls no list lays out as a Chat options row, and rows with no button. */
 const NO_ROW = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options', 'sidebar', 'session-title', 'session-button',
-  'agent-name', 'agent-avatar', 'new-session', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
+  'agent-details', 'agent-name', 'agent-avatar', 'new-session', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
 const NO_BUTTON = new Set(['context-summary', 'chat-configurator', 'details']);
-const HEADER_ONLY = new Set(['sidebar', 'session-title', 'session-button', 'agent-name', 'agent-avatar', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
+const HEADER_ONLY = new Set(['sidebar', 'session-title', 'session-button', 'agent-details', 'agent-name', 'agent-avatar', 'window-grip', 'window-minimize', 'window-close', 'window-dock', ...HEADER_KEPT]);
+/** The agent's details as two controls, from before `agent-details` held them in one. A header saved with them keeps
+ *  them until one is taken out; they are never offered again, and adding the one control takes them out. */
+export const OLD_DETAILS = ['agent-avatar', 'agent-name'];
 const COMPOSER_ONLY = new Set(['input', 'send', 'stop', 'mic', 'run-activity', 'progress', 'chat-options']);
 /** Controls that must stay placed: without them the chat, or the way between chats, is gone. */
 const KEPT = new Set(['input', 'send', 'stop', 'run-activity', ...HEADER_KEPT]);
@@ -85,13 +88,14 @@ export function removable(all, id, group, view) {
 /** What the group has that no place holds, in the catalogue's order. */
 export function warehouse(all, catalogue, group) {
   const used = new Set(all.filter(place => place.group === group).flatMap(place => place.ids));
-  return Object.keys(catalogue.controls?.[group] || {}).filter(id => id !== 'progress' && !used.has(id));
+  return Object.keys(catalogue.controls?.[group] || {}).filter(id => id !== 'progress' && !OLD_DETAILS.includes(id) && !used.has(id));
 }
 
 /** Puts `id` in place `to` at `index` (else last), out of any other place of its group; `to` null is
  *  the warehouse. A control that leaves the message box leaves its three stages, and one that enters
  *  it enters each stage's same place. `only` writes to the viewed layout alone. Returns false when the place is full or can't hold it. */
 export function move(draft, state, {view, stage, only = false}, id, group, to, index = -1) {
+  if (to && group === 'chat' && id === 'agent-details') for (const old of OLD_DETAILS) move(draft, state, {view, stage, only}, old, group, null);
   state = {...state, only};
   const all = places(state.effective, view, stage);
   const target = to && all.find(place => place.key === to);
@@ -145,6 +149,54 @@ function write(draft, {effective, inherited, only}, view, stage, place, ids) {
   setAt(draft, [place.component, layer, ...place.path], ids);
 }
 
+/** Whether one layout's header has control `id`. */
+export const inHeader = (effective, view, id) => places(effective, view, 'idle').some(place => place.area === 'header' && place.ids.includes(id));
+/** Puts the agent's details in the header of each layout of `views`, at the left after the button that opens or moves the
+ *  chat, or takes them out. `resolve()` gives the draft's values as they are after the layout before. */
+export function setDetails(draft, state, resolve, on, views = PROFILES) {
+  for (const view of views) {
+    const at = {view, stage: 'idle'}, now = {...state, effective: resolve()};
+    const has = id => inHeader(now.effective, view, id);
+    if (!on) { for (const id of ['agent-details', ...OLD_DETAILS]) if (has(id)) move(draft, {...state, effective: resolve()}, at, id, 'chat', null); continue; }
+    if (has('agent-details')) continue;
+    const left = places(now.effective, view, 'idle').find(place => place.key === 'header/bar:1:left');
+    move(draft, now, at, 'agent-details', 'chat', left.key, left.ids.filter(id => ['sidebar', 'window-grip'].includes(id)).length);
+  }
+}
+
+const isNone = value => value == null || (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 1 && value.$none === true);
+/** `overlay` with the avatar and name it places side by side as the one agent-details control, looking the same. An
+ *  overlay that places them apart, or styles them in a way the one control can't, comes back as it is. */
+export function joinDetails(overlay) {
+  const layers = ['common', ...PROFILES].filter(layer => overlay?.header?.[layer]);
+  const cells = layers.flatMap(layer => (Array.isArray(overlay.header[layer].rows) ? overlay.header[layer].rows : [])
+    .flatMap(row => ['left', 'center', 'right'].map(cell => row?.[cell]).filter(Array.isArray)));
+  const held = cells.filter(ids => ids.some(id => OLD_DETAILS.includes(id)));
+  const avatar = held.some(ids => ids.includes('agent-avatar'));
+  const same = held.length && held.every(ids => (avatar ? ids[ids.indexOf('agent-avatar') + 1] === 'agent-name' && ids.includes('agent-avatar') : true)
+    && ids.filter(id => OLD_DETAILS.includes(id)).length === (avatar ? 2 : 1));
+  const styled = layers.flatMap(layer => OLD_DETAILS.map(id => [id, overlay.header[layer].controls?.[id]])).filter(([, own]) => own);
+  const fits = styled.every(([id, own]) => Object.keys(own).every(key => (id === 'agent-name' ? ['subtitle', 'dot'] : ['corners', 'size_px', 'surface']).includes(key)));
+  if (!same || !fits || cells.some(ids => ids.includes('agent-details'))) return overlay;
+  const next = structuredClone(overlay);
+  let line = false;
+  for (const layer of layers) {
+    const at = next.header[layer];
+    for (const row of Array.isArray(at.rows) ? at.rows : []) for (const cell of ['left', 'center', 'right'])
+      if (Array.isArray(row?.[cell])) row[cell] = row[cell].flatMap(id => (id === 'agent-name' ? ['agent-details'] : id === 'agent-avatar' ? [] : [id]));
+    const {'agent-avatar': mark, 'agent-name': name, ...rest} = at.controls || {};
+    const own = {...(avatar ? mark : {}), ...name};
+    line ||= !isNone(own.subtitle);
+    if (own.dot === false) delete own.dot; // as with none
+    if (Object.keys(own).length) rest['agent-details'] = own;
+    if (at.controls) { at.controls = rest; if (!Object.keys(rest).length) delete at.controls; }
+  }
+  if (!avatar) setAt(next, ['header', 'common', 'controls', 'agent-details', 'avatar'], false);
+  // The name alone, or with a line of its own: the agent's description doesn't come in by itself.
+  if (!line) setAt(next, ['header', 'common', 'controls', 'agent-details', 'description'], false);
+  return next;
+}
+
 /** Moves the control one step in its place. */
 export function step(draft, state, at, id, group, delta) {
   const place = places(state.effective, at.view, at.stage).find(item => item.group === group && item.ids.includes(id));
@@ -158,9 +210,11 @@ export function step(draft, state, at, id, group, delta) {
 const ARRANGEMENT = [['header', ['rows']], ...STAGE_IDS.map(stage => ['composer', [stage]]), ['controls', ['controls', 'chat-options', 'items']],
   ['gutters', ['gutters']], ['sessions', ['menu']], ['sessions', ['swipe']], ['widget.launcher', ['launcher', 'corner_buttons']]];
 // What Identity → Website chat widget sets (widget-layout.js): the website chat's layout and size. A chat style, or going
-// back to the app's look, leaves it alone, like the arrangement.
-const WIDGET_LAYOUT = [['widget.layout', ['layout']], ['widget.layout', ['panel']],
+// back to the app's look, leaves it alone, like the arrangement. So are the session shelf's views, which a controls preset leaves too.
+const WIDGET_LAYOUT = [['sessions', ['views']], ['widget.layout', ['layout']], ['widget.layout', ['panel']],
   ...['width', 'width_unit', 'height', 'height_unit', 'resizable'].map(key => ['widget.window', ['window', key]])];
+/** What the agent's details show: which parts, and a line in place of the description. Theirs, not a style's look. */
+const DETAILS_SHOWN = ['avatar', 'name', 'description', 'subtitle'].map(key => ['header', ['controls', 'agent-details', key]]);
 const without = (overlay, places) => {
   const next = structuredClone(overlay || {});
   for (const [component, path] of places) for (const layer of ['common', ...PROFILES]) setAt(next, [component, layer, ...path], undefined);
@@ -178,7 +232,7 @@ const withPlaces = (overlay, from, places) => {
 /** `overlay` with the website chat's layout and size as `from` has them (none when `from` is empty). */
 export const withWidgetLayout = (overlay, from = {}) => withPlaces(overlay, from, WIDGET_LAYOUT);
 /** The overlay without where its controls sit and without the website chat's layout and size: what a chat style changes. */
-export const lookOnly = overlay => without(overlay, [...ARRANGEMENT, ...WIDGET_LAYOUT]);
+export const lookOnly = overlay => without(overlay, [...ARRANGEMENT, ...WIDGET_LAYOUT, ...DETAILS_SHOWN]);
 /** The overlay with the controls back where the app puts them, and everything else as it is. */
 export const dropArrangement = overlay => without(overlay, ARRANGEMENT);
 /** `overlay`'s look with the arrangement, layout and size `from` holds. */
@@ -188,12 +242,45 @@ const ARRANGED = [['header', 'composer', 'controls'], ['gutters'], ['sessions'],
   .map(names => ARRANGEMENT.filter(([component]) => names.includes(component)));
 const sorted = value => (value && typeof value === 'object' && !Array.isArray(value)
   ? Object.fromEntries(Object.keys(value).sort().map(key => [key, sorted(value[key])])) : value);
-/** A chat style picked for `from`: the whole style, with its own header and message-box layout. An arrangement the
- * agent made itself (one that none of `styles` has) stays, and so do the website chat's layout and size. */
-export function pickStyle(overlay, from, styles = []) {
-  let next = withWidgetLayout(overlay, from);
-  for (const places of ARRANGED) if (arrangedHere(from, styles, places)) next = withPlaces(next, from, places);
+// The header's rows as they compare: without the agent's details, which no style has, and without the buttons the app puts
+// back in the second row by itself.
+const bareRows = rows => [0, 1, 2].map(index => {
+  const {left = [], center = [], right = [], ...rest} = rows[index] || {}, rid = list => list.filter(id => id !== 'agent-details');
+  return {...rest, left: rid(left), center: rid(center), right: rid(right).filter(id => index !== 1 || !HEADER_KEPT.includes(id))};
+});
+/** The overlay for comparing its arrangement: with no rows of its own where they are then the app's. */
+const bare = (overlay, inherited) => {
+  const next = structuredClone(joinDetails(overlay) || {});
+  for (const layer of ['common', ...PROFILES]) {
+    const rows = next.header?.[layer]?.rows, app = inherited?.components?.header?.[layer]?.rows;
+    if (!Array.isArray(rows)) continue;
+    const mine = bareRows(rows);
+    setAt(next, ['header', layer, 'rows'], Array.isArray(app) && JSON.stringify(sorted(mine)) === JSON.stringify(sorted(bareRows(app))) ? undefined : mine);
+  }
   return next;
+};
+/** `next` with the agent's details in each header that `from` shows them in: no style brings them or takes them out. */
+export function keepDetails(next, from, inherited) {
+  const shown = PROFILES.filter(view => inHeader(draftEffective(inherited, from), view, 'agent-details'));
+  if (shown.length) setDetails(next, {inherited}, () => draftEffective(inherited, next), true, shown);
+  return next;
+}
+/** The overlay with no agent's details placed, to compare its header with a style's. */
+export const withoutDetails = overlay => {
+  const next = structuredClone(overlay || {});
+  for (const layer of ['common', ...PROFILES]) for (const row of next.header?.[layer]?.rows || [])
+    for (const cell of ['left', 'center', 'right']) if (row[cell]) row[cell] = row[cell].filter(id => id !== 'agent-details');
+  return next;
+};
+/** A chat style picked for `from`: the whole style, with its own header and message-box layout. An arrangement the
+ * agent made itself (one that none of `styles` has) stays, and so do the website chat's layout and size. So do the agent's
+ * details in the header: no style brings them or takes them out (`inherited`, the app's values, says where they go). */
+export function pickStyle(overlay, from, styles = [], inherited = null) {
+  from = joinDetails(from);
+  const [mine, looks] = [bare(from, inherited), styles.map(style => bare(style, inherited))];
+  let next = withWidgetLayout(overlay, from);
+  for (const places of ARRANGED) if (arrangedHere(mine, looks, places)) next = withPlaces(next, from, places);
+  return inherited ? keepDetails(withPlaces(next, from, DETAILS_SHOWN), from, inherited) : next;
 }
 const placedAs = (tree, places) => JSON.stringify(sorted(withPlaces({}, tree, places)));
 const arrangedHere = (from, styles, places) => {
@@ -201,7 +288,7 @@ const arrangedHere = (from, styles, places) => {
   return mine !== placedAs({}, places) && !styles.some(style => placedAs(style, places) === mine);
 };
 /** Whether the agent arranged any controls itself, in a way none of `styles` does. */
-export const ownArrangement = (from, styles = []) => ARRANGED.some(places => arrangedHere(from, styles, places));
+export const ownArrangement = (from, styles = []) => ARRANGED.some(places => arrangedHere(bare(from), styles.map(style => bare(style)), places));
 
 // ---------------------------------------------------------------- levels
 

@@ -73,7 +73,7 @@ function openSheet({ anchor, content, label, onClose }) {
   panel.setAttribute('aria-modal', 'true');
   if (label) panel.setAttribute('aria-label', label);
   const grip = document.createElement('div');
-  grip.className = 'chat-options-sheet-grip';
+  grip.className = 'shelf-grip';
   grip.innerHTML = '<span aria-hidden="true"></span>';
   const body = document.createElement('div');
   body.className = 'chat-options-sheet-body';

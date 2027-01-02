@@ -229,8 +229,8 @@ const PARTS = {
       const card = node('div', 'chat-surface');
       chat.append(card);
       const rows = {
-        corner: [{ left: ['window-grip', 'agent-avatar', 'agent-name'], center: [], right: ['new-session', 'window-minimize', 'window-close'] }],
-        full: [{ left: ['sidebar'], center: ['agent-name'], right: ['new-session'] }, { left: ['agent-avatar'], center: [], right: ['session-title'] }, { ...EMPTY, right: ['share', 'request-help', 'people'] }],
+        corner: [{ left: ['window-grip', 'agent-details'], center: [], right: ['new-session', 'window-minimize', 'window-close'] }],
+        full: [{ left: ['sidebar'], center: [], right: ['new-session'] }, { left: ['agent-details'], center: [], right: ['session-title'] }, { ...EMPTY, right: ['share', 'request-help', 'people'] }],
       }[values.rows];
       await drawHeader(card, docs, rows);
       introduce(chat, { unread: values.unread ? 3 : 0 });
@@ -312,6 +312,7 @@ const PARTS = {
   },
   sidebar: headerControl('sidebar'),
   'session-title': headerControl('session-title'),
+  'agent-details': headerControl('agent-details'),
   'agent-name': headerControl('agent-name'),
   'agent-avatar': headerControl('agent-avatar'),
   'new-session': headerControl('new-session'),

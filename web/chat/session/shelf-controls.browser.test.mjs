@@ -40,7 +40,7 @@ window.request = async (url, method = 'GET', body) => {
   throw Error('Unexpected route ' + url);
 };
 window.agents = async () => ({ agents: [{ id: 'shared_default', name: 'WebAgent', avatar_color: '#1D4ED8' }] });
-window.openIt = () => openShelf({
+window.openIt = (views = null) => openShelf({ views,
   agentId: 'shared_default', current: 'open', trigger: document.getElementById('trigger'),
   request: window.request, agents: window.agents,
   agentMeta: { name: 'WebAgent', avatar_color: '#1D4ED8' },
@@ -88,6 +88,20 @@ test('section-mode shelf rows follow the agent row controls for this person', as
       await page.waitForFunction(() => !document.querySelector('.chat-shelf'));
     };
     await page.evaluate(() => window.openIt());
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="open"]'));
+    // An agent that shows one view has no button for the other, whatever the person picked elsewhere.
+    await close();
+    await page.evaluate(() => { localStorage.setItem('v3:sessions-mode', 'section'); window.openIt({ first: 'section', shown: 'list' }); });
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="open"]'));
+    assert.deepEqual([await page.locator('.chat-shelf-mode').count(), await page.locator('.chat-shelf-section-head').count()], [0, 0]);
+    await close();
+    await page.evaluate(() => { localStorage.removeItem('v3:sessions-mode'); window.openIt({ first: 'list', shown: 'both' }); });
+    await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="open"]'));
+    assert.equal(await page.locator('.chat-shelf-section-head').count(), 0, 'it opens in the list');
+    await page.locator('.chat-shelf-mode').click();
+    assert.ok(await page.locator('.chat-shelf-section-head').count() > 0);
+    await close();
+    await page.evaluate(() => { localStorage.removeItem('v3:sessions-mode'); window.openIt(); });
     await page.waitForFunction(() => document.querySelector('.chat-shelf-swipe[data-id="open"]'));
     // A design that offers only Pin draws no section-mode marks, buttons or Settle item.
     assert.deepEqual(await labels('open'), []);

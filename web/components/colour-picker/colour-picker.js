@@ -6,11 +6,13 @@
 //
 //   createColourPicker({value, label, onInput})   // {element, setValue}: the picker to place yourself
 //   openColourPicker({anchor, value, label, onInput, onClose})   // the picker in a popover by anchor
+//   createColourField({value, label, onInput, onChange})   // {element, …}: a field that shows a colour and opens it
 //
 // onInput(hex) runs on every change with an upper-case #RRGGBB. The styles load by themselves.
 
 import { loadStyle } from '../popover/load-style.js';
 import { openPopover } from '../popover/popover.js';
+import { requestTouchVibration } from '../vibrate/vibrate.js';
 
 const CSS = new URL('./colour-picker.css', import.meta.url).href;
 const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), {className, textContent: text});
@@ -130,4 +132,26 @@ export function openColourPicker({anchor, value, label = 'Colour', onInput, onCl
     picker.element.querySelector('.colour-thumb').focus({preventScroll: true});
   }, () => {});
   return popover;
+}
+
+/** A field of a setting row that holds one colour: it shows it, and pressing it opens the picker. onInput(hex) runs
+ *  at every step, onChange(hex) once the picker closes with another colour. */
+export function createColourField({value = '#000000', label = 'Colour', disabled = false, onInput = () => {}, onChange = () => {}} = {}) {
+  loadStyle(CSS);
+  const element = Object.assign(node('button', 'ac-input colour-field'), {type: 'button', title: label, disabled});
+  element.setAttribute('aria-label', label);
+  element.setAttribute('aria-haspopup', 'dialog');
+  let current = readHex(value) || '#000000', popover = null;
+  const show = () => element.style.setProperty('--colour', current);
+  element.addEventListener('click', event => {
+    requestTouchVibration(event);
+    if (popover) { popover.close(); return; }
+    const before = current;
+    popover = openColourPicker({anchor: element, value: current, label,
+      onInput(hex) { current = hex; show(); onInput(hex); },
+      onClose() { popover = null; if (current !== before) onChange(current); }});
+  });
+  show();
+  return {element, input: element, getValue: () => current, setValue: next => { current = readHex(next) || current; show(); },
+    setDisabled: off => { element.disabled = !!off; }};
 }

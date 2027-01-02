@@ -221,6 +221,7 @@ fn valid_overlays_pass() {
             "widget.launcher": {"common": {"launcher": {"icon": "none", "image": {"src": PICTURE}}}},
             "appearance": {"common": {"appearance": {"misc": {"image": {"src": PICTURE}}}}},
             "styles": {"paper": {"image": {"src": PICTURE}}}}),
+        json!({"sessions": {"common": {"views": {"first": "list", "shown": "both"}}, "widget": {"views": {"shown": "section"}}}}),
         json!({"composer": {"common": {"surface": {"fill": "hsl(210, 80%, 40%)"}}}}),
     ];
     // A single literal is refused in an overlay, so the corpus above uses pairs and tones; the
@@ -261,6 +262,14 @@ fn invalid_overlays_are_refused_with_a_reason() {
         (
             surface("shadows", json!([{"colour": "accent", "glow": 1}])),
             "not a shadow setting",
+        ),
+        (
+            json!({"sessions": {"common": {"views": {"first": "grid"}}}}),
+            "first must be one of section, list",
+        ),
+        (
+            json!({"sessions": {"common": {"views": {"shown": "none"}}}}),
+            "shown must be one of both, section, list",
         ),
         (
             surface("outline", json!({"offset_px": -40})),

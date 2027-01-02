@@ -26,11 +26,12 @@ default because the overlay validator refuses resolved-only keys.
 ## Changing an existing agent's style
 
 The agent's **Chat designer** page (`web/pages/agent/chat-designer/`, `/agent/<name>/chat-designer`)
-offers the same templates above its sample chat (**Start with template**). The shared helpers are in
+offers the same templates above its sample chat (**Template**). The shared helpers are in
 `web/pages/shared/chat-templates/templates.js`.
 Picking one is a draft: it replaces the whole draft with the template's look. A template brings its own
 header and message-box layout; an agent whose controls were arranged by hand keeps that arrangement
-(it matches no template's; `pickStyle` in `chat-designer/arrangement.js`). The draft redraws the sample (its Widget view takes the card's corners and
+(it matches no template's; `pickStyle` in `chat-designer/arrangement.js`). No template places the agent's details (avatar, name
+and description, the control `agent-details`): they are added in the Chat Designer, and stay when another template is picked. The draft redraws the sample (its Widget view takes the card's corners and
 shadow, as the real window does), each part's options can then change any of its values,
 and Save writes the result (docs/web-chat-config.md, "The Chat designer page").
 
@@ -53,7 +54,7 @@ border, corners and shadow, header band and divider, avatar, bubbles, suggestion
 Send, and the website button: its shape, pictures, movements, message and count, and how its window opens
 (docs/chat-widget.md, "The button's look"). What differs from the demo on purpose:
 
-- the header keeps the session bar (`session-title`) in its desktop and phone layouts, styled with the template's own surface, and its website widget header uses the compact Session button (`session-button`); on a phone the sidebar button stands before the avatar;
+- the header keeps the session bar (`session-title`) in its desktop and phone layouts, styled with the template's own surface, and its website widget header uses the compact Session button (`session-button`); the demo's avatar and name are not in it, but the template holds the avatar's look for an agent that adds its details;
 - the message box also has the Chat options button (`chat-options`);
 - on a phone a soft shadow is left out and the card fills the screen; a hard offset shadow keeps its room;
 - drawings a chat style cannot make are left out: the tutor's and bookkeeper's ruled paper, the lofts'

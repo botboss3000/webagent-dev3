@@ -436,27 +436,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "square",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#ffffff",
-                "light": "#ffffff"
-              },
-              "ink": {
-                "dark": "#b5472a",
-                "light": "#b5472a"
-              },
-              "radius_px": 4,
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Tours, leases and residents"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -546,15 +525,29 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "square",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#ffffff",
+                "light": "#ffffff"
+              },
+              "ink": {
+                "dark": "#b5472a",
+                "light": "#b5472a"
+              },
+              "radius_px": 4,
+              "style": "flat"
+            }
           }
         },
         "rows": [
           {
             "center": [],
-            "left": [
-              "agent-avatar",
-              "agent-name"
-            ],
+            "left": [],
             "right": [
               "session-title"
             ]
@@ -587,9 +580,7 @@
           {
             "center": [],
             "left": [
-              "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "sidebar"
             ],
             "right": [
               "session-title"
@@ -617,9 +608,7 @@
           {
             "center": [],
             "left": [
-              "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "window-grip"
             ],
             "right": [
               "session-button",

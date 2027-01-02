@@ -470,27 +470,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "square",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#ebe7df",
-                "light": "#1d1b18"
-              },
-              "ink": {
-                "dark": "#1a1917",
-                "light": "#ffffff"
-              },
-              "radius_px": 0,
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Quotes, papers and quick mockups"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -576,6 +555,23 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "square",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#ebe7df",
+                "light": "#1d1b18"
+              },
+              "ink": {
+                "dark": "#1a1917",
+                "light": "#ffffff"
+              },
+              "radius_px": 0,
+              "style": "flat"
+            }
           }
         },
         "divider": {
@@ -592,10 +588,7 @@
         "rows": [
           {
             "center": [],
-            "left": [
-              "agent-avatar",
-              "agent-name"
-            ],
+            "left": [],
             "right": [
               "session-title"
             ]
@@ -629,9 +622,7 @@
           {
             "center": [],
             "left": [
-              "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "sidebar"
             ],
             "right": [
               "session-title"
@@ -659,9 +650,7 @@
           {
             "center": [],
             "left": [
-              "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "window-grip"
             ],
             "right": [
               "session-button",

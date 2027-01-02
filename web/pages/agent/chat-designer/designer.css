@@ -13,69 +13,60 @@
 
 .cd-preview button, .cd-pop button { -webkit-tap-highlight-color: transparent; }
 
-/* Groups of options, in the options panel. */
-.cd-group { border-top: var(--border-width) solid var(--border-soft); padding: 6px 0; }
-.cd-group-title { cursor: pointer; padding: 6px 0; font-size: 12px; font-weight: 650; letter-spacing: 0.02em; color: var(--fg-2); }
-.cd-subhead { margin: 10px 0 2px; font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: var(--fg-3); }
-
-/* One option: a title, then a row per value with its control and the layout ticks. */
-.cd-option { padding: 6px 0; display: flex; flex-direction: column; gap: 4px; }
-.cd-option + .cd-option { border-top: var(--border-width) dashed var(--border-soft); }
-.cd-option-head { display: flex; align-items: center; gap: 6px; min-width: 0; }
-.cd-option-title { font-size: 13px; color: var(--fg-1); min-width: 0; overflow-wrap: anywhere; }
-.cd-dot { width: 6px; height: 6px; border-radius: var(--r-pill); background: var(--accent); flex: none; }
-.cd-same { margin-left: auto; font-size: 11px; color: var(--fg-3); }
-.cd-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 8px; }
-.cd-row[data-row-kind="split"] { padding-left: 8px; border-left: 2px solid var(--accent-line); }
-.cd-row-value { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
-.cd-row-label { font-size: 11px; color: var(--fg-3); }
-.cd-control { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; min-width: 0; }
-.cd-select { max-width: 100%; min-width: 0; flex: 1 1 140px; }
-.cd-text { flex: 1 1 140px; min-width: 0; }
-.cd-json { flex: 1 1 100%; min-width: 0; font-family: var(--font-mono, monospace); font-size: 12px; resize: vertical; }
-.cd-range { flex: 1 1 90px; min-width: 70px; accent-color: var(--accent); }
-.cd-range.is-unset { opacity: 0.45; }
-.cd-number { width: 68px; flex: none; }
-.cd-unit { font-size: 11px; color: var(--fg-3); }
-.cd-swatch { width: 32px; height: 26px; padding: 0; border: var(--border-width) solid var(--border); border-radius: var(--r-sm); background: none; cursor: pointer; }
-.cd-app { font-size: 10px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--fg-4); padding: 1px 5px;
-  border: var(--border-width) solid var(--border-soft); border-radius: var(--r-pill); }
-.cd-reset { border: var(--border-width) solid var(--border); background: var(--bg-1); color: var(--fg-2); border-radius: var(--r-pill);
-  width: 26px; height: 26px; padding: 0; cursor: pointer; font: inherit; font-size: 13px; }
-.cd-reset:hover { color: var(--fg-1); background: var(--bg-tint); }
-.cd-problem { flex: 1 1 100%; font-size: 11px; color: var(--fg-2); }
+/* The panel's settings are the app's setting rows and controls (components/config-rows, config-controls); they size to
+   the panel. Its buttons have the fields' look too. */
+.cd-pop { --btn-edge: transparent; --btn-fill: var(--bg-tint); --btn-radius: 6px; }
+.cd-pop-body { container: cfr-rows / inline-size; }
+.cd-pop-body .cfr-stage { container: none; }
+.cd-json { font-family: var(--font-mono, monospace); font-size: 12px; }
+.cd-problem { flex: 1 1 100%; font-size: 12px; color: var(--danger); }
 .cd-problem:empty { display: none; }
-
-/* The layout ticks: Common, Desktop, Mobile, Widget. */
-.cd-ticks { display: grid; grid-template-columns: repeat(4, 30px); justify-items: center; align-items: center; }
-.cd-tick { display: flex; align-items: center; justify-content: center; width: 30px; height: 30px; cursor: pointer; }
-.cd-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.cd-tick input:disabled { cursor: default; opacity: 0.7; }
-.cd-tick-mark { display: none; }
-.cd-columns { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; padding: 4px 16px 6px;
+/* The heading over the layout ticks. */
+.cd-columns { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 16px;
   border-bottom: var(--border-width) solid var(--border-soft); }
-.cd-columns-label { font-size: 11px; color: var(--fg-3); }
-.cd-ticks-head span { font-size: 11px; font-weight: 650; color: var(--fg-3); cursor: default; }
+.cd-columns-label { font-size: 12px; color: var(--fg-3); }
 
 /* The sample chat. */
 .cd-toolbar { display: grid; gap: 10px; }
-.cd-tops { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 6px 16px; }
-.cd-screen-ticks { display: flex; flex-wrap: wrap; justify-content: center; gap: 0 14px; }
-.cd-screen-tick { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; font-weight: 600; color: var(--fg-2); cursor: pointer;
-  -webkit-tap-highlight-color: transparent; }
-.cd-screen-tick input { width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+/* What the sample starts from: the rows are the card, edge to edge. */
+.card.cd-pickers { padding: 0; overflow: clip; }
+.cd-pickers > .cfr-list { border: 0; border-radius: 0; background: none; }
+/* The layouts and what opens over the sample, always on one row. */
+.cd-tops { display: flex; align-items: center; justify-content: center; container: cd-tops / inline-size; }
+.cd-screen-ticks { display: flex; flex: none; gap: 14px; margin-left: 16px; }
+.cd-screen-tick { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; font-size: 12px; font-weight: 600; line-height: 1.15; white-space: nowrap;
+  color: var(--fg-2); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.cd-screen-tick input { flex: none; width: 16px; height: 16px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 /* What the chat opens over itself, open in the sample: the session list or the Chat options panel over the dimmed chat. */
-.cd-screen { position: absolute; inset: 0; z-index: 60; overflow: hidden; border-radius: inherit; background: rgb(0 0 0 / .35); }
+.cd-screen { position: absolute; inset: 0; z-index: 60; overflow: hidden; border-radius: inherit; }
+.cd-screen.is-still, .cd-screen.is-still * { transition: none !important; }
 .cd-screen .chat-shelf { position: absolute; inset: 0 0 0 auto; box-sizing: border-box; width: min(360px, 88%); }
-.cd-screen .chat-shelf-head { padding-block: var(--space-3); }
-.cd-screen .popover { transition: none; position: absolute; width: 280px; max-width: calc(100% - 24px); overflow-y: auto; }
-.cd-screen .cd-screen-menu { position: relative; z-index: 2; width: 220px; max-height: none; margin: 4px 0 8px 28px; }
-.cd-screen .chat-options-sheet { position: absolute; inset: auto 0 0; }
+.cd-screen .popover { position: absolute; width: 280px; max-width: calc(100% - 24px); overflow-y: auto; }
+/* The swiped row keeps the border a row has under the finger, which shows where it ends. */
+.cd-screen .chat-shelf-swipe[data-swipe-row="open"] > .chat-shelf-row { border-color: var(--border); }
+/* A held row's menu opens from the row, over the rows below it. */
+.cd-screen-held { position: relative; }
+.cd-screen .cd-screen-menu { top: calc(100% - 10px); left: min(40px, calc(100% - 220px)); width: 220px; max-height: none; z-index: 4; transition: none; } /* over the rows and the section headings */
 .cd-screen-empty { margin: 0; padding: 12px; }
-.cd-views { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--r-pill); background: var(--bg-tint); }
-.cd-view { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 12px; font-weight: 600; padding: 5px 12px;
-  border-radius: var(--r-pill); cursor: pointer; }
-.cd-view[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
+.cd-views { flex: none; }
+/* On a phone each box's name takes two short lines, so all five still fit beside each other. */
+@container cd-tops (max-width: 450px) {
+  .cd-views { --toggle-pad: 7px; }
+  .cd-screen-ticks { gap: 8px; margin-left: 8px; }
+  .cd-screen-tick { gap: 4px; }
+  .cd-screen-tick input { width: 14px; height: 14px; }
+  .cd-screen-tick span { width: min-content; white-space: normal; }
+}
+@container cd-tops (min-width: 346px) and (max-width: 450px) {
+  .cd-views { --toggle-pad: 8px; }
+  .cd-screen-ticks { gap: 12px; margin-left: 14px; }
+}
+@container cd-tops (max-width: 325px) {
+  .cd-views { --toggle-pad: 5px; }
+  .cd-views { --toggle-size: 11px; }
+  .cd-screen-tick { font-size: 11px; }
+  .cd-screen-ticks { gap: 4px; margin-left: 4px; }
+}
 /* The sample sits on the page as it is: no card, frame or corners of its own, so every corner and
    edge in view is the chat design's. The widget's window is the design's too (its radius is set
    from chat-widget.json when the sample draws). */
@@ -158,8 +149,9 @@
 
 /* The pop-up beside the click; a sheet from the bottom on a phone. */
 .cd-pop { position: fixed; z-index: 9940; width: min(480px, calc(100vw - 24px)); max-height: calc(100vh - 24px); display: flex;
-  flex-direction: column; background: var(--bg-elev); color: var(--fg-1); border: var(--border-width) solid var(--border-strong);
-  border-radius: var(--r-lg); box-shadow: 0 18px 50px color-mix(in srgb, var(--bg-0) 55%, transparent); }
+  flex-direction: column; color: var(--fg-1); }
+/* Beside the sample it is a card (card.css); the sheet wears the shared shelf's own look (shelf.css), as the chat's options do. */
+.card.cd-pop { padding: 0; }
 .cd-pop[hidden] { display: none; }
 .cd-pop-head { display: flex; align-items: flex-start; gap: 12px; padding: 14px 16px 6px; }
 .cd-pop-titles { flex: 1; min-width: 0; }
@@ -168,49 +160,37 @@
    scrolled-to answer stops above it (--pill-room, set by designer.js). */
 .cd-pop.is-sheet .cd-pop-body { padding-bottom: calc(16px + var(--pill-room, 0px));
   scroll-padding-bottom: calc(12px + var(--pill-room, 0px)); }
-.cd-pop.is-sheet { left: var(--sheet-left, 0) !important; right: var(--sheet-right, 0) !important; top: auto !important; width: auto; max-height: none;
-  border-radius: var(--r-xl) var(--r-xl) 0 0; border-bottom: 0; padding-bottom: env(safe-area-inset-bottom);
-  box-shadow: 0 -10px 30px color-mix(in srgb, var(--bg-0) 45%, transparent); }
+.cd-pop.is-sheet { left: var(--sheet-left, 0) !important; right: var(--sheet-right, 0) !important; top: auto !important; width: auto; max-height: none; }
 /* The shared shelf slides the sheet in and out; a swipe's settle also eases its height. */
 /* Under the corner chat window and its launcher (10000, window.css), which may be open over the page. */
 .cd-pop.shelf { z-index: 9940; }
 /* The app's menu slides over the page: what floats at its foot goes meanwhile. */
 body.menu-open > .cd-pop, body.menu-open > .cd-composer, body.menu-open > .save-pill.is-raised { visibility: hidden; }
 .cd-pop.is-sheet.is-animating { transition: transform var(--motion-open) var(--motion-ease), height var(--motion-open) var(--motion-ease), bottom var(--motion-open) var(--motion-ease); }
-/* The handle a swipe moves the sheet by (only on the sheet). */
-.cd-grip { display: none; }
-.cd-pop.is-sheet { overflow: hidden; }
-.cd-pop.is-sheet .cd-grip, .cd-pop.is-sheet .cd-pop-head { flex: none; }
-/* Closed: the handle and the title, with the save pill under them. */
+/* The shelf's handle, which a swipe moves the sheet by (only on the sheet). */
+.cd-pop:not(.is-sheet) .cd-grip { display: none; }
+.cd-pop.is-sheet .cd-pop-head { flex: none; }
+/* Closed: the handle and the heading, with the save pill at the heading's right (--pill-width, set by
+   designer.js). Beside Save there is less room, so the heading may take two lines. */
+.cd-pop.is-sheet[data-snap="folded"] .cd-pop-head { padding-right: calc(28px + var(--pill-width, 0px)); cursor: pointer; }
+.cd-pop.is-sheet[data-snap="folded"] .cd-heading { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.25; white-space: normal; }
 .cd-pop.is-sheet[data-snap="folded"] > :not(.cd-grip, .cd-pop-head) { visibility: hidden; }
-.cd-pop.is-sheet .cd-grip { display: flex; align-items: center; justify-content: center; width: 100%; height: 22px; margin: 0;
-  padding: 0; border: 0; background: none; cursor: ns-resize; touch-action: none; -webkit-tap-highlight-color: transparent; }
-.cd-grip-line { width: 40px; height: 4px; border-radius: 2px; background: var(--fg-4); opacity: .6; }
-.cd-grip:focus-visible .cd-grip-line { background: var(--accent); opacity: 1; }
 .cd-pop.is-sheet .cd-pop-head { touch-action: none; padding-top: 0; }
 /* A part's templates, at the top of its options. */
-.cd-templates { display: grid; gap: 6px; padding: 2px 16px 10px; border-bottom: var(--border-width) solid var(--border); }
+.cd-templates { display: grid; gap: 6px; padding: 2px 16px 10px; }
 .cd-pop.is-sheet .cd-templates { padding: 2px 14px 8px; }
-.cd-templates-label { font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--fg-3); }
+.cd-templates-label { font-size: 12px; font-weight: 600; color: var(--fg-3); }
 .cd-template-list { display: flex; gap: 6px; padding: 3px; }
 .cd-templates > .carousel-host { margin: 0 -3px; }
-.cd-template { flex: none; min-height: 30px; padding: 0 12px; border: var(--border-width) solid var(--border); border-radius: 999px;
-  background: var(--bg-elev); color: var(--fg-1); font: inherit; font-size: 13px; cursor: pointer; white-space: nowrap;
-  display: inline-flex; align-items: center; -webkit-tap-highlight-color: transparent; }
-.cd-template:hover { background: var(--bg-tint); }
-.cd-template[aria-checked="true"] { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
-.cd-template:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.cd-template-custom { cursor: default; border-style: dashed; color: var(--fg-3); }
+.cd-template-custom { cursor: default; color: var(--fg-3); }
 .cd-templates-hint { margin: 0; }
 
 @media (max-width: 800px) {
   .cd-device { height: 70vh; }
   .cd-canvas[data-view="mobile"] .cd-device { height: 70vh; }
   .cd-canvas[data-view="widget"] .cd-device { height: 65vh; }
-  .cd-pop.is-sheet .cd-columns { padding: 4px 14px 6px; }
+  .cd-pop.is-sheet .cd-columns { padding: 2px 14px; }
   .cd-pop.is-sheet .cd-pop-body { padding-inline: 14px; }
-  .cd-pop.is-sheet .cd-number { width: 54px; }
-  .cd-pop.is-sheet .cd-range { min-width: 50px; }
 }
 
 .cd-pop:focus { outline: none; }
@@ -227,20 +207,9 @@ body.light-mode .cd-pop { color-scheme: light; }
 .cd-slots-hint { margin: 0; font-size: 11px; }
 
 /* The whole-chat templates above the sample: one row that scrolls sideways. */
-/* A wide control (the row grid) takes the whole width; its layout boxes sit under it. */
-.cd-option.is-wide .cd-row { grid-template-columns: minmax(0, 1fr); }
-.cd-option.is-wide .cd-ticks { justify-self: end; }
-.cd-option.is-wide .cd-control > .cd-slots-wrap { flex: 1 1 100%; }
-
 /* The footer and the header: Design or Content, a switch under the shelf's title. */
-.cd-modes { display: inline-flex; align-self: flex-start; margin: 0 16px 8px; padding: 2px; gap: 2px; border-radius: var(--r-pill);
-  background: var(--bg-tint); }
+.cd-modes { align-self: flex-start; margin: 0 16px 8px; }
 .cd-pop.is-sheet .cd-modes { margin: 0 14px 8px; }
-.cd-mode { border: 0; background: transparent; color: var(--fg-2); font: inherit; font-size: 13px; font-weight: 600; min-height: 30px;
-  padding: 0 14px; border-radius: var(--r-pill); cursor: pointer; }
-.cd-mode[aria-checked="true"] { background: var(--bg-elev); color: var(--fg-1); box-shadow: 0 1px 2px color-mix(in srgb, var(--fg-1) 15%, transparent); }
-.cd-mode:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.cd-pop-body .cd-stages { margin: 2px 0 4px; }
 .cd-back { flex: none; }
 
 /* Content mode: the bar fades out of the sample and its grid takes its place. */
@@ -287,43 +256,23 @@ body.light-mode .cd-pop { color-scheme: light; }
 }
 
 /* Content mode in the shelf: the stage, where edits go, and the picked cell. */
-.cd-scope { display: flex; align-items: flex-start; gap: 8px; margin: 4px 0 8px; font-size: 12px; color: var(--fg-2); cursor: pointer; }
-.cd-scope input { margin: 2px 0 0; width: 16px; height: 16px; accent-color: var(--accent); flex: none; }
-.cd-cellbox { display: grid; gap: 6px; padding-top: 8px; border-top: var(--border-width) solid var(--border-soft); }
+.cd-cellbox { display: grid; gap: 6px; padding-top: 8px; }
 .cd-cell-title { margin: 0; font-size: 13px; font-weight: 650; color: var(--fg-1); }
 .cd-cellbox > .ac-hint { margin: 0; }
-.cd-placed { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.cd-placed-row { display: flex; align-items: center; gap: 4px; }
 .cd-pop .is-lit { border-radius: var(--r-sm, 8px); background: var(--accent-soft); box-shadow: 0 0 0 4px var(--accent-soft); }
-.cd-placed-name { flex: 1; min-width: 0; font-size: 13px; color: var(--fg-1); }
-.cd-pop .cd-shift { min-width: 30px; padding: 0; }
 .cd-placed-empty { margin: 0; }
 .cd-addlist { display: flex; gap: 6px; padding: 3px; }
 .carousel-host:has(> .cd-addlist) { margin: 0 -3px; }
-.cd-add-control { flex: none; min-height: 28px; font-size: 12px; padding: 0 10px; }
-.cd-add-control.is-placed { border-style: dashed; }
-.cd-zone-settings { display: grid; gap: 6px; }
-.cd-zone-setting { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-2); }
-.cd-zone-setting span { flex: none; min-width: 96px; }
-.cd-control-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 0;
-  border-bottom: var(--border-width) solid var(--border-soft); }
-.cd-control-actions .ac-hint { margin: 0; }
+.cd-add-control.is-placed { color: var(--fg-3); }
 
 .cd-layout [hidden] { display: none; }
 
 /* The pictures of the widget's button: one box each, the first at the back. */
-.cd-art { display: grid; gap: 8px; flex: 1 1 100%; min-width: 0; }
-.cd-art-layer { border: var(--border-width) solid var(--border-soft); border-radius: var(--r-md); padding: 0 10px; }
-.cd-art-head { display: flex; align-items: center; gap: 10px; min-height: 48px; cursor: pointer; font-size: 13px; }
-.cd-art-head .cd-image-thumb { width: 40px; height: 40px; object-fit: contain; }
-.cd-art-head::marker, .cd-art-head::-webkit-details-marker { content: none; display: none; }
-.cd-art-head::after { content: '›'; margin-left: auto; font-size: 18px; color: var(--fg-2); transform: rotate(90deg); }
-.cd-art-layer[open] > .cd-art-head::after { transform: rotate(-90deg); }
-.cd-art-field { display: grid; grid-template-columns: minmax(90px, 128px) minmax(0, 1fr); align-items: center; gap: 8px; padding: 4px 0; }
-.cd-art-field.is-picture { grid-template-columns: minmax(0, 1fr); }
-.cd-art-field.is-picture .cd-art-label { display: none; }
-.cd-art-label { font-size: 12px; color: var(--fg-2); }
-.cd-art-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 10px; }
+.cd-art { display: grid; flex: 1 1 100%; min-width: 0; }
+.cd-art-layer .cfr-group-head { min-height: 52px; }
+.cd-art-layer .cfr-group-head .cd-image-thumb { width: 40px; height: 40px; object-fit: contain; }
+.cd-art-field.is-picture > .list-control { flex: 1 1 100%; }
+.cd-art-tools { display: flex; flex-wrap: wrap; gap: 6px; padding: 8px 0; }
 .cd-launcher .wa-suggest-bubbles { pointer-events: none; }
 /* A mid grey shows both light and dark pictures. */
 .cd-art-layer .cd-image-thumb { background-color: #8a8a8a; }
@@ -350,9 +299,10 @@ span.cd-ask-summary { display: inline-flex; align-items: center; max-width: 100%
 
 
 /* Beside the sample the options are a column; on a phone, a sheet. */
-.cd-pop:not(.is-sheet) { position: sticky; top: 12px; z-index: 1; width: auto; box-shadow: none; }
+.cd-pop:not(.is-sheet) { position: sticky; top: 12px; z-index: 1; width: auto; }
 .cd-pop .cd-pop-head { align-items: center; padding: 10px 12px 8px 16px; }
-.cd-pop.is-sheet .cd-pop-head { padding-top: 0; }
+/* Its line starts under the handle's bar, in the handle's strip. */
+.cd-pop.is-sheet .cd-pop-head { min-height: 40px; margin-top: -6px; padding-block: 0; }
 .cd-pop-titles .cd-heading { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A disabled field takes no click of its own: let the press reach the panel it sits in. */
 .cd-host :disabled { pointer-events: none; }
@@ -364,7 +314,3 @@ span.cd-ask-summary { display: inline-flex; align-items: center; max-width: 100%
 .cd-launcher.is-corners .wa-launcher-corners[hidden] { display: block !important; }
 /* The welcome card under the sample (welcome.js). */
 .cd-welcome { margin-top: 24px; }
-/* In the desktop panel the shared rows size to the panel, not to the page. */
-@media (min-width: 801px) {
-  .cd-pop :is(.cfr-list, .cfr-stage) { container: none; }
-}

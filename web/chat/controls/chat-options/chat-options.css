@@ -110,7 +110,7 @@
 .control-popover-panel.chat-options-models { padding: 0; }
 
 /* The phone's sheet (panel.js, a mobile mount): the shared shelf's bottom side inside the chat
-   card. The grip on top drags it down; the rows and every drilled-in view scroll under it within
+   card, in the shelf's own look and with its handle. The grip on top drags it down; the rows and every drilled-in view scroll under it within
    the height cap, and the views take the sheet's full width instead of a popover's. */
 .chat-options-sheet-backdrop { background: rgb(0 0 0 / 0.35); -webkit-tap-highlight-color: transparent; }
 
@@ -118,34 +118,9 @@
   display: flex;
   flex-direction: column;
   max-height: min(85%, 640px);
-  background: var(--ap-misc-fill, var(--bg-elev, var(--bg-0)));
-  color: var(--fg-1);
-  border-top: var(--border-width, 1px) solid var(--border-soft);
-  border-radius: var(--ap-misc-radius, 20px) var(--ap-misc-radius, 20px) 0 0;
-  box-shadow: 0 -8px 28px rgba(var(--shadow-rgb, 0, 0, 0), 0.18);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  overflow: hidden;
   touch-action: pan-y;
-  -webkit-tap-highlight-color: transparent;
 }
 .chat-options-sheet:not(.is-contained) { max-height: min(85dvh, 640px); }
-
-/* The handle: a short bar centred in a strip tall enough to catch a thumb. */
-.chat-options-sheet-grip {
-  flex: none;
-  display: grid;
-  place-items: center;
-  height: 28px;
-  cursor: grab;
-  touch-action: none;
-}
-.chat-options-sheet-grip span {
-  width: 36px;
-  height: 5px;
-  border-radius: 3px;
-  background: var(--fg-3);
-  opacity: 0.45;
-}
 
 .chat-options-sheet-body {
   flex: 1 1 auto;

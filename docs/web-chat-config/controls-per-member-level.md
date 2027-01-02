@@ -37,7 +37,7 @@ The rule is in `crates/modules/chat/src/controls.rs`.
 - **Websites** follow the same rule: `website_actions` in the catalogue lets a website sign-in use the
   session and message actions its level holds, on its own chats with that agent; `false` refuses them all. Settings, builds and administrator sign-in stay refused.
 
-`chat-sessions.json` (component `sessions`) orders a session row's right-click menu and swipe buttons;
+`chat-sessions.json` (component `sessions`) orders a session row's right-click menu and swipe buttons (its `views` is in `docs/session-sections.md`);
 `gutters` in `chat-messages.json` orders the buttons under each side's messages, with an optional
 `more` list per side (else `more_menu.order` serves both). Each session detail (`tasks`, `builds`,
 `artifacts`, `actions`, `main-notes`, `sub-agents`, `issues`) is a control of its own, as a Chat options
@@ -54,7 +54,7 @@ earlier, later, Remove and "Add a button"; the launcher one choice per corner. A
 adding one that sits in the header, the message box or Chat options to another of them moves it there.
 The save pill always holds the member level: Operators is the full arrangement; at a lower level Content only hides or
 shows what the level above has, and the sample shows what that level sees. The look is the same for every level.
-**Start with controls preset** above the sample picks a setup (Everything, Standard or Minimal, the title of `simple`);
+**Controls** above the sample picks a setup (Everything, Standard or Minimal, the title of `simple`);
 over the agent's own arrangement it asks first, then clears that and its levels. Choosing a chat style keeps them (an
 agent whose header and message box still sit as a chat style, or the app, laid them out gets the new style's layout:
 `pickStyle` in `arrangement.js`).

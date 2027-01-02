@@ -3,13 +3,15 @@
 // chat with this agent shows, on every level and on websites (agent chat-config document `welcome`;
 // docs/web-chat-config.md). Plain text only; never part of the conversation. Its edits wait for the
 // designer's save pill: changes() lists them, save() sends them in one PATCH.
-import {createLongTextRow, createTextRow} from '../../../components/config-rows/config-rows.js';
+import {createListRow, createLongTextRow} from '../../../components/config-rows/config-rows.js';
 import {settingCard} from '../../shared/settings-look/records.js';
 import {createRowDraft} from '../../shared/settings-look/row-draft.js';
 
-const STARTERS = [0, 1, 2, 3];
+// As many, and as long, as the server takes (crates/modules/chat/src/agent_config.rs).
+const MAX_STARTERS = 4, MAX_STARTER_CHARS = 120;
 const trim = value => String(value || '').trim();
-const read = welcome => ({text: trim(welcome?.text), ...Object.fromEntries(STARTERS.map(i => ['starter_' + i, trim(welcome?.starters?.[i])]))});
+const filled = starters => (starters || []).map(trim).filter(Boolean);
+const read = welcome => ({text: trim(welcome?.text), starters: filled(welcome?.starters)});
 
 /** The welcome card at the end of `host`; resolves to its draft, or null when it cannot load. */
 export async function createWelcome(host, request, {agentId, changed}) {
@@ -23,17 +25,15 @@ export async function createWelcome(host, request, {agentId, changed}) {
   const draft = createRowDraft(read(current.welcome), changed);
   draft.add(createLongTextRow, list, 'text', {title: 'Welcome text', placeholder: 'Hi! I can help with orders, returns and opening hours.',
     maxLength: 500, minHeight: 80, clean: trim});
-  for (const i of STARTERS) {
-    draft.add(createTextRow, list, 'starter_' + i, {title: 'Starter question ' + (i + 1), maxLength: 120, placeholder: i ? '' : 'Where is my order?', clean: trim});
-  }
+  draft.add(createListRow, list, 'starters', {title: 'Starter questions', hint: 'Up to ' + MAX_STARTERS + '. A tap sends one.', each: 'Starter question',
+    max: MAX_STARTERS, maxLength: MAX_STARTER_CHARS, placeholder: 'Enter a question', clean: filled});
   return {
     changes: draft.changes,
     collect: draft.collect,
     reset: draft.reset,
     async save() {
       if (!draft.changes().length) return;
-      const {text, ...rest} = draft.now;
-      const starters = Object.values(rest).filter(Boolean);
+      const {text, starters} = draft.now;
       try {
         current = await request(path, 'PATCH', {expected_revision: current.revision, patch: {text: text || null, starters: starters.length ? starters : null}});
       } catch (error) {

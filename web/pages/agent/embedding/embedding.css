@@ -17,16 +17,7 @@
 .embed-notes code {
   color: var(--fg-1);
 }
-.embed-area {
-  display: block;
-  box-sizing: border-box;
-  width: 100%;
-  min-height: 76px;
-  padding-block: 8px;
-  line-height: 1.5;
-  resize: vertical;
-}
-.embed-area.is-code {
+textarea.embed-code {
   font-family: var(--font-mono, monospace);
   font-size: 12px;
 }

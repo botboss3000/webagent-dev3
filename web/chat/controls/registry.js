@@ -26,6 +26,8 @@ const CONTROLS = {
   'artifacts': () => import('./details/details.js').then((m) => m.sectionControl('artifacts')),
   'actions': () => import('./details/details.js').then((m) => m.sectionControl('actions')),
   'main-notes': () => import('./details/details.js').then((m) => m.sectionControl('main-notes')),
+  'agent-details': () => import('./agent-details/agent-details.js'),
+  // The name and the avatar as two controls, from before agent-details: saved headers still place them.
   'agent-name': () => import('./agent-name/agent-name.js'),
   'new-session': () => import('./new-session/new-session.js'),
   'session-button': () => import('./session-button/session-button.js'),

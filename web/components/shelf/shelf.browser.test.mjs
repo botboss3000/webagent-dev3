@@ -235,9 +235,12 @@ test('a bottom shelf rises inside the card, springs back from a short drag and c
         width: box.width,
         inner: stageBox.width - 2 * border,
         duration: getComputedStyle(window.__panel).transitionDuration,
+        border: getComputedStyle(window.__panel).borderTopWidth,
+        corner: getComputedStyle(window.__panel).borderTopLeftRadius,
       };
     });
     assert.equal(opened.side, 'bottom');
+    assert.deepEqual([opened.border, opened.corner], ['0px', '20px'], 'its own look has no border and a round top');
     assert.ok(opened.bottomGap <= 1, 'the sheet rests on the card\'s lower edge');
     assert.ok(Math.abs(opened.width - opened.inner) <= 1, 'the sheet spans the card\'s width');
     assert.equal(opened.duration, '0.25s', 'the sheet rises at the shared motion');

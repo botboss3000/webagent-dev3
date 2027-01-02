@@ -16,22 +16,45 @@ button, input, select, textarea, label, summary, a, [role="button"], [role="tab"
 /* ── Text field, multi-line field and dropdown ──
    Markup: <input|select|textarea class="ac-input">. Sizes: `ac-input-sm`, and `ac-input-lg` (44px tall,
    16px text, so a phone does not zoom in) for a form that stands alone: a dialog, a question, a panel.
-   A surface with its own look sets these on itself and never draws a field of its own:
-   --field-bg, --field-border, --field-radius, --field-area-h (least height of a multi-line field). */
-.ac-input { height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--field-bg, var(--bg-base, var(--bg-0))); border: var(--border-width) solid var(--field-border, var(--border)); border-radius: var(--field-radius, 6px); color: var(--fg-1); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s; }
-.ac-input:focus { outline: none; border-color: var(--accent); }
+   Every field looks the same wherever it stands: a filled box with small corners and no line around it. A field in
+   use, and the list it opens (select-list.js), takes a stronger fill (--field-lit), never a line. In a chat's panel
+   it takes that panel's fill. A surface with its own look sets these on itself and never draws a field of its own:
+   --field-bg, --field-radius, --field-area-h (least height of a multi-line field), and --field-border, for a field
+   that has to be marked, such as one with a refused value. */
+.ac-input { --field-focus: transparent; --field-lit: color-mix(in oklab, var(--fg-1) 10%, var(--field-bg, var(--panel-well, var(--bg-tint))));
+  height: var(--ctl-field-h); margin-block: calc((var(--ctl-h) - var(--ctl-field-h)) / 2); width: 100%; padding: 0 12px; background: var(--field-bg, var(--panel-well, var(--bg-tint))); border: var(--border-width) solid var(--field-border, transparent); border-radius: var(--field-radius, 6px); color: var(--fg-1); font-size: 13px; font-family: inherit; box-sizing: border-box; transition: border-color 0.15s, background-color 0.15s; }
+.ac-input:focus { outline: none; }
+.ac-input:where(:focus, [data-open]):where(:not(.ctl-state)) { background: var(--field-lit); }
 .ac-input-sm { padding: 0 9px; font-size: 12px; }
 .ac-input-lg { height: 44px; margin-block: 0; font-size: 16px; }
 :where(textarea).ac-input { height: auto; min-height: var(--field-area-h, 60px); padding-block: 8px; line-height: 1.45; resize: vertical; }
 .ac-input:disabled { opacity: .6; cursor: not-allowed; }
-body.light-mode .ac-input { background: var(--field-bg, var(--bg-1)); border-color: var(--field-border, var(--border-strong)); }
-body.light-mode .ac-input:focus { border-color: var(--brand); }
 
 /* A text to copy, such as an address: the same box around words that can't be typed over; it wraps. */
 .ac-input-text { display: block; min-width: 0; height: auto; min-height: var(--ctl-field-h); margin-block: 0; padding-block: calc((var(--ctl-field-h) - 18px) / 2); font-family: var(--font-mono, monospace); font-size: 12px; line-height: 18px; overflow-wrap: anywhere; user-select: all; }
-/* The fields of a setting row and a text to copy have one look: a filled box with small corners and no line around
-   it (a field in use still gets its line). In a chat's panel they take that panel's fill. */
-.ac-input-text, div:is(.cfr-row, .ac-config-row) { --field-bg: var(--panel-well, var(--bg-tint)); --field-border: transparent; --field-radius: 6px; }
+/* A setting row names the fields' look for the parts it holds that are no field themselves (a picture tile, a colour). */
+div:is(.cfr-row, .ac-config-row) { --field-bg: var(--panel-well, var(--bg-tint)); --field-border: transparent; --field-focus: transparent; --field-radius: 6px;
+  --field-lit: color-mix(in oklab, var(--fg-1) 10%, var(--panel-well, var(--bg-tint))); }
+
+/* ── Several lines (createTextArea): one box with the field's look around the text and, at its bottom right, how many
+   characters it holds. It grows with its text up to --area-max, then the text scrolls. While it is empty, a text that
+   then applies instead stands in it in grey, whole: a long one scrolls. ── */
+.ctl-area { position: relative; display: flow-root; width: 100%; min-width: 0; border-radius: var(--field-radius, 6px); background: var(--field-bg, var(--panel-well, var(--bg-tint))); transition: background-color .15s; cursor: text; }
+.ctl-area:focus-within { background: color-mix(in oklab, var(--fg-1) 10%, var(--field-bg, var(--panel-well, var(--bg-tint)))); }
+.ctl-area:has(> .ctl-area-text > :disabled) { cursor: default; }
+.ctl-area-text { display: grid; }
+.ctl-area-text > * { grid-area: 1 / 1; }
+.ctl-area-text > textarea.ac-input { min-height: var(--area-min, 60px); max-height: var(--area-max, 340px); margin: 0; background: none; overflow-wrap: anywhere; resize: none; field-sizing: content; }
+.ctl-area-default { padding: 9px 13px; color: var(--fg-3); font-size: 13px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
+.ctl-area.is-default > .ctl-area-text { max-height: var(--area-max, 340px); overflow-y: auto; }
+.ctl-area.is-default > .ctl-area-text > textarea { max-height: none; }
+.ctl-area.is-sized:not(.is-default) > .ctl-area-text { grid-template-rows: minmax(0, 1fr); }
+.ctl-area.is-sized:not(.is-default) > .ctl-area-text > textarea.ac-input { height: 100%; min-height: 0; max-height: none; }
+.ctl-area-count { display: flex; justify-content: flex-end; gap: .4em; padding: 0 12px 18px; color: var(--fg-3); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ctl-area-count.is-over { color: var(--danger); }
+/* The resize corner, under the count. What takes the finger is larger than what shows: it reaches over the count, which takes no presses. */
+.ctl-area-grip { position: absolute; right: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: flex-end; box-sizing: border-box; width: 44px; height: 32px; padding: 4px; color: var(--fg-3); cursor: ns-resize; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+.ctl-area-grip:is(:hover, :active) { color: var(--fg-1); }
 
 /* The list a dropdown opens is web/components/select-list. */
 .ctl-select { cursor: pointer; }
@@ -42,9 +65,9 @@ body.light-mode .ac-input:focus { border-color: var(--brand); }
 .ac-input.ctl-state[data-tone="request"] { --state: #f97316; }
 body.light-mode .ac-input.ctl-state[data-tone="request"] { --state: #ea580c; }
 .ac-input.ctl-state[data-tone="loaded"] { --state: var(--success); }
-.ac-input.ctl-state:is(:hover:not(:disabled), [aria-expanded="true"]) { --field-border: var(--state); }
+.ac-input.ctl-state:is(:hover:not(:disabled), :focus-visible, [aria-expanded="true"]) { --field-bg: color-mix(in oklab, var(--state) 26%, transparent); }
 /* One that can't be changed has no arrow. */
-.ac-input.ctl-state:is(span, :disabled) { --field-border: transparent; cursor: default; }
+.ac-input.ctl-state:is(span, :disabled) { cursor: default; }
 .ac-input.ctl-state:disabled > svg { display: none; }
 
 /* ── Number stepper: a back and forward arrow inside the field, the value centred between ── */
@@ -67,30 +90,71 @@ body.light-mode .ac-input.ctl-state[data-tone="request"] { --state: #ea580c; }
 /* ── On/off switch: a label wrapping a hidden checkbox and the drawn track ── */
 .conn-toggle-wrap { position: relative; display: inline-flex; min-height: var(--ctl-h); align-items: center; cursor: pointer; flex-shrink: 0; }
 .conn-toggle { position: absolute; opacity: 0; width: 0; height: 0; }
-.conn-toggle-track { display: block; box-sizing: border-box; width: 42px; height: 24px; background: var(--bg-2); border-radius: 12px; border: var(--border-width) solid var(--fg-3); position: relative; transition: background 0.2s, border-color 0.2s; }
-.conn-toggle-track::after { content: ''; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; background: var(--fg-3); border-radius: 50%; transition: left 0.2s, background 0.2s; }
+.conn-toggle-track { display: block; box-sizing: border-box; width: 42px; height: 24px; background: color-mix(in oklab, var(--fg-1) 16%, transparent); border-radius: 12px; position: relative; transition: background 0.2s; }
+.conn-toggle-track::after { content: ''; position: absolute; top: 3px; left: 3px; width: 18px; height: 18px; background: var(--fg-3); border-radius: 50%; transition: left 0.2s, background 0.2s; }
 /* On is green. The same track also serves a button with role="switch" and aria-checked. */
-:is(.conn-toggle:checked + .conn-toggle-track, [role="switch"][aria-checked="true"] > .conn-toggle-track) { background: var(--success-soft); border-color: var(--success); }
-:is(.conn-toggle:checked + .conn-toggle-track, [role="switch"][aria-checked="true"] > .conn-toggle-track)::after { left: 20px; background: var(--success); }
+:is(.conn-toggle:checked + .conn-toggle-track, [role="switch"][aria-checked="true"] > .conn-toggle-track) { background: color-mix(in oklab, var(--success) 30%, transparent); }
+:is(.conn-toggle:checked + .conn-toggle-track, [role="switch"][aria-checked="true"] > .conn-toggle-track)::after { left: 21px; background: var(--success); }
 /* A switch that cannot be changed goes flat and grey, on or off. */
 .conn-toggle-wrap:is(:disabled, :has(> .conn-toggle:disabled)) { cursor: default; }
 .conn-toggle-wrap .conn-toggle:disabled + .conn-toggle-track,
-.conn-toggle-wrap[role="switch"]:disabled > .conn-toggle-track { background: var(--bg-2); border-color: var(--border); }
+.conn-toggle-wrap[role="switch"]:disabled > .conn-toggle-track { background: color-mix(in oklab, var(--fg-1) 9%, transparent); }
 .conn-toggle-wrap .conn-toggle:disabled + .conn-toggle-track::after,
 .conn-toggle-wrap[role="switch"]:disabled > .conn-toggle-track::after { background: var(--fg-4); }
 :is(.conn-toggle:focus-visible + .conn-toggle-track, [role="switch"]:focus-visible > .conn-toggle-track) { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* ── Choice rows: one shared card, one row per option, the hint beside the title
-   (it wraps under only when the row is too narrow); the picked row is tinted ── */
-.ctl-choices { display: grid; width: 100%; border: var(--border-width) solid var(--border); border-radius: 10px; overflow: hidden; }
+/* ── Slider: its track has the fields' fill, its number sits in a small field ── */
+.ctl-slider { display: inline-flex; align-items: center; gap: 10px; width: 260px; max-width: 100%; min-width: 0; height: var(--ctl-h); }
+.ctl-range { --ctl-track: color-mix(in oklab, var(--fg-1) 16%, transparent); appearance: none; -webkit-appearance: none; flex: 1 1 0; min-width: 0; height: 24px; margin: 0; background: none; cursor: pointer; }
+.ctl-range::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--fg-2) var(--ctl-filled, 0%), var(--ctl-track) var(--ctl-filled, 0%)); }
+.ctl-range::-moz-range-track { height: 4px; border-radius: 2px; background: var(--ctl-track); }
+.ctl-range::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--fg-2); }
+.ctl-range::-webkit-slider-thumb { -webkit-appearance: none; box-sizing: border-box; width: 16px; height: 16px; margin-top: -6px; border: 0; border-radius: 50%; background: var(--fg-1); }
+.ctl-range::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border: 0; border-radius: 50%; background: var(--fg-1); }
+.ctl-range:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.ctl-range:disabled { opacity: .5; cursor: default; }
+.ctl-slider.is-unset > .ctl-range { opacity: .45; }
+.ctl-slider-value { position: relative; flex: none; width: 76px; }
+.ctl-slider-value > .ac-input { display: block; width: 100%; margin: 0; text-align: right; appearance: textfield; -moz-appearance: textfield; }
+.ctl-slider-value:has(> .ctl-slider-unit) > .ac-input { padding-right: calc(13px + var(--ctl-unit-ch, 0) * 1ch); }
+.ctl-slider-value > .ac-input::-webkit-inner-spin-button, .ctl-slider-value > .ac-input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
+.ctl-slider-unit { position: absolute; top: 0; right: 9px; bottom: 0; display: flex; align-items: center; color: var(--fg-3); font-size: 12px; pointer-events: none; }
+
+/* ── Segments: one choice of a few in one box; the picked one is lit ── */
+.ctl-chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* ── Chip: a word to press in a row of them; the picked one is lit ── */
+.ctl-chip { display: inline-flex; flex: none; align-items: center; min-height: var(--ctl-field-h); padding: 0 12px; border: 0; border-radius: 6px; background: var(--field-bg, var(--bg-tint)); color: var(--fg-1); font: inherit; font-size: 13px; white-space: nowrap; cursor: pointer; }
+.ctl-chip:hover:not(:disabled) { background: color-mix(in oklab, var(--fg-1) 10%, var(--bg-tint)); }
+.ctl-chip[aria-checked="true"] { background: color-mix(in oklab, var(--fg-1) 18%, var(--bg-tint)); font-weight: 600; }
+.ctl-chip:disabled { opacity: .5; cursor: default; }
+@media (pointer: coarse) { .ctl-chip { min-height: 36px; } }
+
+/* ── Ticks: small boxes in columns of one width ── */
+.ctl-ticks { display: inline-grid; flex: none; grid-auto-flow: column; grid-auto-columns: 30px; justify-items: center; align-items: center; }
+.ctl-ticks-head { color: var(--fg-3); font-size: 11px; font-weight: 650; }
+.ctl-tick { display: grid; place-items: center; width: 30px; height: 30px; cursor: pointer; }
+.ctl-tick > input { appearance: none; -webkit-appearance: none; display: grid; place-items: center; box-sizing: border-box; width: 18px; height: 18px; margin: 0; border: 0; border-radius: 5px; background: color-mix(in oklab, var(--fg-1) 16%, transparent); cursor: inherit; }
+.ctl-tick > input::after { content: ""; box-sizing: border-box; width: 6px; height: 10px; margin-top: -2px; border: solid transparent; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.ctl-tick > input:checked { background: var(--fg-1); }
+.ctl-tick > input:checked::after { border-color: var(--bg-0); }
+.ctl-tick > input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.ctl-tick:has(> input:disabled) { cursor: default; }
+.ctl-tick > input:disabled { opacity: .55; }
+
+/* ── Choice rows: one filled box as a field is, one row per option, the hint beside the title
+   (it wraps under only when the row is too narrow); the picked row has the stronger fill ── */
+.ctl-choices { display: grid; width: 100%; border-radius: var(--field-radius, 6px); background: var(--field-bg, var(--panel-well, var(--bg-tint))); overflow: hidden; }
 .ctl-choice { display: flex; gap: 10px; align-items: center; min-height: var(--ctl-h); box-sizing: border-box; padding: 6px 12px; cursor: pointer; }
-.ctl-choice + .ctl-choice { border-top: var(--border-width) solid var(--border); }
-.ctl-choice:has(input:checked) { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.ctl-choice:has(input:checked) { background: color-mix(in oklab, var(--fg-1) 10%, transparent); }
 .ctl-choice:has(input:disabled) { opacity: .6; cursor: default; }
 .ctl-choice input { margin: 0; flex-shrink: 0; }
 .ctl-choice-text { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 8px; row-gap: 2px; min-width: 0; }
 .ctl-choice-title { font-size: 13px; font-weight: 600; color: var(--fg-1); }
 .ctl-choice-hint { font-size: 12px; color: var(--fg-3); }
+
+/* Where the device draws its own few colours, fills are gone: a line shows these instead. */
+@media (forced-colors: active) { .conn-toggle-track, .ctl-choices, .ctl-chip { border: 1px solid; } }
 
 /* ── Labels and hints (.ac-label, .ac-hint) ── */
 /* ── Mobile keyboard: clear the bottom clutter off a focused field */

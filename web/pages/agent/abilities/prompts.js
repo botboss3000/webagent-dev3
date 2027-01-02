@@ -5,6 +5,7 @@
 // (crates/modules/storage/host/src/prompt_slots.rs).
 import { requestTouchVibration } from '../../../components/vibrate/vibrate.js';
 import { unfold } from '../../../components/motion/motion.js';
+import { createTextArea } from '../../../components/config-controls/config-controls.js';
 import { createConfigList } from '../../../components/config-rows/config-rows.js';
 import { addModeField, MODE_FIELDS, modeTitle } from '../agent-models/mode-fields.js';
 import { agentPagePath } from '../../../shell/agent-address.js';
@@ -47,11 +48,11 @@ export { PROFILE, MAIN, promptTitle, promptsOf } from './prompt-names.js';
  * `figureFor(key)` gives a row its token figure, and `form` keeps what is typed in a new prompt, and which row is
  * open (`form.shown`), while the page draws itself again. `write(name, content, revision)` puts a prompt's text in
  * the draft (revision 0: a new one), and `added()` draws the page with it. `path` is the agent's …/slots, for the
- * versions. `modes` are the chat modes with their drafted texts; `savedMode(id, key)` and `writeMode(id, key, text)`
+ * versions. `modes` are the chat modes with their drafted texts; `writeMode(id, key, text)`
  * read and draft them, and `editModes` says whether this person may.
  */
 export function buildPromptsList({ slots, failed = false, figureFor, agentId, form, path, request, write, added,
-  modes = [], editModes = false, savedMode, writeMode }) {
+  modes = [], editModes = false, writeMode }) {
   const list = node('div', 'list v3-ability-tools ab-rows ab-prompts');
   if (failed) {
     list.append(node('p', 'ac-hint ab-prompts-note', 'The agent’s prompts could not be loaded. Reload the page to try again.'));
@@ -72,7 +73,7 @@ export function buildPromptsList({ slots, failed = false, figureFor, agentId, fo
   for (const slot of [...profile, ...own])
     add(slot.slot_name, slotRow(slot, { figureFor, agentId, path, request, write, others: own.filter(other => other !== slot) }));
   if (modes.length) list.append(node('h3', 'ab-prompts-title', 'Modes & Per Turn Guidance'), modesNote(agentId));
-  for (const mode of modes) add('mode/' + mode.id, modeRow(mode, { edit: editModes, savedMode, writeMode }));
+  for (const mode of modes) add('mode/' + mode.id, modeRow(mode, { edit: editModes, writeMode }));
   return list;
 }
 
@@ -97,10 +98,7 @@ function newPrompt({ slots, form, add, added }) {
   name.maxLength = MAX_NAME;
   name.autocomplete = 'off';
   name.value = form.name || '';
-  const text = node('textarea', 'ac-input');
-  text.rows = 6;
-  text.maxLength = MAX_TEXT;
-  text.value = form.content || '';
+  const words = createTextArea({ value: form.content || '', maxLength: MAX_TEXT, bytes: true, minHeight: 120 }), text = words.input;
   const field = (label, control, hint) => {
     const wrap = node('label', 'ab-prompt-field');
     wrap.append(node('span', '', label), control, node('small', '', hint));
@@ -115,7 +113,7 @@ function newPrompt({ slots, form, add, added }) {
   const actions = node('div', 'ab-prompt-actions');
   actions.append(submit, cancel);
   band.append(field('Name', name, 'What you’ll find it by, such as seasons.'),
-    field('Prompt', text, 'Sent with every request, once you save.'), problem, actions);
+    field('Prompt', words.element, 'Sent with every request, once you save.'), problem, actions);
   band.noValidate = true;
 
   const show = on => {
@@ -127,7 +125,7 @@ function newPrompt({ slots, form, add, added }) {
   open.addEventListener('click', event => { requestTouchVibration(event); show(band.hidden); void unfold(band, !band.hidden); if (!band.hidden) name.focus(); });
   name.addEventListener('input', () => { form.name = name.value; problem.textContent = ''; });
   text.addEventListener('input', () => { form.content = text.value; problem.textContent = ''; });
-  const clear = () => { form.name = form.content = name.value = text.value = problem.textContent = ''; show(false); };
+  const clear = () => { form.name = form.content = name.value = problem.textContent = ''; words.setValue(''); show(false); };
   cancel.addEventListener('click', () => { clear(); void unfold(band, false); open.focus(); });
   band.addEventListener('submit', event => {
     event.preventDefault();
@@ -159,7 +157,7 @@ function modesNote(agentId) {
 }
 
 // A chat mode's texts the model is told (instructions, per-turn label and guidance); they save with the page.
-function modeRow(mode, { edit, savedMode, writeMode }) {
+function modeRow(mode, { edit, writeMode }) {
   const title = modeTitle(mode) + ' mode', texts = { ...mode }, fields = MODE_FIELDS.filter(field => field.told);
   const row = node('div', 'list-row prompt-item');
   Object.assign(row.dataset, { promptMode: mode.id, draftKey: 'mode/' + mode.id, draftFit: 'row', searchItem: '', searchIn: 'prompts' });
@@ -175,7 +173,7 @@ function modeRow(mode, { edit, savedMode, writeMode }) {
   makeRowExpandable(row, { icon: iconHtml('messages-square'), load: () => {
     const part = node('div'), list = createConfigList(part, { label: title, plain: true });
     for (const field of fields)
-      addModeField(list, field, { value: texts[field.key] || '', saved: () => savedMode(mode.id, field.key), disabled: !edit,
+      addModeField(list, field, { value: texts[field.key] || '', disabled: !edit,
         change: next => { texts[field.key] = next; paint(); writeMode(mode.id, field.key, next); } }).dataset.modeField = field.key;
     return [part];
   } });
@@ -226,12 +224,8 @@ function slotRow(slot, { figureFor, agentId, path, request, write, others }) {
 
 /** The text field of a prompt: each edit goes to the draft; a text over the limits says so under it. */
 function promptField({ title, rows, value, others, change }) {
-  const element = node('div', 'ab-prompt-field'), area = node('textarea', 'ac-input');
+  const element = node('div', 'ab-prompt-field'), words = createTextArea({ label: title, value, maxLength: MAX_TEXT, bytes: true, minHeight: rows * 20 }), area = words.input;
   const problem = node('p', 'v3-toggle-error ab-prompt-problem');
-  area.rows = rows;
-  area.maxLength = MAX_TEXT;
-  area.value = value;
-  area.setAttribute('aria-label', title);
   problem.setAttribute('role', 'alert');
   const changed = () => {
     const size = bytes(area.value);
@@ -240,8 +234,8 @@ function promptField({ title, rows, value, others, change }) {
     change(area.value).catch(error => { problem.textContent = error.message; });
   };
   area.addEventListener('input', changed);
-  element.append(area, problem);
-  return { element, set(next) { area.value = next; changed(); area.focus(); } };
+  element.append(words.element, problem);
+  return { element, set(next) { words.setValue(next); changed(); area.focus(); } };
 }
 
 /** The History button under a saved prompt, which opens and closes its versions. */

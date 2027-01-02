@@ -10,6 +10,8 @@ import { components, chatComponents } from '../../../components/components.js';
 import { agentAvatarHtml } from '../../../components/agent-avatar/agent-avatar.js';
 import { icon, iconNames } from '../../../components/icon/icon.js';
 import { installPress } from '../../../components/press/press.js';
+import { createColourField } from '../../../components/colour-picker/colour-picker.js';
+import { createSelect, createSlider, createTicks } from '../../../components/config-controls/config-controls.js';
 import { installSelectLists } from '../../../components/select-list/select-list.js';
 import { applySurface, loadSharedStyles, resolveSurface } from '../../../components/appearance/appearance.js';
 
@@ -350,7 +352,10 @@ const SPECIMENS = {
     return withChoices(body, [{ key: 'side', label: 'Side', options: [['left', 'Left'], ['right', 'Right'], ['bottom', 'Bottom']] }], (stage, { side }) => {
       const screen = node('div', 'g-frame g-shelf-stage');
       screen.append(pressable('Open the shelf', () => {
-        const panel = node('div', 'card g-shelf-panel');
+        // From the bottom it shows the shelf's own look and handle.
+        const sheet = side === 'bottom';
+        const panel = node('div', sheet ? 'g-shelf-sheet' : 'card g-shelf-panel');
+        if (sheet) { const grip = node('div', 'shelf-grip'); grip.append(node('span')); panel.append(grip); }
         const backdrop = node('div', 'g-shelf-backdrop');
         const shelf = createShelf({ side, panel, backdrop });
         backdrop.addEventListener('click', () => shelf.close());
@@ -413,9 +418,22 @@ const SPECIMENS = {
     const brief = rows.createBriefRow(list, { title: 'Brief row', hint: 'createBriefRow: one line of its hint until it is pressed, for a list of things that open; its field here is a state field', field: state }).row;
     brief.addEventListener('click', (event) => { if (!event.target.closest('button')) brief.classList.toggle('list-row-open'); });
     rows.createAddressRow(list, { title: 'Address row', hint: 'createAddressRow: a field per web address, completed when it is left', value: 'https://www.example.com', onSave: saved });
-    rows.createLongTextRow(list, { title: 'Long text row', hint: 'createLongTextRow: the rich-text editor', value: 'Be brief and **plain**.', minHeight: 80, onSave: saved });
+    rows.createListRow(list, { title: 'List row', hint: 'createListRow: a field per text, and an empty one for the next until there are enough', each: 'Question', value: ['Where is my order?'], max: 4, maxLength: 120, placeholder: 'Enter a question', onSave: saved });
+    rows.createLongTextRow(list, { title: 'Long text row', hint: 'createLongTextRow: a plain field of several lines', value: 'Be brief and plain.', minHeight: 80, onSave: saved });
     rows.createReadTextRow(list, { title: 'Read text row', hint: 'createReadTextRow: read-only text', value: 'Assembled by the server; not editable here.', minHeight: 40 });
     rows.createActionRow(list, { title: 'Action row', hint: 'createActionRow: buttons', actions: [{ label: 'Test', onClick: () => {} }, { label: 'Apply', kind: 'primary', onClick: () => {} }, { label: 'Remove', kind: 'danger', onClick: () => {} }] });
+    // The rows of a setting that can differ per layout, and of things in an order, in a group that opens.
+    rows.createConfigGroup(body, { title: 'createConfigGroup: rows that open in place', count: 4, open: true, fill: (stage) => {
+      const columns = [['all', 'Everywhere', 'E'], ['phone', 'Phone', 'P'], ['desktop', 'Desktop', 'D']];
+      const ticks = (...on) => createTicks({ label: 'Where it counts', options: columns.map(([value, label]) => ({ value, label, hint: label, checked: on.includes(value) })) }).element;
+      rows.createRowHeading(stage, 'createRowHeading: a heading between rows');
+      rows.createValuesRow(stage, { title: 'createValuesRow: one value' }).addValue({ ticks: ticks('all'), app: 'The app’s value: 12', controls: [createSlider({ label: 'Corner radius', value: 12, max: 40, unit: 'px' }).element] });
+      const split = rows.createValuesRow(stage, { title: 'createValuesRow: a value per layout', changed: true });
+      for (const [id, label] of [['desktop', 'Desktop'], ['phone', 'Phone']]) {
+        split.addValue({ label, ticks: ticks(id), onReset: () => {}, controls: [createSelect({ label, options: [['a', 'First'], ['b', 'Second']], value: 'a' }).element, createColourField({ label: label + ' colour', value: '#1D4ED8' }).element] });
+      }
+      rows.createOrderRow(stage, { title: 'createOrderRow', earlier: { words: 'Move earlier', onPress: () => {}, disabled: true }, later: { words: 'Move later', onPress: () => {} }, actions: [{ label: 'Remove', onPress: () => {} }] });
+    } });
     const heading = document.createElement('p');
     heading.className = 'card-note';
     heading.textContent = 'createConfigForm: one form whose options are live below.';
@@ -483,7 +501,7 @@ const SPECIMENS = {
       <select class="ac-input" style="width: 180px; border-radius: 999px" aria-label="Fruit"><optgroup label="Citrus"><option>Lemon</option><option>Orange</option></optgroup><optgroup label="Other"><option>Apple</option><option disabled>Pear (sold out)</option></optgroup></select>
     </div>`,
   // The bare inputs on their own; Config rows above wraps each of them in a setting row.
-  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createStateField, createStepper, createChoiceCards }) => withChoices(body, [
+  'config-controls': (body) => live(body, '../../../components/config-controls/config-controls.js', ({ createSwitch, createSelect, createTextField, createTextArea, createStateField, createStepper, createSlider, createChip, createTicks, createChoiceCards }) => withChoices(body, [
     { key: 'disabled', label: 'Switched off' },
   ], (stage, { disabled }) => {
     const row = node('div', 'g-row');
@@ -493,18 +511,37 @@ const SPECIMENS = {
       createTextField({ label: 'Text', placeholder: 'Type here', disabled }).element,
       ...[['Off', 'off'], ['On request', 'request'], ['Loaded', 'loaded']].map((shown) => { const state = createStateField({ disabled }); state.show(...shown); return state.element; }),
       createStepper({ label: 'Number', value: 4000, min: 0, max: 100000, step: 100, disabled }).element,
+      createSlider({ label: 'Slider', value: 40, unit: '%', disabled }).element,
+      createChip({ label: 'Picked chip', picked: true, disabled }).element, createChip({ label: '+ Chip', disabled }).element,
+      createTicks({ label: 'Ticks', options: [{ value: 'a', label: 'First', checked: true, disabled }, { value: 'b', label: 'Second', disabled }] }).element,
     );
     const more = node('div');
-    more.innerHTML = '<textarea class="ac-input" rows="2" aria-label="Several lines" placeholder="Several lines"></textarea><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone"><code class="ac-input ac-input-text">https://example.com/a-text-to-copy</code>';
+    more.innerHTML = '<span></span><input class="ac-input ac-input-lg" aria-label="Large" placeholder="Large, for a form that stands alone"><code class="ac-input ac-input-text">https://example.com/a-text-to-copy</code>';
     for (const field of more.children) field.disabled = disabled;
+    more.firstElementChild.replaceWith(createTextArea({ label: 'Several lines', defaultText: 'Several lines. What applies while it is empty stands here in grey.', maxLength: 200, disabled }).element);
     stage.append(row, createChoiceCards({ label: 'Choice', disabled, options: [{ value: 'ask', title: 'Ask', hint: 'Investigate and recommend' }, { value: 'plan', title: 'Plan', hint: 'Agree the plan first' }], value: 'ask' }).element, more);
   })),
+  'rolling-number': (body) => live(body, '../../../components/rolling-number/rolling-number.js', ({ createRollingNumber }) => {
+    const number = createRollingNumber({ value: 995 }), row = node('div', 'g-row');
+    row.append(pressable('− 7', () => number.setValue(Math.max(0, number.getValue() - 7))), number.element, pressable('+ 7', () => number.setValue(number.getValue() + 7)));
+    body.append(row);
+  }),
+  'slide-toggle': (body) => live(body, '../../../components/slide-toggle/slide-toggle.js', ({ createSlideToggle }) => withChoices(body, [
+    { key: 'disabled', label: 'Switched off' },
+  ], (stage, { disabled }) => {
+    const row = node('div', 'g-row');
+    row.append(
+      createSlideToggle({ label: 'Pill', round: true, options: [{ value: 'desktop', label: 'Desktop' }, { value: 'phone', label: 'Phone' }, { value: 'widget', label: 'Widget' }], value: 'desktop', disabled }).element,
+      createSlideToggle({ label: 'In a setting', options: [{ value: 'design', label: 'Design' }, { value: 'content', label: 'Content' }], value: 'design', disabled }).element,
+    );
+    stage.append(row);
+  })),
   // The picker on its own, and as a colour field opens it.
-  'colour-picker': (body) => live(body, '../../../components/colour-picker/colour-picker.js', ({ createColourPicker, openColourPicker }) => {
+  'colour-picker': (body) => live(body, '../../../components/colour-picker/colour-picker.js', ({ createColourPicker, openColourPicker, createColourField: field }) => {
     const said = paragraph('card-note', '#1D4ED8');
     const onInput = (hex) => { said.textContent = hex; };
     body.append(createColourPicker({ value: '#1D4ED8', label: 'Sample colour', onInput }).element, said,
-      pressable('Open it by a button', (anchor) => openColourPicker({ anchor, value: said.textContent, label: 'Sample colour', onInput })));
+      pressable('Open it by a button', (anchor) => openColourPicker({ anchor, value: said.textContent, label: 'Sample colour', onInput })), field({ value: '#1D4ED8', label: 'Sample colour field', onInput }).element);
   }),
   'expand-list': (body) => live(body, '../../../components/expand-list/expand-list.js', ({ createExpandList }) => withChoices(body, [
     { key: 'status', label: 'First row', options: [['in-progress', 'In progress'], ['pending', 'Pending'], ['completed', 'Completed'], ['need-help', 'Needs help'], ['failed', 'Failed'], ['cancelled', 'Cancelled']] },

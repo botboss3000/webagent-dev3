@@ -429,27 +429,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "circle",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#ffffff",
-                "light": "#ffffff"
-              },
-              "ink": {
-                "dark": "#0e8a85",
-                "light": "#0e8a85"
-              },
-              "radius_px": "pill",
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Here to help"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -539,15 +518,29 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "circle",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#ffffff",
+                "light": "#ffffff"
+              },
+              "ink": {
+                "dark": "#0e8a85",
+                "light": "#0e8a85"
+              },
+              "radius_px": "pill",
+              "style": "flat"
+            }
           }
         },
         "rows": [
           {
             "center": [],
-            "left": [
-              "agent-avatar",
-              "agent-name"
-            ],
+            "left": [],
             "right": [
               "session-title"
             ]
@@ -580,9 +573,7 @@
           {
             "center": [],
             "left": [
-              "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "sidebar"
             ],
             "right": [
               "session-title"
@@ -610,9 +601,7 @@
           {
             "center": [],
             "left": [
-              "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "window-grip"
             ],
             "right": [
               "session-button",

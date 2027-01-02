@@ -23,7 +23,7 @@ function transport(agentId, meta) {
       }
       // Nothing is ever sent: a send shows the chat's own "Message not sent" panel.
       if (method === 'POST' && /\/messages$/.test(url)) throw Object.assign(new Error('This is the message-not-sent panel: the sample chat sends nothing.'), { status: 503 });
-      if (url === '/models/agents') return { agents: [{ id: previewAgent(agentId), name: meta?.name || 'Agent', avatar_color: meta?.avatar_color || '', avatar_image: meta?.avatar_image || '' }] };
+      if (url === '/models/agents') return { agents: [{ id: previewAgent(agentId), name: meta?.name || 'Agent', description: meta?.description || '', avatar_color: meta?.avatar_color || '', avatar_image: meta?.avatar_image || '' }] };
       if (url.includes('/allowance')) return { limits: [] };
       return {};
     },
