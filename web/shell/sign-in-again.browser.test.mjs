@@ -233,11 +233,14 @@ test('a form that did not load leaves nothing behind, and the box comes at the n
 
 test('the box gives the reason the app knows', LIMIT, async () => {
   const { context, page } = await start('ana');
-  await page.evaluate(() => sessionStorage.setItem('v3-signed-out-message', 'Password changed. Sign in again.'));
-  // The open page is left first: it could show the box, and use up the reason, before the new one loads.
-  await page.goto('about:blank');
+  // As after a changed password: the page also notices the end by itself, and may show the box before it reloads.
   person = null;
-  await page.goto(APP);
+  await page.evaluate(() => {
+    window.before = true;
+    window.dispatchEvent(new CustomEvent('v3-account-signed-out', { detail: { message: 'Password changed. Sign in again.' } }));
+    void fetch('/api/v3/notifications/counts');
+  });
+  await page.waitForFunction(() => !window.before);
   await notice(page).getByText('Password changed. Sign in again.').waitFor();
   await context.close();
 });

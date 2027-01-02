@@ -1148,13 +1148,14 @@ async function boot() {
   // The Manage account page reports a sign-out (password change, own sign-in revoked);
   // reloading drops every mounted page and shows the signed-out shell.
   window.addEventListener('v3-account-signed-out', async (event) => {
-    // The sign-in form shows why after the reload (for example, too many wrong passwords).
-    try { if (event.detail?.message) sessionStorage.setItem('v3-signed-out-message', event.detail.message); } catch {}
     // Notifications stop here first, whatever the sign-out answered (at most 2 seconds).
     await import('../push/device.js').then((push) => push.signedOut()).catch(() => {});
     const cache = await import('../chat/core/conversation-cache.js');
     await cache.clearConversations().catch(() => {});
     try { sessionStorage.removeItem('v3-builds-last-answer'); } catch {}
+    // The sign-in form shows why after the reload (for example, too many wrong passwords). Kept only now: a form that
+    // opens on this page meanwhile would use it up.
+    try { if (event.detail?.message) sessionStorage.setItem('v3-signed-out-message', event.detail.message); } catch {}
     window.location.reload();
   });
 

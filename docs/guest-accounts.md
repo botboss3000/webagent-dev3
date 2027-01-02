@@ -128,7 +128,7 @@ creates no guest account and no chat. Case does not matter, and one card replace
   Creating an account keeps the open chat; a guest who signs in comes back on the same agent
   without the guest's chat.
 - **Already signed in:** the card says who is signed in and offers Sign out, which ends the sign-in
-  for the whole app in this browser.
+  for the whole app in this browser. In the browser extension's side panel it opens the app to sign out there instead.
 - **Website widget:** the card holds no password field; its button opens sign-in in a popup at the
   app's address (`docs/chat-widget.md`, "Authentication and limitations").
 
