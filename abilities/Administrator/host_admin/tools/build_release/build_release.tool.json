@@ -56,7 +56,7 @@
       "candidate_job": {"type": "string", "pattern": "^[0-9a-f-]{36}$"},
       "bump": {"type": "string", "enum": ["patch", "minor", "major"]},
       "notes": {"type": "string", "maxLength": 4000},
-      "summary": {"type": "string", "maxLength": 200},
+      "summary": {"type": "string", "maxLength": 2000},
       "lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80},
       "answers": {"type": "array", "minItems": 1, "maxItems": 60, "items": {"type": "object", "properties": {"lesson_id": {"type": "string", "pattern": "^[a-z0-9]+(-[a-z0-9]+)*$", "maxLength": 80}, "answer": {"type": "string", "enum": ["helped", "not_needed", "wrong"]}, "reason": {"type": "string", "maxLength": 500}}, "required": ["lesson_id", "answer"], "additionalProperties": false}},
       "missing": {"type": "string", "maxLength": 500},
