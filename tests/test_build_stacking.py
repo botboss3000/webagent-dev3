@@ -61,13 +61,41 @@ class StackingTests(unittest.TestCase):
         self.begin("task-empty")
         with self.assertRaisesRegex(ValueError, "has no draft yet"):
             self.begin("task-top", on="task-empty")
-        with self.assertRaisesRegex(ValueError, "not an open isolated task"):
+        with self.assertRaisesRegex(ValueError, "neither an open isolated task"):
             self.begin("task-top", on="task-missing")
         self.stacked()
         with self.assertRaisesRegex(ValueError, "one level only"):
             self.begin("task-third", on="task-top")
         with self.assertRaisesRegex(ValueError, "stacks only a new task"):
             self.begin("task-base", on="task-top")
+
+    def test_begin_on_a_task_already_handed_in(self):
+        self.begin("task-base")
+        self.edit("task-base", "base-edit-1")
+        base = self.item("task-base")
+        base.update(status="closed", job_id="job-base-0002", finished_at=1)
+        job = self.broker.jobs["job-base-0002"] = {"job_id": "job-base-0002", "task_id": "task-base",
+                                                   "operation": "build_deploy", "status": "queued"}
+        try:
+            # Whatever its release is waiting for, the draft is a base; a release that is over is not.
+            for status in ("failed", "cancelled", "completed"):
+                job["status"] = status
+                with self.assertRaisesRegex(ValueError, "nor one whose release is on its way"):
+                    self.begin("task-top", on="task-base")
+            job["status"] = "parked"
+            self.assertEqual(self.begin("task-top", on="task-base")["stacked_on"], "task-base")
+            self.assertEqual(self.read("task-top", PAGE), "base-edit-1\n")
+            self.edit("task-top", "top-edit-1", path=OTHER)
+            sent = self.notes()
+            self.assertIn("waiting_on_base", self.broker._stack_hold({"job_id": "job-top-0004", "task_id": "task-top"}))
+            self.broker.stack_upkeep()
+            self.assertEqual(sent, [])  # the base is frozen and its release on its way: nothing to do or ask
+            job["status"] = "completed"
+            self.broker.stack_upkeep()
+            self.assertNotIn("stacked_on", self.item("task-top"))
+            self.assertEqual(self.read("task-top", OTHER), "top-edit-1\n")
+        finally:
+            del self.broker.jobs["job-base-0002"]
 
     def test_refit_when_the_base_draft_changes(self):
         self.stacked()

@@ -10941,13 +10941,21 @@ class Broker:
     def _task_named(self, task_id):
         return next((i for i in self.work.values() if i.get("task_id") == task_id), None)
 
+    def _release_on_its_way(self, task_id):
+        """Whether a release of this task is queued, running, parked or waits for a decision."""
+        return any(j.get("task_id") == task_id and j.get("operation") in RELEASE_OPERATIONS
+                   and j.get("status") in ("queued", "running", "parked", "needs_decision") for j in self.jobs.values())
+
     def _stack_base(self, on, task_id, trusted, workspace):
         """(A, A's draft archive, A's tree fingerprint) for a stacked begin, or ValueError naming why not."""
-        parent = next((i for i in self.work.values() if i.get("task_id") == on and i.get("status") == "open"), None)
+        refused = "begin on: task " + on + " is neither an open isolated task nor one whose release is on its way"
+        # A handed-in task is closed while its release waits or runs; its draft is frozen, so it is as good a base.
+        parent = next((i for i in self.work.values() if i.get("task_id") == on
+                       and (i.get("status") == "open" or i.get("status") == "closed" and self._release_on_its_way(on))), None)
         if parent is None or not parent.get("workspace_path"):
-            raise ValueError("begin on: task " + on + " is not an open isolated task")
+            raise ValueError(refused)
         if not (parent.get("user_id") == trusted.get("user_id") or trusted.get("local_caller") or self.administrator(trusted)):
-            raise ValueError("begin on: task " + on + " is not an open isolated task")
+            raise ValueError(refused)
         if on == task_id:
             raise ValueError("begin on: a task cannot stack on itself")
         if parent.get("stacked_on"):
@@ -11012,9 +11020,7 @@ class Broker:
         parent = self._task_named(on) or {}
         # Asked only when B's turn really came first: A open with no release of its own queued, running or parked.
         # While A's release is on its way B just waits; the question would be false and a yes would drop A for nothing.
-        on_its_way = parent.get("status") != "open" or any(
-            j.get("task_id") == on and j.get("operation") in RELEASE_OPERATIONS and j.get("status") in ("queued", "running", "parked")
-            for j in self.jobs.values())
+        on_its_way = parent.get("status") != "open" or self._release_on_its_way(on)
         if not on_its_way and item.get("stack_asked") != job["job_id"]:
             item["stack_asked"] = job["job_id"]
             self._save_work()
@@ -24625,7 +24631,7 @@ class Broker:
                         raise ValueError("begin purpose takes 1 to 4000 characters: the user's request in their words")
                     on = args.get("on")
                     if on is not None and (not isinstance(on, str) or not re.fullmatch(r"[A-Za-z0-9_-]{8,80}", on)):
-                        raise ValueError("begin on takes the task ID of an open task to stack on")
+                        raise ValueError("begin on takes the task ID of an open or handed-in task to stack on")
                     versions = (_live_preview_module().alternative(args.get("alternative_of"), args.get("version"))
                                 if args.get("alternative_of") is not None or args.get("version") is not None else None)
                     issues = args.get("issues")

@@ -1073,7 +1073,7 @@ def main():
     begin.add_argument("task_id")
     begin.add_argument("summary")
     begin.add_argument("--shared", action="store_true", help="legacy shared checkout coordination")
-    begin.add_argument("--on", metavar="TASK", help="stack on this open task: start from its draft, so this task's draft "
+    begin.add_argument("--on", metavar="TASK", help="stack on this open or handed-in task: start from its draft, so this task's draft "
                        "holds only its own change on top; its release waits for TASK's (README \"Stacked tasks\")")
     begin.add_argument("--alternative-of", metavar="NAME", help="this task is one of several versions of NAME (the same text on "
                        "each version's task); the Live preview shows one of them at a time (docs/live-preview.md)")

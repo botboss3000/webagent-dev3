@@ -5090,12 +5090,14 @@ absent. The auditor's brief marks the same pages with `open issue #N`.
 
 ## Stacked tasks
 
-Broker task `task-stacking` (2026-12-28). A task can build on another open task's unreleased work instead of redoing it:
+Broker task `task-stacking` (2026-12-28). A task can build on another task's unreleased work instead of redoing it:
 `begin B --on A` (`buildctl begin --on A`, `build_work` `on`) starts B's tree from A's current draft, so B's draft holds
 only B's own change on top of A, and B's checks run on A plus B.
 
-- **One level.** `on` is refused when A is itself stacked, has no draft yet, is not an open isolated task the caller may
-  read, or B already exists (only a new task stacks). The task records `stacked_on`.
+- **One level.** `on` is refused when A is itself stacked, has no draft yet, or B already exists (only a new task
+  stacks). A must be an isolated task the caller may read that is open or already handed in: closed, with its release
+  queued, running, parked or waiting for a decision. Its draft no longer changes then, unless that release fails and A is
+  reopened, which reaches B as any change of A's draft does. The task records `stacked_on`.
 - **Re-fit.** Housekeeping watches A's tree (a stat-only fingerprint). When A's draft changes, B is rebased onto it
   (`rebase_draft` with A's draft as the new base, for live files such as docs and ability files too); earlier check results are stale. Same-line misfits leave B unchanged
   and name the files once. A clean re-fit leaves B a board note without a wake; a misfit wakes B. Other tasks' releases never merge into B
