@@ -1,0 +1,21 @@
+[package]
+name = "webagent-channels-host-storage"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The tables of messaging app connections (docs/channels.md): connections, senders, the inbox and
+# the outbox, each changed only through this crate.
+[dependencies]
+anyhow = "1"
+serde_json = "1"
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
+webagent-host-core = { path = "../../../host-core" }
+
+[dev-dependencies]
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+webagent-host-core = { path = "../../../host-core", features = ["test-support"] }
+
+[lints]
+workspace = true

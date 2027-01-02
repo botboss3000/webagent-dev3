@@ -3171,6 +3171,32 @@ dependencies = [
 ]
 
 [[package]]
+name = "webagent-channels"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "hex",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tokio",
+ "url",
+ "webagent-web-egress",
+]
+
+[[package]]
+name = "webagent-channels-host-storage"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "serde_json",
+ "sqlx",
+ "tempfile",
+ "tokio",
+ "webagent-host-core",
+]
+
+[[package]]
 name = "webagent-chat"
 version = "0.1.0"
 dependencies = [

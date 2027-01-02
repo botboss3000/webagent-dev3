@@ -1,0 +1,19 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer; the messaging apps file is read live and is off by default.",
+  "settings": [
+    {"id":"channels.enabled","description":"Let agents connect messaging apps such as Telegram, in the whole app.","type":"boolean","pointer":"/enabled","layers":["app"],"examples":["switch on messaging apps","let agents answer on Telegram"],"areas":["channels","messaging","security"]},
+    {"id":"channels.providers.telegram","description":"Offer Telegram among the messaging apps.","type":"boolean","pointer":"/providers/telegram","layers":["app"],"examples":["switch off Telegram bots"],"areas":["channels","messaging"]},
+    {"id":"channels.connections_per_agent","description":"Messaging app connections one agent may have.","type":"integer","pointer":"/connections_per_agent","layers":["app"],"examples":["allow more bots per agent"],"areas":["channels","messaging"],"min":1,"max":20,"bounds":"validator"},
+    {"id":"channels.per_sender_per_minute","description":"Messages one sender may send in a minute before the rest wait.","type":"integer","pointer":"/per_sender_per_minute","layers":["app"],"examples":["limit messages per sender"],"areas":["channels","messaging","limits"],"min":1,"max":120,"bounds":"validator"},
+    {"id":"channels.send_attempts","description":"Attempts to send one answer part that the messaging app clearly did not take.","type":"integer","pointer":"/send_attempts","layers":["app"],"examples":["retry sending answers"],"areas":["channels","messaging"],"min":1,"max":10,"bounds":"validator"},
+    {"id":"channels.join_ms","description":"Messages of one sender that arrive within this many milliseconds are joined into one.","type":"integer","pointer":"/join_ms","layers":["app"],"examples":["join quick messages"],"areas":["channels","messaging"],"min":0,"max":10000,"bounds":"validator"},
+    {"id":"channels.max_parts","description":"Parts one answer is sent in at most; a longer one ends with a link to the app.","type":"integer","pointer":"/max_parts","layers":["app"],"examples":["send long answers in fewer parts"],"areas":["channels","messaging"],"min":1,"max":20,"bounds":"validator"},
+    {"id":"channels.oldest_message_hours","description":"Messages older than this when they are read (after an outage) are not answered.","type":"integer","pointer":"/oldest_message_hours","layers":["app"],"examples":["skip old messages after an outage"],"areas":["channels","messaging"],"min":1,"max":24,"bounds":"validator"},
+    {"id":"channels.finished_days","description":"Days finished incoming and outgoing message records are kept.","type":"integer","pointer":"/finished_days","layers":["app"],"examples":["keep message records shorter"],"areas":["channels","messaging","storage"],"min":1,"max":30,"bounds":"validator"},
+    {"id":"channels.visitor_days","description":"Days a sender without an account is remembered after their last message.","type":"integer","pointer":"/visitor_days","layers":["app"],"examples":["forget unregistered senders sooner"],"areas":["channels","messaging","privacy"],"min":1,"max":365,"bounds":"validator"}
+  ],
+  "excluded": {
+    "/_instructions": "Author guidance for the file; never configuration.",
+    "/schema_version": "Storage format marker validated by the rules, not an operator setting."
+  }
+}

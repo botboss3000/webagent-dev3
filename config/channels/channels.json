@@ -1,0 +1,14 @@
+{
+  "_instructions": "Messaging apps of agents (docs/channels.md). enabled is the switch for the whole app: off, every webhook answers 404, nothing is sent and the settings say the feature is off. Numbers bound what one connection or sender may do.",
+  "schema_version": 1,
+  "enabled": false,
+  "providers": {"telegram": true},
+  "connections_per_agent": 3,
+  "per_sender_per_minute": 10,
+  "send_attempts": 5,
+  "join_ms": 2000,
+  "max_parts": 5,
+  "oldest_message_hours": 24,
+  "finished_days": 7,
+  "visitor_days": 90
+}

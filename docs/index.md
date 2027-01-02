@@ -41,6 +41,7 @@ instead; the title is its front-matter title or first heading. `README.md`,
 | [Build lessons](build-lessons.md) | Build lessons: short hints shown to building sessions at edit and failure, how they are matched and bounded, answers, automatic retirement, flags and suggested candidates, what the Builds page shows, and which numbers are measured | living |
 | [Build protocol: what any new work must agree to (2026-12-01)](build-protocol.md) | Unified plan gates every new build is checked against | living |
 | [Capacity: how the server's processors, memory and run limits are shared](capacity.md) | Server capacity limits and how to choose values | living (maintained by codebase_admin skill) |
+| [Messaging apps of an agent](channels.md) | Messaging apps of an agent (Telegram first) - module, tables, switch; in progress (broker tasks channels-a, b, c) | wip |
 | [Chat transcript scrolling](chat-scrolling.md) | Chat transcript scrolling: where a sent message lands, the send animation, following and snapping, the drawn window, the saved place per session, the scroll debug trace | living |
 | [V3 chat widget](chat-widget.md) | Website chat widget config, floating window, side panel or in-page layout, loader, returning visitors (resume tokens follow guest retention; one guest per website across its agents) and guest caps (shared with app guests) | spec |
 | [A plain-language tour of WebAgent v3](code-tour.md) | Plain-language architecture tour | living |
