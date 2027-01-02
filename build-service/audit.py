@@ -2256,15 +2256,19 @@ class AuditStore:
     def ended_chats(self, now=None):
         """Chats of auditors whose verdict no longer counts, for the app to stop: ended in the last STOP_CHAT_SECONDS and
         not in use again by a later auditor. One that ran out of time counts until a later auditor replaces it, and its chat
-        is never used again (resume_chat); a late audit's next try that only waits replaces nobody (newest_launch)."""
+        is never used again (resume_chat); a late audit's next try that only waits replaces nobody (newest_launch). Its
+        STOP_CHAT_SECONDS count from that replacement: a late audit's next try starts LATE_TRY_SECONDS after the old one,
+        or ends before it started (newest_launch refuses the old verdict from then on)."""
         now = _now() if now is None else now
         rows = self.db.execute(
-            "SELECT DISTINCT session_id FROM auditor_launches l WHERE (status='superseded' OR status='timed_out' AND EXISTS ("
+            "SELECT DISTINCT session_id FROM auditor_launches l WHERE (status='superseded' AND finished_at>? OR status='timed_out' AND EXISTS ("
             "SELECT 1 FROM auditor_launches r WHERE r.audit_id=l.audit_id AND r.role=l.role AND r.kind='launch' AND "
-            "r.rowid>l.rowid AND (r.role<>'postbuild' OR r.status<>'pending'))) AND kind='launch' AND "
-            "session_id IS NOT NULL AND finished_at>? AND NOT EXISTS (SELECT 1 FROM auditor_launches n WHERE "
+            "r.rowid>l.rowid AND COALESCE(r.acknowledged_at,CASE WHEN r.role<>'postbuild' THEN r.created_at "
+            "WHEN r.status<>'finished' THEN r.finished_at END)>?)) AND "
+            "kind='launch' AND session_id IS NOT NULL AND NOT EXISTS (SELECT 1 FROM auditor_launches n WHERE "
             "n.audit_id=l.audit_id AND n.rowid>l.rowid AND n.kind='launch' AND (n.session_id=l.session_id OR "
-            "(l.status='superseded' AND n.role=l.role AND n.status='pending' AND COALESCE(n.waits_build,0)=0)))", (now - STOP_CHAT_SECONDS,))
+            "(l.status='superseded' AND n.role=l.role AND n.status='pending' AND COALESCE(n.waits_build,0)=0)))",
+            (now - STOP_CHAT_SECONDS, now - STOP_CHAT_SECONDS))
         return [row["session_id"] for row in rows.fetchall()]
 
     def resume_chat(self, launch):

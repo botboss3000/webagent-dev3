@@ -3614,9 +3614,31 @@ class LateAuditTests(HostAuditRequestTests):
         with self.store.db:
             self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 1, first["id"]))
         self.assertEqual(self.call({"action": "pending"})["ended_chats"], [])
+        with self.store.db:  # the next try starts an hour after the first one's time ran out
+            self.store.db.execute("UPDATE auditor_launches SET finished_at=finished_at-? WHERE id=?",
+                                  (audit.LATE_TRY_SECONDS, first["id"]))
         self.due(aid)
         self.start(aid, "sess-2")
         self.assertEqual(self.store.ended_chats(), ["sess-1"])
+        self.assertEqual(self.store.ended_chats(time.time() + audit.STOP_CHAT_SECONDS + 5), [])
+
+    def test_a_slow_chat_stops_when_the_next_try_ends_before_it_started(self):
+        ends = {"ended": lambda aid, waiting: self.store.end_late(aid),
+                "cannot start": lambda aid, waiting: self.store.fail_launch(waiting["id"], "no connection"),
+                "verdict": lambda aid, waiting: self.verdict("sess-" + aid, "pass", [finding("guide")])}
+        for name, end in ends.items():
+            with self.subTest(name):
+                aid, _ = self.release()
+                self.due(aid)
+                first = self.start(aid, "sess-" + aid)
+                with self.store.db:
+                    self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE id=?", (time.time() - 1, first["id"]))
+                self.call({"action": "pending"})
+                [waiting] = self.launches(aid, "pending")
+                end(aid, waiting)
+                self.assertEqual("sess-" + aid in self.store.ended_chats(), name != "verdict")
+                self.assertNotIn("sess-" + aid, self.store.ended_chats(time.time() + audit.STOP_CHAT_SECONDS + 5))
+                self.store.end_late(aid)
 
     def test_each_proven_fault_is_filed_once(self):
         aid, job = self.release()
