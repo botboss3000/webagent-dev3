@@ -24,7 +24,7 @@ entries; it never sees their values. Asks for approval by default.
 ## Rules
 
 - A vault entry is typed only into a sign-in field (user name, email, password or one-time
-  code, also one known only by its label) on the entry's own https site, never into a card field. For a row of single
+  code, also one known only by its label) on the entry's own https site. A field for a payment card takes one only when it is named like a sign-in field. For a row of single
   boxes give the first box; most pages move on by themselves, so read the page afterwards. A password the person saved from the browser inside the
   app (`signin_…_password`) goes only into a password field.
 - Sign-in steps never run inside a `browser_read`, `browser_input` or saved script.

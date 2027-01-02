@@ -10,6 +10,7 @@
 mod base64;
 pub mod egress;
 pub mod host;
+mod page_text;
 pub mod png;
 mod pool;
 pub mod rules;

@@ -13,6 +13,7 @@
 //! Trusted cookie metadata is a separate dispatcher field, never a model argument. There
 //! is no caller-supplied JavaScript, origin, profile or filesystem path.
 use super::egress::Guard;
+use super::page_text;
 use super::rules::{
     canonical_id, compares_value, hash_allowed, origin_of, truthy, validate_args, validate_path,
     validate_trusted, validate_url, Pages, Preview, Scope, Site, Sites, Trusted, ANY_SITE,
@@ -123,6 +124,8 @@ struct State {
     steps: Vec<Value>,
     login_url: String,
     secrets: BTreeSet<String>,
+    /// Those of them that are a password or a code: no picture shows them either.
+    private: BTreeSet<String>,
 }
 
 /// A recorder: bounded PNG frames every second until stop, quota, lease or failure.
@@ -210,6 +213,16 @@ fn cut(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
+/// The first `limit` characters of a label, and the whole of a mark that stands for a value.
+fn cut_label(label: &str, limit: usize) -> String {
+    let mark = page_text::GONE.chars().count();
+    let end = label.match_indices(page_text::GONE).find_map(|(at, _)| {
+        let from = label[..at].chars().count();
+        (from < limit && limit < from + mark).then_some(from + mark)
+    });
+    cut(label, end.unwrap_or(limit))
+}
+
 fn io_fault(_: std::io::Error) -> Fault {
     Fault::backend("OSError")
 }
@@ -248,6 +261,12 @@ fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
     json!({"status":"success","app_signed_in":false,"allowed":allow,"blocked":block,"output":output})
 }
 
+/// Why no picture is taken of a page too long to be looked through for a typed password.
+const PICTURE_LONG: &str = "A password or code was typed here, and this page has too much text to \
+     be sure it does not show it, so no picture is taken. Use read with a selector.";
+/// Why no picture is taken.
+const PICTURE_SHOWS: &str = "The page shows a typed password or code in its own text, so no \
+     picture is taken. Use read, which leaves it out.";
 /// Why literal text is not typed into a field for a secret on a website.
 const SECRET_FIELD_TEXT: &str = "This field is for a password, a one-time code, a PIN or a card, \
      so no literal text is typed there. For a password or code, ask the person to save it with \
@@ -517,7 +536,7 @@ fn focus_summary(state: &State, focus: &Value, with_id: bool) -> Value {
     let label = if truthy(focus.get("secret")) {
         String::new()
     } else {
-        state.redact(&text_of(focus.get("label")))
+        cut_label(&state.redact(&text_of(focus.get("label"))), 60)
     };
     let mut used = json!({"tag":text_of(focus.get("tag")),"label":label});
     if with_id {
@@ -530,14 +549,43 @@ impl State {
     /// Removes the browser's own credentials from page-derived text.
     fn redact(&self, text: &str) -> String {
         let mut text = text.replace(&self.cookie, "[redacted]");
-        for secret in &self.secrets {
-            text = text.replace(secret.as_str(), "[redacted]");
+        if !self.secrets.is_empty() {
+            text = page_text::without(&text, &self.hidden());
         }
         if self.csrf.is_empty() {
             text
         } else {
             text.replace(&self.csrf, "[redacted]")
         }
+    }
+
+    /// Whether a vault value was typed here. A preview never gets one: what it keeps to itself is
+    /// its pass, which is used up as the page opens.
+    fn typed_values(&self) -> bool {
+        !self.secrets.is_empty() && self.preview.is_none()
+    }
+
+    /// What page text never returns once a vault value was typed: those values, in any encoding a
+    /// page might echo, and the browser's own credentials.
+    fn hidden(&self) -> BTreeSet<String> {
+        let mut hidden: BTreeSet<String> = self
+            .secrets
+            .iter()
+            .flat_map(|secret| secret_forms(secret))
+            .collect();
+        hidden.extend(
+            [&self.cookie, &self.csrf]
+                .into_iter()
+                .filter(|value| !value.is_empty())
+                .cloned(),
+        );
+        hidden
+    }
+
+    /// The length argument of a script that returns labels: whole ones once a vault value was
+    /// typed, as cutting comes after taking the value out.
+    fn label_length(&self) -> Value {
+        json!(if self.typed_values() { 4000 } else { 0 })
     }
 
     /// Removes every vault value typed in this browser from a result, in any encoding a
@@ -884,6 +932,7 @@ impl Service {
             steps: Vec::new(),
             login_url: String::new(),
             secrets: BTreeSet::new(),
+            private: BTreeSet::new(),
         };
         if !signed_in {
             if let Err(fault) = Self::record_process(&state) {
@@ -1127,6 +1176,15 @@ impl Service {
         Ok(value)
     }
 
+    /// Notes `value` as a password or code unless `element` is surely a field for neither.
+    async fn keep_private(state: &mut State, element: &Element, value: &str) {
+        let args = vec![element.reference()];
+        let asked = wd::execute(state.driver(), scripts::SECRET_FIELD, args).await;
+        if !matches!(asked, Ok(Value::Bool(false))) {
+            state.private.insert(value.to_owned());
+        }
+    }
+
     /// Whether `element` is a sign-in field for this vault entry, emptied for it: a password saved
     /// from the app's browser goes only into a password field.
     async fn takes(
@@ -1257,6 +1315,7 @@ impl Service {
                     });
                 }
                 let value = Self::secret_value(state, secrets, &name, step["totp"] == true).await?;
+                Self::keep_private(state, &element, &value).await;
                 wd::send_keys(state.driver(), &element, &value).await
             }
             Some("type") if step["text"].is_string() => {
@@ -1327,6 +1386,100 @@ impl Service {
             "site_cookies":Self::site_cookies(state, origin).await?}))
     }
 
+    /// The page's texts with which of them `selector` asks for, and the script's own answer.
+    async fn texts(state: &State, selector: &str) -> Result<(Value, Vec<page_text::Piece>), Fault> {
+        let raw = wd::execute(state.driver(), scripts::TEXTS, vec![Value::from(selector)]).await?;
+        let (mut texts, truncated) =
+            page_text::pieces(&raw).ok_or_else(|| Fault::rejected("Invalid bounded DOM result"))?;
+        if truncated {
+            page_text::drop_cut_end(&mut texts, &state.hidden());
+        }
+        Ok((raw, texts))
+    }
+
+    /// What `READ` returns, taken from the page's whole text once a vault value was typed.
+    async fn read_apart(state: &State, selector: &str, offset: usize) -> Result<Value, Fault> {
+        let (raw, texts) = Self::texts(state, selector).await?;
+        let text: Vec<char> = page_text::lines(&texts, &state.hidden())
+            .iter()
+            .flat_map(|line| line.chars().chain(['\n']))
+            .collect();
+        let end = offset.saturating_add(MAX_TEXT);
+        let longer = text.len() > end;
+        let shown: String = text.iter().skip(offset).take(MAX_TEXT).collect();
+        Ok(
+            json!({"text":shown,"missing":raw["missing"],"truncated":longer || raw["truncated"] == true,
+            "matches":raw["matches"],"next_offset":longer.then_some(end)}),
+        )
+    }
+
+    /// Refuses a picture while the page shows a typed password or code in its text, or has more
+    /// text than was looked through.
+    async fn picture_allowed(state: &State) -> Result<(), Fault> {
+        if state.private.is_empty() {
+            return Ok(());
+        }
+        let (raw, texts) = Self::texts(state, "").await?;
+        if page_text::shows(&texts, &state.private) {
+            return Err(Fault::rejected(PICTURE_SHOWS));
+        }
+        if raw["truncated"] == true {
+            return Err(Fault::rejected(PICTURE_LONG));
+        }
+        Ok(())
+    }
+
+    /// Where the page shows the typed values; `None` when that is not known for all of it.
+    async fn shown(state: &State) -> Option<page_text::Shown> {
+        let (raw, texts) = Self::texts(state, "").await.ok()?;
+        (raw["truncated"] != true).then(|| page_text::Shown::new(&texts, &state.hidden()))
+    }
+
+    /// `label` without what it shows of a value the page spreads over several elements.
+    fn clean_label(label: &mut String, shown: Option<&page_text::Shown>) {
+        match shown {
+            Some(shown) if !shown.tells(label) => {}
+            Some(_) => page_text::GONE.clone_into(label),
+            None => label.clear(),
+        }
+    }
+
+    /// Takes typed values out of every text of `result`, whatever case or spaces the page gives
+    /// them, and out of its labels also what they show of a value spread over several elements.
+    async fn clean_result(state: &State, result: &mut Value) {
+        fn each(key: &str, value: &mut Value, change: &mut dyn FnMut(&str, &mut String)) {
+            match value {
+                Value::String(text) => change(key, text),
+                Value::Array(items) => items.iter_mut().for_each(|item| each(key, item, change)),
+                Value::Object(map) => map
+                    .iter_mut()
+                    .for_each(|(key, item)| each(key, item, change)),
+                _ => {}
+            }
+        }
+        if !state.typed_values() {
+            return;
+        }
+        let hidden = state.hidden();
+        let mut labels = false;
+        each("", result, &mut |key, text| {
+            // What the caller named itself, and the worker's own file.
+            if !["action", "path", "vault"].contains(&key) {
+                *text = page_text::without(text, &hidden);
+            }
+            labels |= key == "label" && !text.is_empty();
+        });
+        if !labels {
+            return;
+        }
+        let shown = Self::shown(state).await;
+        each("", result, &mut |key, text| {
+            if key == "label" && !text.is_empty() {
+                Self::clean_label(text, shown.as_ref());
+            }
+        });
+    }
+
     /// Polls one fixed condition every 50 ms until it holds or the bounded timeout ends.
     async fn wait_for(state: &State, args: &Map<String, Value>) -> Result<Value, Fault> {
         let started = Instant::now();
@@ -1336,6 +1489,11 @@ impl Service {
             .unwrap_or(5000);
         let deadline = started + Duration::from_millis(timeout);
         let condition = text_of(args.get("condition"));
+        // The page is never asked whether it holds a text once a vault value was typed: it would
+        // answer for a part of that value too.
+        let apart = condition == "text" && state.typed_values();
+        let wanted = text_of(args.get("text"));
+        let selector = text_of(args.get("selector"));
         let call = vec![
             Value::from(condition.clone()),
             Value::from(text_of(args.get("selector"))),
@@ -1343,11 +1501,18 @@ impl Service {
             args.get("quiet_ms").cloned().unwrap_or_else(|| json!(500)),
         ];
         let met = loop {
-            let met = wd::execute(state.driver(), scripts::CHECK, call.clone()).await? == true;
+            let asked = Instant::now();
+            let met = if apart {
+                let (_, texts) = Self::texts(state, &selector).await?;
+                page_text::holds(&texts, &state.hidden(), &wanted)
+            } else {
+                wd::execute(state.driver(), scripts::CHECK, call.clone()).await? == true
+            };
             if met || Instant::now() >= deadline {
                 break met;
             }
-            tokio::time::sleep(Duration::from_millis(50)).await;
+            // A large page is not asked without a pause.
+            tokio::time::sleep(asked.elapsed().max(Duration::from_millis(50))).await;
         };
         let now = Instant::now();
         Ok(
@@ -1477,6 +1642,7 @@ impl Service {
         }
         Self::apply_viewport(state).await?;
         let sampled = async {
+            Self::picture_allowed(state).await?;
             Self::mask(state).await?;
             let mut samples = Vec::new();
             for (x, y) in points {
@@ -1493,6 +1659,7 @@ impl Service {
                 samples.push(json!({"x":x,"y":y,
                     "color":format!("#{red:02x}{green:02x}{blue:02x}"),"rgb":[red,green,blue]}));
             }
+            Self::picture_allowed(state).await?;
             Ok::<_, Fault>(samples)
         }
         .await;
@@ -1505,8 +1672,11 @@ impl Service {
     async fn screenshot(&self, state: &mut State) -> Result<Value, Fault> {
         let captured = async {
             Self::apply_viewport(state).await?;
+            Self::picture_allowed(state).await?;
             Self::mask(state).await?;
             let data = wd::screenshot(state.driver()).await?;
+            // The page may have shown it meanwhile.
+            Self::picture_allowed(state).await?;
             self.artifact(state, &data)
         }
         .await;
@@ -1545,6 +1715,7 @@ impl Service {
             vec![
                 Value::from(selector),
                 Value::from(state.observed_selector.clone()),
+                state.label_length(),
             ],
         )
         .await?;
@@ -1609,8 +1780,12 @@ impl Service {
                 "Input target is not visible and enabled; it may be inside a closed menu or panel, or disabled",
             ));
         }
-        let used = json!({"tag":text_of(target.get("tag")),
-            "label":state.redact(&text_of(target.get("label")))});
+        let mut label = state.redact(&text_of(target.get("label")));
+        if state.typed_values() && !label.is_empty() {
+            // Before the action: the page may be another one after it.
+            Self::clean_label(&mut label, Self::shown(state).await.as_ref());
+        }
+        let used = json!({"tag":text_of(target.get("tag")),"label":cut_label(&label, 80)});
         Ok((element, used))
     }
 
@@ -1677,11 +1852,22 @@ impl Service {
             && args
                 .get("selector")
                 .and_then(Value::as_str)
-                .is_some_and(|selector| compares_value(selector, !state.secrets.is_empty()))
+                .is_some_and(|selector| compares_value(selector, state.typed_values()))
         {
             return Err(Fault::rejected(VALUE_SELECTOR));
         }
-        let result = self.act(state, action, &args, &trusted).await?;
+        let mut result = self.act(state, action, &args, &trusted).await?;
+        // A saved sign-in and its renewed cookies go to the person's store, not to the agent: with
+        // a part of an address or a cookie taken out they would not sign in any more.
+        let mut kept = Map::new();
+        if let Some(result) = result.as_object_mut() {
+            for field in ["site_login", "site_cookies"] {
+                if result.get(field).is_some_and(|value| !value.is_string()) {
+                    kept.extend(result.remove(field).map(|value| (field.to_owned(), value)));
+                }
+            }
+        }
+        Self::clean_result(state, &mut result).await;
         // A preview's page can move itself at any time: what was seen counts only if the
         // browser is still on the preview.
         if state.preview.is_some() && !sets_display {
@@ -1693,7 +1879,11 @@ impl Service {
         if let (Value::Object(out), Value::Object(result)) = (&mut out, result) {
             out.extend(result);
         }
-        Ok(state.scrub(out))
+        let mut out = state.scrub(out);
+        if let Some(out) = out.as_object_mut() {
+            out.extend(kept);
+        }
+        Ok(out)
     }
 
     async fn act(
@@ -1802,17 +1992,23 @@ impl Service {
                 result
             }
             "read" => {
-                let read = wd::execute(
-                    state.driver(),
-                    scripts::READ,
-                    vec![
-                        Value::from(selector.unwrap_or("body")),
-                        Value::from(state.cookie.clone()),
-                        json!(MAX_TEXT),
-                        args.get("offset").cloned().unwrap_or_else(|| json!(0)),
-                    ],
-                )
-                .await?;
+                let read = if !state.typed_values() {
+                    wd::execute(
+                        state.driver(),
+                        scripts::READ,
+                        vec![
+                            Value::from(selector.unwrap_or("body")),
+                            Value::from(state.cookie.clone()),
+                            json!(MAX_TEXT),
+                            args.get("offset").cloned().unwrap_or_else(|| json!(0)),
+                        ],
+                    )
+                    .await?
+                } else {
+                    let offset = args.get("offset").and_then(Value::as_u64).unwrap_or(0);
+                    let offset = usize::try_from(offset).unwrap_or(usize::MAX);
+                    Self::read_apart(state, selector.unwrap_or("body"), offset).await?
+                };
                 let Value::Object(mut read) = read else {
                     return Err(Fault::rejected("Invalid bounded DOM result"));
                 };
@@ -1839,10 +2035,21 @@ impl Service {
                 result.insert("fresh_for_input".into(), Value::from(state.observed));
                 // A whole-page read is long; name the main areas so the next read can target one.
                 if selector.is_none() {
-                    if let Ok(areas @ Value::Array(_)) =
-                        wd::execute(state.driver(), scripts::AREAS, Vec::new()).await
+                    let length = vec![state.label_length()];
+                    if let Ok(Value::Array(mut areas)) =
+                        wd::execute(state.driver(), scripts::AREAS, length).await
                     {
-                        result.insert("areas".into(), areas);
+                        for area in &mut areas {
+                            let label = cut_label(&state.redact(&text_of(area.get("label"))), 60);
+                            area["label"] = Value::from(label);
+                            if let (false, Some(area)) =
+                                (!state.typed_values(), area.as_object_mut())
+                            {
+                                // It would tell how long a value taken out of the text is.
+                                area.remove("chars");
+                            }
+                        }
+                        result.insert("areas".into(), Value::Array(areas));
                     }
                 }
                 // The app keeps the open conversation in its route, so report it for checks.
@@ -1875,7 +2082,10 @@ impl Service {
                 let totp = args.get("totp") == Some(&Value::Bool(true));
                 let text = match vault {
                     Some(vault) => {
-                        Some(Self::secret_value(state, &trusted.secrets, vault, totp).await?)
+                        let value =
+                            Self::secret_value(state, &trusted.secrets, vault, totp).await?;
+                        Self::keep_private(state, &target, &value).await;
+                        Some(value)
                     }
                     None => args.get("text").and_then(Value::as_str).map(str::to_owned),
                 };
@@ -1892,10 +2102,21 @@ impl Service {
                             Ok(Value::Bool(false)) => {}
                             Ok(_) => return Err(Fault::rejected(SECRET_FIELD_TEXT)),
                             Err(fault @ Fault::Backend { crashed: true, .. }) => return Err(fault),
+                            // Drawn again by the page: looked up once more, and its field is checked again.
+                            Err(Fault::Backend { name, .. })
+                                if name == "StaleElementReferenceException" && !redrawn =>
+                            {
+                                redrawn = true;
+                                state.observed = true;
+                                (target, used) =
+                                    self.fresh_target(state, selector, false, false).await?;
+                                state.observed = false;
+                                continue;
+                            }
                             Err(_) => {
                                 return Err(Fault::rejected(
-                                    "The target changed before anything was typed. Read the page \
-                                     and try again",
+                                    "This field could not be checked, so nothing was typed. Read the page \
+                                     and try again; a frame takes no text",
                                 ))
                             }
                         }
@@ -2046,7 +2267,8 @@ impl Service {
                 state.keyboard = args.get("height").and_then(Value::as_u64).unwrap_or(0) as u32;
                 Self::apply_viewport(state).await?;
                 state.acted("keyboard");
-                let focus = wd::execute(state.driver(), scripts::FOCUS, Vec::new()).await?;
+                let focus =
+                    wd::execute(state.driver(), scripts::FOCUS, vec![state.label_length()]).await?;
                 let focused = if focus.is_object() {
                     focus_summary(state, &focus, true)
                 } else {
@@ -2065,6 +2287,7 @@ impl Service {
                         json!(if styles { 5 } else { MEASURE_PAGE }),
                         args.get("offset").cloned().unwrap_or_else(|| json!(0)),
                         Value::Bool(styles),
+                        state.label_length(),
                     ],
                 )
                 .await?;
@@ -2079,7 +2302,7 @@ impl Service {
                         let Value::Object(row) = row else {
                             return Err(Fault::backend("AttributeError"));
                         };
-                        let label = state.redact(&text_of(row.get("label")));
+                        let label = cut_label(&state.redact(&text_of(row.get("label"))), 60);
                         row.insert("label".into(), Value::from(label));
                     }
                     Ok(())
@@ -2186,7 +2409,8 @@ impl Service {
                         "Read the current page before pressing a key",
                     ));
                 }
-                let focus = wd::execute(state.driver(), scripts::FOCUS, Vec::new()).await?;
+                let focus =
+                    wd::execute(state.driver(), scripts::FOCUS, vec![state.label_length()]).await?;
                 if !focus.is_object() {
                     return Err(Fault::rejected("Invalid focus result"));
                 }
@@ -2220,7 +2444,7 @@ impl Service {
             step["selector"] = json!(selector);
         }
         state.step(step);
-        let focus = wd::execute(state.driver(), scripts::FOCUS, Vec::new()).await?;
+        let focus = wd::execute(state.driver(), scripts::FOCUS, vec![state.label_length()]).await?;
         let focused = if focus.is_object() {
             focus_summary(state, &focus, true)
         } else {
@@ -2319,7 +2543,7 @@ impl Service {
         } else {
             Value::Null
         };
-        let focus = wd::execute(state.driver(), scripts::FOCUS, Vec::new()).await?;
+        let focus = wd::execute(state.driver(), scripts::FOCUS, vec![state.label_length()]).await?;
         let focused = if focus.is_object() {
             focus_summary(state, &focus, true)
         } else {
@@ -2407,7 +2631,11 @@ impl Service {
         }
         state.acted("hover");
         self.safe_url(state).await?;
-        let hovered = wd::execute(state.driver(), scripts::HOVER, Vec::new()).await?;
+        let mut hovered =
+            wd::execute(state.driver(), scripts::HOVER, vec![state.label_length()]).await?;
+        if let Some(label) = hovered.get_mut("label") {
+            *label = Value::from(cut_label(&state.redact(&text_of(Some(label))), 60));
+        }
         Ok(
             json!({"action":"hover","applied":true,"target":used,"hovered":hovered,
             "read_required":true}),

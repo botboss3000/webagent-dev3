@@ -1122,6 +1122,10 @@ const PLAIN_ATTRIBUTES: [&str; 32] = [
     "type",
 ];
 
+/// Those of them that hold words for people, which a page may make from what was typed: after that
+/// only the whole of one may be compared, not its start, end or middle.
+const SHOWN_ATTRIBUTES: [&str; 3] = ["alt", "aria-label", "placeholder"];
+
 /// Whether a CSS selector tests what an attribute holds that may repeat a field's value
 /// (`[value^="a"]`). Many pages copy what is typed into one, so matches would spell out a typed
 /// vault entry letter by letter: one named like a value always counts, and once an entry was
@@ -1147,11 +1151,14 @@ pub fn compares_value(selector: &str, typed: bool) -> bool {
                     at += 1;
                 }
                 if chars.get(at) != Some(&']') {
+                    let part = name.ends_with(['~', '|', '^', '$', '*']);
                     let name = name.trim_end_matches(['~', '|', '^', '$', '*']).trim();
                     let name = name.rsplit('|').next().unwrap_or_default();
                     let name = name.trim().to_lowercase();
                     if name.contains("value")
-                        || (typed && !PLAIN_ATTRIBUTES.contains(&name.as_str()))
+                        || (typed
+                            && (!PLAIN_ATTRIBUTES.contains(&name.as_str())
+                                || (part && SHOWN_ATTRIBUTES.contains(&name.as_str()))))
                     {
                         return true;
                     }

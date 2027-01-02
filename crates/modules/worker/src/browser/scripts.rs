@@ -50,8 +50,72 @@ return {text:text.slice(offset,end),missing:false,truncated:truncated,matches:ro
 "#
 );
 
+/// Every text of the page, each with the sum of 1 when the selector asks for it, 2 when it is not
+/// hidden in any way, 4 when it seems too small or too far out to be seen and 8 when `innerText`
+/// returns it (also what only its opacity hides); 0 is hidden, or what a control is called, for `page_text` to take typed values out of
+/// before anything is cut. Open shadow roots and the page's own frames are drawn, never asked for.
+pub const TEXTS: &str = with_secret_rule!(
+    r#"
+/* V3_TEXTS */
+const roots=new Set(document.querySelectorAll(arguments[0]||'body'));
+if (!roots.size) return {texts:[],missing:true,truncated:false,matches:0};
+const under=new Map();
+const inside=n=>{const path=[];let found=false;
+ for (let at=n;at;at=at.parentElement) {if (under.has(at)) {found=under.get(at);break;} path.push(at);if (roots.has(at)) {found=true;break;}}
+ for (const at of path) under.set(at,found);return found;};
+let matches=0;for (const n of roots) if (!n.parentElement||!inside(n.parentElement)) matches++;
+const EDITOR='[contenteditable],[role=textbox],[role=searchbox],[role=combobox],[role=spinbutton]';
+const SEEN={checkOpacity:true,checkVisibilityCSS:true};
+const texts=[],names=[];let size=0,truncated=false;
+const put=(kind,text)=>{if (truncated||texts.length>=200000||(size+=text.length)>2000000) {truncated=true;return;} texts.push([kind,text]);};
+// Too small or too far out to be seen, as text for screen readers is.
+const unseen=n=>{const r=n.getBoundingClientRect();if (!n.childNodes.length) return false;
+ if (r.right+scrollX<=0||r.bottom+scrollY<=0) return r.width>0||r.height>0;
+ if (r.width>1&&r.height>1) return false;
+ const s=getComputedStyle(n);return s.display!=='contents'&&s.display!=='inline'&&(s.overflowX!=='visible'||s.clip!=='auto'||s.clipPath!=='none');};
+// An element without a box of its own (display: contents, as every slot) is as visible as what it
+// stands in, and the browser calls it hidden.
+const looks=(n,how)=>{for (let e=n;e;e=e.assignedSlot||e.parentElement||e.getRootNode().host) {
+  if (e.checkVisibility(how)) return true;
+  const s=getComputedStyle(e);if (s.display!=='contents'||s.visibility!=='visible') return false;}
+ return false;};
+// In the order the page is drawn in: `light` is the page's own tree, `up` the one a slot takes its content from.
+const stack=[{n:document.documentElement,at:{light:true,up:null},out:false}];
+while (!truncated&&stack.length) {
+ const {n,at,out}=stack.pop();
+ if (n.nodeType===3) {
+  const parent=n.parentElement;
+  // Only spaces: they part the words around them.
+  if (!n.nodeValue.trim()) {const last=texts[texts.length-1];if (last&&!last[1].endsWith(' ')) last[1]+=' ';continue;}
+  // Bare text in a component is as visible as the slot it is drawn in, or as the component.
+  const seat=n.assignedSlot||parent||n.getRootNode().host;
+  const seen=!seat||looks(seat,SEEN),told=seen||looks(seat,{checkVisibilityCSS:true});
+  let asked=parent&&seen&&at.light&&inside(parent)&&!parent.closest('[data-secret],[data-sensitive]');
+  for (let box=asked&&parent.closest(EDITOR);box;box=box.parentElement?.closest(EDITOR)) if (secretRule.of(box)) asked=false;
+  put((asked?1:0)|(seen?2:0)|(out?4:0)|(told?8:0),n.nodeValue);
+  continue;
+ }
+ if (n.nodeType!==1) continue;
+ // What controls are called is not always drawn: only known, never returned from here.
+ for (const a of ['aria-label','title','placeholder','alt']) if (n.hasAttribute(a)&&n.getAttribute(a)&&names.length<20000)
+  names.push([(a==='placeholder'||a==='alt')&&n.checkVisibility(SEEN)?2:0,'\u0000'+n.getAttribute(a)+'\u0000']);
+ if (/^(script|style|noscript|template|input|textarea)$/i.test(n.tagName)) continue;
+ let inner=n.childNodes,to=at;
+ if (n.shadowRoot) {inner=n.shadowRoot.childNodes;to={light:false,up:at};}
+ else if (/^slot$/i.test(n.tagName)&&at.up&&n.assignedNodes().length) {inner=n.assignedNodes();to=at.up;}
+ else if (/^i?frame$/i.test(n.tagName)) {inner=[];to={light:false,up:null};
+  try {if (n.contentDocument&&n.contentDocument.documentElement) inner=[n.contentDocument.documentElement];} catch(error) {/* another website's */}}
+ const hidden=out||unseen(n);
+ for (let k=inner.length-1;k>=0;k--) stack.push({n:inner[k],at:to,out:hidden});
+}
+for (const [kind,text] of names) put(kind,text);
+return {texts,missing:false,truncated,matches};
+"#
+);
+
 /// Layout facts for rendered matches; page-level checks first.
-pub const MEASURE: &str = r#"
+pub const MEASURE: &str = with_secret_rule!(
+    r#"
 /* V3_MEASURE */
 // Rendered matches only. `checks` sorts first in results, so its page-level facts survive any cut.
 const sel=arguments[0],limit=arguments[1],offset=arguments[2],withStyles=arguments[3];
@@ -61,8 +125,11 @@ const nodes=all.filter(n=>n.checkVisibility({checkVisibilityCSS:true}));
 const props=['display','position','zIndex','fontSize','fontWeight','lineHeight','color','backgroundColor','borderRadius',
  'borderTopWidth','paddingTop','paddingRight','paddingBottom','paddingLeft','marginTop','marginRight','marginBottom','marginLeft',
  'overflowX','overflowY','opacity','textOverflow','whiteSpace','touchAction'];
+// A field for a code, or something that holds or stands in one: its text is not named.
+const coded=n=>{for(let at=n;at;at=at.parentElement?.closest('input,textarea,[contenteditable],[role]'))if(secretRule.of(at))return true;
+ return [...n.querySelectorAll('[contenteditable],[role]')].some(at=>secretRule.of(at));};
 const label=n=>(n.closest('[data-secret],[data-sensitive]')||n.matches('input,textarea,select'))?'':
- (n.getAttribute('aria-label')||n.innerText||n.getAttribute('title')||'').trim().replace(/\s+/g,' ').slice(0,60);
+ (n.getAttribute('aria-label')||(coded(n)?'':n.innerText)||n.getAttribute('title')||'').trim().replace(/\s+/g,' ').slice(0,arguments[4]||60);
 const rows=nodes.map(n=>{const b=n.getBoundingClientRect();
  return {node:n,tag:n.tagName.toLowerCase(),id:n.id||null,label:label(n),box:{x:r(b.x),y:r(b.y),width:r(b.width),height:r(b.height)},
   in_viewport:b.left>=-0.5&&b.top>=-0.5&&b.right<=vw+0.5&&b.bottom<=vh+0.5,
@@ -77,7 +144,8 @@ return {checks:{viewport:{width:vw,height:vh},page_overflow_x:Math.max(0,root.sc
   matches:all.length,rendered:rows.length,under_44px:{count:small.length,smallest:small.slice(0,5).map(brief)},
   outside_viewport:rows.filter(x=>!x.in_viewport).length,content_overflowing:{count:clipped.length,first:clipped.slice(0,5).map(brief)}},
  elements:page,next_offset:offset+limit<rows.length?offset+limit:null};
-"#;
+"#
+);
 
 /// Running animations and transitions, optionally under a selector.
 pub const ANIMATIONS: &str = r#"
@@ -95,7 +163,8 @@ return {missing:false,count:list.length,animations:list.slice(0,arguments[1]).ma
 "#;
 
 /// One poll of a `wait_for` condition.
-pub const CHECK: &str = r#"
+pub const CHECK: &str = with_secret_rule!(
+    r#"
 /* V3_CHECK */
 // One poll of a wait condition; the first call starts the page-change clock and keeps a
 // bounded list of recent change times and targets, so a selector can scope the quiet check.
@@ -111,7 +180,13 @@ const pick=()=>[...document.querySelectorAll(selector||'body')];
 const shown=n=>n.checkVisibility({checkOpacity:true,checkVisibilityCSS:true});
 if (condition==='visible') return pick().some(shown);
 if (condition==='hidden') return !pick().some(shown);
-if (condition==='text') return pick().some(n=>shown(n)&&n.innerText.includes(text));
+// A code in an editable box is no text of the page: nobody is told whether it starts with a guess.
+const plainText=n=>{
+ for(let at=n;at;at=at.parentElement?.closest('[contenteditable],[role]'))if(secretRule.of(at))return '';
+ let all=n.innerText;
+ for(const box of n.querySelectorAll('[contenteditable],[role]'))if(secretRule.of(box)&&box.innerText.trim())all=all.replaceAll(box.innerText.trim(),'\u0000');
+ return all;};
+if (condition==='text') return pick().some(n=>shown(n)&&plainText(n).includes(text));
 if (condition==='quiet') {
  const q=window.__v3Quiet;
  if (!selector) return now-q.last>=quiet;
@@ -130,7 +205,8 @@ if (condition==='network_idle') {
  return document.readyState==='complete'&&now-last>=quiet;
 }
 return false;
-"#;
+"#
+);
 
 /// The app's boot stage: `ready`, `signed_out` or `booting`.
 /// The page's main areas, for a `read` without a selector: up to 12 landmarks and labelled
@@ -142,7 +218,7 @@ const pick=[...document.querySelectorAll('main,nav,aside,header,footer,dialog[op
 const css=n=>n.id?'#'+CSS.escape(n.id):n.getAttribute('aria-label')?n.localName+'[aria-label="'+n.getAttribute('aria-label').replace(/"/g,'\\"')+'"]':n.classList.length?n.localName+'.'+[...n.classList].slice(0,2).map(c=>CSS.escape(c)).join('.'):n.localName;
 const out=[];
 for(const n of pick){const selector=css(n);if(out.some(a=>a.selector===selector))continue;
-  out.push({selector,label:(n.getAttribute('aria-label')||n.localName).slice(0,60),chars:(n.innerText||'').length});
+  out.push({selector,label:(n.getAttribute('aria-label')||n.localName).slice(0,arguments[0]||60),chars:(n.innerText||'').length});
   if(out.length>=12)break;}
 return out;
 "#;
@@ -176,14 +252,19 @@ return {missing:false,container:name(s),scroll_x:Math.round(s.scrollLeft),scroll
 "#;
 
 /// The focused element, with whether it is a credential field.
-pub const FOCUS: &str = r#"
+pub const FOCUS: &str = with_secret_rule!(
+    r#"
 /* V3_FOCUS */
+// A field for a code, or something that holds or stands in one: its text is not named.
+const coded=n=>{for(let at=n;at;at=at.parentElement?.closest('input,textarea,[contenteditable],[role]'))if(secretRule.of(at))return true;
+ return [...n.querySelectorAll('[contenteditable],[role]')].some(at=>secretRule.of(at));};
 const n=document.activeElement;
 if (!n||n===document.body) return {tag:'body',id:null,label:'',secret:false};
 const secret=n.matches('input[type=password],input[type=file]')||n.closest('[data-secret],[data-sensitive]')!==null||
  /password|secret|token|credential|api.?key/i.test([n.id,n.name,n.autocomplete].join(' '));
-return {tag:n.tagName.toLowerCase(),id:n.id||null,label:(n.getAttribute('aria-label')||(n.matches('input,textarea,select')?'':n.innerText)||'').trim().slice(0,60),secret:secret};
-"#;
+return {tag:n.tagName.toLowerCase(),id:n.id||null,label:(n.getAttribute('aria-label')||(n.matches('input,textarea,select')||coded(n)?'':n.innerText)||'').trim().replace(/\s+/g,' ').slice(0,arguments[0]||60),secret:secret};
+"#
+);
 
 /// Browser-recorded load milestones for the current document.
 pub const PERFORMANCE: &str = r#"
@@ -296,7 +377,7 @@ if (!target||!target.isConnected||!observed.some(region=>region.contains(target)
 const secret=target.matches('input[type=password],input[type=file]') || target.closest('[data-secret],[data-sensitive]')!==null ||
  /password|secret|token|credential|api.?key/i.test([target.id,target.name,target.autocomplete].join(' '));
 // The visible label (never an input value) lets the result say what was actually used.
-const label=(target.getAttribute('aria-label')||([target,...target.querySelectorAll('[contenteditable],[role]')].some(n=>secretRule.of(n))?'':target.innerText)||'').trim().slice(0,80);
+const label=(target.getAttribute('aria-label')||([target,...target.querySelectorAll('[contenteditable],[role]')].some(n=>secretRule.of(n))?'':target.innerText)||'').trim().slice(0,arguments[2]||80);
 return {allowed:true,secret:secret,credential:credential(target),href:target.closest('a[href]')?.href||'',tag:target.tagName.toLowerCase(),label:label};
 "#
 );
@@ -392,11 +473,14 @@ while ((node=walk.nextNode()) && ++count<=5000) {
 scan(document,0,0,whole,0);
 const layer=document.createElement('div');
 layer.setAttribute('data-v3-private-mask','1');
-Object.assign(layer.style,{position:'fixed',inset:'0',width:'100vw',height:'100vh',maxWidth:'none',maxHeight:'none',margin:'0',border:'0',padding:'0',
- background:'transparent',overflow:'visible',pointerEvents:'none',zIndex:'2147483647'});
+// The page's own styles cannot fade, move or hide the covers.
+const firm=(el,more)=>{for (const [name,value] of Object.entries({all:'initial',display:'block',opacity:'1',visibility:'visible',transform:'none',translate:'none',scale:'none',
+ rotate:'none',filter:'none','clip-path':'none',transition:'none',animation:'none',...more})) el.style.setProperty(name,value,'important');};
+firm(layer,{position:'fixed',inset:'0',width:'100vw',height:'100vh','max-width':'none','max-height':'none',margin:'0',border:'0',padding:'0',
+ background:'transparent',overflow:'visible','pointer-events':'none','z-index':'2147483647'});
 for (const box of boxes) {
  const mask=document.createElement('div');
- Object.assign(mask.style,{position:'fixed',left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px',background:'#555'});
+ firm(mask,{position:'fixed',left:box.left+'px',top:box.top+'px',width:box.width+'px',height:box.height+'px',background:'#555'});
  layer.appendChild(mask);
 }
 document.documentElement.appendChild(layer);
@@ -413,12 +497,17 @@ document.querySelectorAll('[data-v3-private-mask]').forEach(node=>node.remove())
 "#;
 
 /// The innermost element under the pointer that matches :hover, with its visible label.
-pub const HOVER: &str = r#"
+pub const HOVER: &str = with_secret_rule!(
+    r#"
 /* V3_HOVER */
+// A field for a code, or something that holds or stands in one: its text is not named.
+const coded=n=>{for(let at=n;at;at=at.parentElement?.closest('input,textarea,[contenteditable],[role]'))if(secretRule.of(at))return true;
+ return [...n.querySelectorAll('[contenteditable],[role]')].some(at=>secretRule.of(at));};
 // The deepest hovered element, so a hover style, tooltip or pointer handler can be attributed.
 const chain=[...document.querySelectorAll(':hover')];
 const n=chain[chain.length-1];
 if (!n) return {tag:'body',id:null,label:''};
 return {tag:n.tagName.toLowerCase(),id:n.id||null,
- label:(n.getAttribute('aria-label')||n.getAttribute('title')||(n.matches('input,textarea,select')?'':n.innerText)||'').trim().replace(/\s+/g,' ').slice(0,60)};
-"#;
+ label:(n.getAttribute('aria-label')||n.getAttribute('title')||(n.matches('input,textarea,select')||coded(n)?'':n.innerText)||'').trim().replace(/\s+/g,' ').slice(0,arguments[0]||60)};
+"#
+);

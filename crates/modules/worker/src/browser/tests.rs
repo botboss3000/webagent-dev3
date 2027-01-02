@@ -99,6 +99,9 @@ impl Mock {
         } else if source.contains("V3_READ") {
             json!({"text":format!("Visible bounded text {} {}", arg(1), page.csrf),
                 "missing":false,"truncated":false})
+        } else if source.contains("V3_TEXTS") {
+            json!({"texts":[[11,format!("Visible bounded text {}", page.csrf)]],
+                "missing":false,"truncated":false,"matches":1})
         } else if source.contains("V3_TARGET") {
             json!({"allowed":true,"secret":arg(0) == "#password",
                 "credential":CREDENTIAL_FIELDS.contains(&arg(0)),
@@ -444,6 +447,7 @@ fn page_scripts_are_pinned() {
     let mut digest = Sha256::new();
     for script in [
         scripts::READ,
+        scripts::TEXTS,
         scripts::MEASURE,
         scripts::ANIMATIONS,
         scripts::CHECK,
@@ -465,7 +469,7 @@ fn page_scripts_are_pinned() {
     }
     assert_eq!(
         hex::encode(digest.finalize()),
-        "6ac7c6b529e21029ec36355c80749af042979375750bc59a1c77302cf5b7a792"
+        "bb00b5c4eb6b59b46fd11e2e76061cedc8094e1e591f81ccfdda92be064454c8"
     );
     // The page sees a JavaScript newline escape, not a raw newline in a string literal.
     assert!(scripts::READ.contains("text+=chunk+'\\n';"));
@@ -1019,13 +1023,25 @@ async fn measure_wait_animations_scroll_press_pixels_and_emulate() {
     );
     assert_eq!(
         lock(&measured).last().cloned(),
-        Some(vec![json!("button"), json!(20), json!(0), json!(false)])
+        Some(vec![
+            json!("button"),
+            json!(20),
+            json!(0),
+            json!(false),
+            json!(0)
+        ])
     );
     f.call(json!({"action":"measure","selector":"button","offset":20,"styles":true}))
         .await;
     assert_eq!(
         lock(&measured).last().cloned(),
-        Some(vec![json!("button"), json!(5), json!(20), json!(true)])
+        Some(vec![
+            json!("button"),
+            json!(5),
+            json!(20),
+            json!(true),
+            json!(0)
+        ])
     );
     let styled = f
         .call(json!({"action":"measure","selector":"button","styles":"yes"}))
@@ -1628,6 +1644,11 @@ fn a_selector_may_not_compare_a_value() {
 
 #[test]
 fn after_a_vault_value_only_plain_attributes_are_compared() {
+    for selector in ["[aria-label^=h]", "[placeholder*='h']", "[alt|=h]"] {
+        assert!(!compares_value(selector, false), "{selector}");
+        assert!(compares_value(selector, true), "{selector}");
+    }
+    assert!(!compares_value("[aria-label=\"Sign in\"]", true));
     for selector in ["[ng-reflect-model^=h]", "[title^=h]", "[*|data-x|='h']"] {
         assert!(!compares_value(selector, false), "{selector}");
         assert!(compares_value(selector, true), "{selector}");
@@ -1866,6 +1887,15 @@ async fn saved_sign_in_is_kept_restored_and_signs_in_again() {
     );
     assert!(again.get("site_cookies").is_some());
     assert!(!again.to_string().contains(&value));
+    // Cookies are for the person's store: one that holds the typed value stays as it is.
+    navigate("https://other.example.org/", None).await;
+    driver.page().typed.clear();
+    let mut named = login.clone();
+    let cookie = format!("{}|signature", value.to_lowercase());
+    named["cookies"][0]["value"] = json!(cookie);
+    let renewed = navigate("https://example.com/account", Some(&named)).await;
+    assert_eq!(renewed["site_login"], "signed_in_again", "{renewed}");
+    assert_eq!(renewed["site_cookies"][0]["value"], json!(cookie));
     navigate("https://other.example.org/", None).await;
     driver.page().signin_until_typed = None;
     driver.page().signin = true;
@@ -1913,6 +1943,69 @@ async fn saved_sign_in_is_kept_restored_and_signs_in_again() {
         .call(json!({"action":"save_login","origin":"https://example.com"}))
         .await;
     assert!(output(&signed_in).contains("for external sites"));
+}
+
+/// A page that repeats a typed vault value in its own text gives no part of it away (issue 1072).
+#[tokio::test]
+async fn a_repeated_vault_value_leaves_no_part_in_any_answer() {
+    let f = fixture();
+    let value = ["Blue", "Horse", "77"].join("-");
+    let trusted =
+        f.signed_out(json!({"secrets":{"pass":{"value":value,"origin":"https://example.com"}}}));
+    f.tool(
+        "browser_read",
+        json!({"action":"navigate","url":"https://example.com/login"}),
+        &trusted,
+    )
+    .await;
+    f.tool("browser_read", json!({"action":"read"}), &trusted)
+        .await;
+    let typed = json!({"action":"type","selector":"#code","vault":"pass"});
+    let typed = f.tool("browser_input", typed, &trusted).await;
+    assert_eq!(typed["status"], "success", "{typed}");
+    let shown = Arc::new(Mutex::new(true));
+    let (page, secret) = (Arc::clone(&shown), value.clone());
+    f.last().on_script(Box::new(move |source, args| {
+        assert!(
+            !json!(args).to_string().contains(&secret),
+            "never told to a page"
+        );
+        source.contains("V3_TEXTS").then(|| {
+            let echo = if *lock(&page) { secret.as_str() } else { "" };
+            Ok(
+                json!({"texts":[[11,"x".repeat(11_990)],[11,echo],[11,"Welcome"]],
+                "missing":false,"truncated":false,"matches":1}),
+            )
+        })
+    }));
+    for offset in [0, 11_985, 11_992, 11_995, 11_999] {
+        let read = json!({"action":"read","offset":offset});
+        let read = f.tool("browser_read", read, &trusted).await.to_string();
+        for part in ["Blue", "lue-", "Horse", "-77"] {
+            assert!(!read.contains(part), "{offset} {part}");
+        }
+    }
+    let wait = |text: &str| {
+        let args = json!({"action":"wait_for","condition":"text","text":text,"timeout_ms":100});
+        let (f, trusted) = (&f, &trusted);
+        async move { f.tool("browser_read", args, trusted).await["met"].clone() }
+    };
+    for part in ["B", "Blue", "Horse-7", &value] {
+        assert_eq!(wait(part).await, false, "{part}");
+    }
+    assert_eq!(wait("Welcome").await, true);
+    let refused = f
+        .tool("browser_read", json!({"action":"screenshot"}), &trusted)
+        .await;
+    assert!(
+        output(&refused).contains("shows a typed password"),
+        "{refused}"
+    );
+    *lock(&shown) = false;
+    let taken = f
+        .tool("browser_read", json!({"action":"screenshot"}), &trusted)
+        .await;
+    assert_eq!(taken["status"], "success", "{taken}");
 }
 
 #[tokio::test]

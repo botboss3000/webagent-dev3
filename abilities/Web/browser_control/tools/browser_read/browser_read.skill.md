@@ -65,6 +65,9 @@ steps never run in a script.
   only when its address is allowed and sign-in is enabled, and only on allowed pages and the current conversation; links outside
   the site policy are refused before a click.
 - This app's `/handover` links are for the person alone and never open here.
+- Once a vault value was typed on a website, the server browser leaves it out of everything it returns, takes no picture
+  while the page shows a typed password or code, and lets a selector compare `aria-label`, `placeholder` and `alt` only whole (`=`). `wait_for` with `text` then
+  wants the words as `read` returns them, also where the page draws them in capitals.
 - App pages are long: on the server browser read with a `selector`. A `read` without one also returns `areas`
   (main regions, each with a selector and text length); read the one you need next. The other two browsers take no
   selector: read, then go on with `offset`.
