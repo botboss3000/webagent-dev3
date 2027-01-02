@@ -1738,6 +1738,25 @@
       "approved_by": "Messaging apps build",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "device-route-base-store",
+      "hint": "Routes a linked browser calls with its device secret run on the administrator's store: find the chat with shared_chat::resolve(app, sid, user), and test with someone who is not the administrator.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/browser/host/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:4fb6352a-3c97-4a52-898a-aaefdad49dd7"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
