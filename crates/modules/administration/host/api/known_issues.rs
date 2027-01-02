@@ -79,15 +79,17 @@ async fn close_fixed<'a>(tracker: &Issues, item: &'a Value) -> anyhow::Result<(&
     Ok((occurrence_id, entry))
 }
 
-/// When the work attempt exchange last ran, and the broker events applied since then.
+/// When the work attempt exchange last ran, the broker events applied since then, and the notes
+/// for tasks that named issues they could not claim.
 #[derive(Default)]
 pub(super) struct AttemptsReport {
     read: Option<Instant>,
     acked: Vec<Value>,
+    unclaimed: Vec<Value>,
 }
 
 /// Once a minute: sweeps lapsed work attempts, then tells the broker which tasks hold attempts,
-/// the takeover notes for their owners and the events applied last time, and applies its answer
+/// the notes for their owners (takeovers, issues not claimed) and the events applied last time, and applies its answer
 /// (which tasks are open or changed something, and new begin/released/ended events). An older
 /// broker refuses the action: the attempts then keep only their own leases.
 pub(super) async fn exchange_attempts(
@@ -105,9 +107,11 @@ pub(super) async fn exchange_attempts(
     let tracker = Issues::open(&app.store.root).await?;
     tracker.sweep_if_due().await?;
     let request = tracker.broker_request().await?;
+    let mut notes = request["notes"].as_array().cloned().unwrap_or_default();
+    notes.append(&mut report.unclaimed);
     let answer = webagent_administration_host::dashboard::audit(
         &Host(app),
-        json!({"action": "issue_attempts", "tasks": request["tasks"], "notes": request["notes"],
+        json!({"action": "issue_attempts", "tasks": request["tasks"], "notes": notes,
                "acked": std::mem::take(&mut report.acked)}),
     )
     .await
@@ -121,7 +125,7 @@ pub(super) async fn exchange_attempts(
         .collect();
     tracker.broker_report(&answer, &noted).await?;
     let events = answer["events"].as_array().cloned().unwrap_or_default();
-    report.acked = tracker.broker_events(&events).await?;
+    (report.acked, report.unclaimed) = tracker.broker_events(&events).await?;
     Ok(())
 }
 

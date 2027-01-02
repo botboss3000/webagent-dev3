@@ -176,6 +176,31 @@ pub(super) fn check(args: &ManageArgs, settings: &Settings) -> Option<String> {
     }
 }
 
+/// Notes for broker task `task` naming the entries `claim` skipped and why, a few per note so
+/// none is cut at the broker's 1,000 characters.
+fn unclaimed_notes(task: &str, claim: &Value) -> Vec<Value> {
+    let skipped = claim["skip_reasons"]
+        .as_array()
+        .map_or(&[][..], Vec::as_slice);
+    skipped
+        .chunks(4)
+        .map(|few| {
+            let list: Vec<String> = few
+                .iter()
+                .map(|skip| {
+                    let reason = skip["reason"].as_str().unwrap_or("not claimed");
+                    format!("#{}: {}", skip["entry"], super::clip(reason, 180))
+                })
+                .collect();
+            json!({"task": task, "text": format!(
+                "Issues this task named but could not claim, so its release will not mark them fixed. {}. \
+                 Check the numbers; a repeated begin with issues adds the right ones.",
+                list.join("; ")
+            )})
+        })
+        .collect()
+}
+
 impl Issues {
     /// Lapse every active attempt whose lease ran out at `now` and move its entry on. Cheap (one
     /// indexed query when nothing lapsed), so every read runs it.
@@ -376,9 +401,18 @@ impl Issues {
             .execute(&mut *tx)
             .await?;
             if changed.rows_affected() == 0 {
+                let status: Option<String> =
+                    sqlx::query_scalar("SELECT status FROM entries WHERE id=?")
+                        .bind(entry)
+                        .fetch_optional(&mut *tx)
+                        .await?;
                 skipped.push(entry);
-                skip_reasons.push(json!({"entry": entry,
-                    "reason": "not open, in progress or needing review (or no such entry)"}));
+                skip_reasons.push(json!({"entry": entry, "reason": match status {
+                    Some(status) => format!(
+                        "it is {status}; only open, in-progress or needs-review entries can be claimed"
+                    ),
+                    None => "no such entry".to_owned(),
+                }}));
                 continue;
             }
             let expires = now + minutes * 60;
@@ -574,9 +608,11 @@ impl Issues {
     /// `begin` claims the task's `issues` for its `worker`; `released` ends the task's attempts
     /// with their entries `unverified` by `commit`; `ended` (failed or abandoned) lapses them now
     /// by the lapse rules, with `had_effect`. Returns the ids of the events applied, which the
-    /// broker stops listing once told.
-    pub async fn broker_events(&self, events: &[Value]) -> Result<Vec<Value>> {
-        let mut applied = Vec::new();
+    /// broker stops listing once told, and notes (`{"task", "text"}`) naming the issues a task
+    /// could not claim. Send both in one request: if it fails, the events come back and the
+    /// notes with them.
+    pub async fn broker_events(&self, events: &[Value]) -> Result<(Vec<Value>, Vec<Value>)> {
+        let (mut applied, mut notes) = (Vec::new(), Vec::new());
         for event in events {
             let task = event["task"].as_str().unwrap_or("").trim();
             if task.is_empty() || task.len() > super::COMMIT_LIMIT {
@@ -606,8 +642,19 @@ impl Issues {
                             .await?;
                         }
                         let worker = event["worker"].as_str().unwrap_or("broker task");
-                        self.claim(&entries, task, &super::clip(worker, 200))
-                            .await?;
+                        // A repeated begin (new numbers, a reopened task) names entries it holds.
+                        let held: Vec<i64> = sqlx::query_scalar(
+                            "SELECT entry_id FROM work_attempts WHERE state='active' AND broker_task=?",
+                        )
+                        .bind(task)
+                        .fetch_all(&self.pool)
+                        .await?;
+                        let wanted: Vec<i64> = entries
+                            .into_iter()
+                            .filter(|entry| !held.contains(entry))
+                            .collect();
+                        let claim = self.claim(&wanted, task, &super::clip(worker, 200)).await?;
+                        notes.extend(unclaimed_notes(task, &claim));
                     }
                 }
                 "released" => {
@@ -651,7 +698,7 @@ impl Issues {
             }
             applied.push(event["id"].clone());
         }
-        Ok(applied)
+        Ok((applied, notes))
     }
 
     /// What the build audit poll sends the broker: the tasks of active attempts, and one note for
@@ -928,11 +975,12 @@ mod tests {
         let (_folder, issues, entry) = tracker_with_entry().await;
         let begin = serde_json::json!([{"id": "e1", "task": "t-local", "event": "begin",
                                         "issues": [entry], "worker": "t480/claude-code"}]);
-        let applied = issues
+        let (applied, notes) = issues
             .broker_events(begin.as_array().unwrap())
             .await
             .unwrap();
         assert_eq!(applied, vec![serde_json::json!("e1")]);
+        assert!(notes.is_empty());
         assert_eq!(status(&issues, entry).await, "in_progress");
         let released = serde_json::json!([{"id": "e2", "task": "t-local", "event": "released",
                                            "commit": "abc123"}]);
@@ -954,6 +1002,52 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(status(&issues, entry).await, "needs_review");
+    }
+
+    #[tokio::test]
+    async fn a_begin_says_what_it_could_not_claim_and_a_repeat_claims_a_lapsed_entry_again() {
+        let (_folder, issues, entry) = tracker_with_entry().await;
+        let begin = |task: &str, entries: &[i64]| {
+            vec![
+                serde_json::json!({"id": "b", "task": task, "event": "begin",
+                                    "issues": entries, "worker": "w"}),
+            ]
+        };
+        let (_, notes) = issues
+            .broker_events(&begin("t1", &[entry, entry + 999]))
+            .await
+            .unwrap();
+        assert_eq!(notes.len(), 1);
+        assert_eq!(notes[0]["task"], "t1");
+        let text = notes[0]["text"].as_str().unwrap();
+        assert!(text.contains(&format!("#{}: no such entry", entry + 999)));
+        assert!(!text.contains(&format!("#{entry}:")));
+        // Begun again while the attempt lives: nothing to say, and the attempt stays.
+        let (_, notes) = issues.broker_events(&begin("t1", &[entry])).await.unwrap();
+        assert!(notes.is_empty());
+        // Another task hears who holds it.
+        let (_, notes) = issues.broker_events(&begin("t2", &[entry])).await.unwrap();
+        assert!(notes[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("being worked on by w"));
+        // Lapsed, then reopened: the same begin claims it again.
+        let got = issues.get(entry).await.unwrap().unwrap();
+        expire(&issues, got["attempts"][0]["attempt"].as_i64().unwrap()).await;
+        assert_eq!(status(&issues, entry).await, "needs_review");
+        issues.broker_events(&begin("t1", &[entry])).await.unwrap();
+        assert_eq!(status(&issues, entry).await, "in_progress");
+        // A fixed entry is named with its status.
+        issues.resolve(&[entry], "resolved", "c", "").await.unwrap();
+        issues
+            .end_attempts_on(&[entry], "finished", "done")
+            .await
+            .unwrap();
+        let (_, notes) = issues.broker_events(&begin("t3", &[entry])).await.unwrap();
+        assert!(notes[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("it is resolved"));
     }
 
     #[tokio::test]

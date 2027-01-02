@@ -188,6 +188,7 @@ resolve` takes `entries` (one or many), `status` `resolved`, `wontfix` or `unver
 `commit` (commit hash or broker release id that delivered the fix) and a `note`; the commit
 and note are stored on every entry it changes (`resolution_commit`, `resolution_note`), so
 related entries are resolved together with the reason and the release that fixed them.
+`wontfix`, also for a false alarm, needs only the `note` with the reason, no `commit`.
 Resolving as `unverified` records the fix without setting `resolved_at`; a later `resolve`
 with status `resolved` confirms the behaviour and sets `resolved_at`. Entries `resolve` leaves
 unchanged are listed in `skipped`, and `skip_reasons` gives `{entry, reason}` for each
@@ -206,50 +207,8 @@ an `open`, `in_progress` or `needs_review` row's text can change; any other row 
 
 ## Work attempts
 
-An `in_progress` entry means someone is working on it now, not that someone once claimed it
-(`src/attempts.rs`). `work_attempts(id, entry_id, worker, broker_task, started_at,
-last_seen_at, lease_minutes, lease_expires_at, state, ended_at, end_reason, handoff_note,
-takeover_of, had_effect, noted)` holds one row per try; a partial unique index allows one
-`active` attempt per entry.
-
-- `claim` (`entries`, optional `broker_id` and `lease_minutes`) starts an attempt per entry and
-  returns `attempts` (`{entry, attempt, lease_expires_at, takeover_of}`). A task's `begin` event adopts
-  a live attempt on its issues that names no task, and its `released` event also finishes its
-  attempts that lapsed while they were still the newest on the entry. An entry held by a
-  live attempt is skipped with who holds it; `force` with a `reason` ends that attempt
-  `taken_over` and queues a note to its broker task. Claiming an entry whose last attempt
-  lapsed or was released links it in `takeover_of`.
-- `touch` (`attempts`) renews; `set_lease` (`attempts`, `lease_minutes`) changes one attempt's
-  lease; `release` (`attempts`, `reason` `blocked`, `deferred` or `gave_up`, `handoff`) ends
-  it `released` and moves the entry to `open` (`deferred` for that reason) with the handoff
-  as a comment. A stale attempt id is refused with what replaced it ("superseded by attempt N").
-- `resolve` ends the attempt `finished`. It refuses (`refused`) entries a live attempt of
-  someone else holds unless the caller passes that attempt in `attempts`, or `force` with a
-  `reason`. Resolutions the app makes itself (a release fixed it, a detected cause works
-  again) end attempts too. `merge` and `set_status` end them `released`.
-- A lease runs out at `lease_expires_at`. Every tracker read (`search`, `get`, the page) and
-  the build audit poll (every `sweep_seconds`) lapse such attempts: the entry goes to
-  `open` when its task changed nothing, and to `needs_review` when it applied, queued or
-  released work, or when the attempt had a broker task whose effects were never reported.
-  It never silently goes back to `open`. A lapse and a claim each change the attempt and the entry in one transaction.
-  Each lapse adds a comment. `merge` ends the attempt only when the merge happened.
-- Live settings in `config/issue_reporting/work-attempts.json` (descriptors beside it; All
-  Settings and the change tools save it as `work_attempts`, checked by the same parser):
-  `lease_minutes` (30), `max_lease_minutes` (480), `sweep_seconds` (300),
-  `renew_from_broker` (true), `lapse_without_effect` (`open` or `needs_review`).
-- On first open each database moves entries left `in_progress` by older claims: with a
-  claimed task to `needs_review`, otherwise to `open`, each with a comment (none were
-  `in_progress` on dev when this shipped).
-- Once a minute the build audit poll sends the broker action `issue_attempts` (`tasks`
-  holding attempts, takeover `notes`, `acked` event ids) and applies its answer: a note
-  stops once the broker lists it `noted`, an alive task (open, not suspended, its session
-  still renewing, or its release queued or running) renews its attempts, a task that applied, queued or released sets `had_effect`, and
-  task events `begin` (claims the issues a task names), `released` (entries `unverified`
-  with the commit) and `ended` (abandoned: lapse now). A task names issues with `begin`
-  `issues` (in-app `build_edit`/`build_work`, `buildctl.py begin --issues 12,34`,
-  `tools/broker-cycle.py begin --issues`) or "issue #12" / "issues=12,13" in its summary or
-  purpose; the broker side is in `build-service/README.md` "Issue work attempts". A failed
-  release sends no event: the task stops renewing and its attempts lapse by the rules above.
+Moved to its own page: [Work attempts](issue-reporting/work-attempts.md). An `in_progress` entry has a
+live attempt with a lease; one that runs out moves the entry to `open` or `needs_review`.
 
 ## Causes
 
@@ -335,8 +294,8 @@ columns (per-viewer browser storage) still take precedence. Choosing a row shows
 entry's fields and text, its verification once one was stamped, its occurrences, comments
 and relations (kind, other entry and score, in both directions), and the actions: set
 priority, revise (open entries only; the form is prefilled with the entry's words and the
-replaced text is kept as a comment), and resolve, mark as an unverified fix, or won't fix
-(with a note and a commit). An unverified row stays visible and offers Mark resolved (with
+replaced text is kept as a comment), and resolve or mark as an unverified fix (with
+a note and a commit), or won't fix or false alarm (with a note). An unverified row stays visible and offers Mark resolved (with
 the stored note and commit prefilled) or Reopen; a deferred row shows Reopen (`set_status`
 back to `open`), because resolve only covers open, in-progress and unverified rows: a
 parked row is taken out of the drawer before it is worked or closed.
