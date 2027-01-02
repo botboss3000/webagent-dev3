@@ -4,7 +4,8 @@ import { LOOK, STAND_MS, cookiesFor, createSignIns, HOLD_MS, originOf, seen } fr
 
 const SITE = 'https://shop.example';
 const field = (selector, value, hint = selector) => ({ selector, value, hint });
-const look = (over = {}) => ({ url: SITE + '/login', passwords: [], user: null, code: false, signOut: false, signIn: false, ...over });
+const look = (over = {}) => ({ url: SITE + '/login', passwords: [], user: null, code: false, plain: false, signOut: false, signIn: false,
+  count: (over.passwords?.length ?? 0) + (over.user ? 1 : 0), texts: over.user ? [over.user.selector] : [], ...over });
 const form = (password = 'pw-1', over = {}) => look({ user: field('#user', 'ann'), passwords: [field('#pass', password)], ...over });
 const cookie = (over = {}) => ({ name: 'sid', value: 'a', domain: 'shop.example', path: '/', expires: -1, httpOnly: true, secure: true, sameSite: 'Lax', hostOnly: true, ...over });
 const inside = look({ url: SITE + '/home', signOut: true });
@@ -184,6 +185,122 @@ test('the first name given again ends the doubt about another one', () => {
   for (const page of [form('wrong'), look({ url: SITE + '/other', user: field('#mail2', 'bob') }), look({ url: SITE + '/login', user: field('#user', 'ann') }), look({ passwords: [field('#pass', 'pw-2')] })]) its.typed(1, page);
   const { login } = its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies);
   assert.deepEqual([login.user.value, login.password.value], ['ann', 'pw-2']);
+});
+
+test('no card while the password may still show in plain letters, and none that stays when they type on', () => {
+  const pass = (value, over) => look({ url: SITE + '/pass', passwords: [field('#pass', value)], ...over });
+  const ann = look({ url: SITE + '/who', user: field('#mail', 'ann') });
+  for (const [why, page] of [
+    ['its own field', { url: SITE + '/other', texts: ['#pass'], count: 1 }], ['one named like a password', { url: SITE + '/other', texts: ['#p2'], plain: true, count: 3 }],
+    ['one nothing tells of', { url: SITE + '/pass?show=1', texts: ['#p2'], count: 1 }],
+  ]) {
+    const { its } = make();
+    its.typed(1, ann);
+    its.typed(1, pass('Sum'));
+    assert.equal(its.offer(1, look(page), ok), null, why);
+    its.typed(1, pass('Summer24'));
+    assert.equal(its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies).login.password.value, 'Summer24', why + ', hidden again');
+  }
+  // The field was away for a moment, so the card came.
+  for (const [why, page] of [['the same page', { url: SITE + '/pass', count: 1 }], ['another address', { url: SITE + '/other', texts: ['#pass'], count: 1 }]]) {
+    const { its } = make();
+    its.typed(1, ann);
+    its.typed(1, pass('Sum'));
+    const card = its.offer(1, look({ url: SITE + '/pass' }), ok);
+    assert.equal(card.password, true);
+    its.typed(1, look(page));
+    assert.equal(its.stands(1, card.id), false, why);
+    assert.equal(its.offer(1, inside, ok), null, why);
+  }
+  for (const over of [{}, { signIn: true, signOut: true }]) {
+    const { its } = make();
+    its.typed(1, ann);
+    its.typed(1, pass('Sum'));
+    const card = its.offer(1, look({ url: SITE + '/pass', ...over, signIn: false }), ok);
+    assert.equal(its.offer(1, look({ url: SITE + '/pass', texts: ['#p2'], count: 1, ...over }), ok), null, 'it shows again');
+    assert.equal(its.stands(1, card.id), false);
+    assert.equal(its.offer(1, inside, ok)?.password, true, 'and nothing more was typed');
+  }
+  // Another name while a card that came too early stands.
+  const { its } = make();
+  its.typed(1, ann);
+  its.typed(1, pass('Sum'));
+  its.offer(1, look({ url: SITE + '/pass' }), ok);
+  its.typed(1, look({ url: SITE + '/other', user: field('#mail2', 'bob') }));
+  its.typed(1, look({ url: SITE + '/pass', texts: ['#p2'], count: 1 }));
+  assert.equal(its.offer(1, inside, ok), null);
+});
+
+test('a card goes when they type on at its address, also with fewer fields', () => {
+  const { its } = make();
+  its.typed(1, form());
+  const card = its.offer(1, look(), ok);
+  its.typed(1, look({ texts: ['#p2'], count: 1 }));
+  assert.equal(its.stands(1, card.id), false);
+});
+
+test('another name while the password shows never gets the first one\'s, nor the other way round', () => {
+  const alone = look({ passwords: [field('#pass', 'pw-2')] }), bob = { user: field('#user', 'bob') };
+  const end = (its) => { const card = its.offer(1, inside, ok), login = card && its.take(card.id, inside.url, ok.cookies)?.login; return login && [login.user.value, login.password.value]; };
+  for (const shown of [{ ...bob, texts: ['#user', '#pass'], count: 2 }, { ...bob, plain: true }]) {
+    const { its } = make();
+    for (const page of [form('wrong'), look(shown), alone]) its.typed(1, page);
+    assert.deepEqual(end(its), ['bob', 'pw-2']);
+  }
+  const { its } = make();
+  for (const page of [form('wrong'), look({ user: field('#mail2', 'bob'), plain: true }), alone]) its.typed(1, page);
+  assert.equal(end(its), null, 'in another field: whose it is stays open');
+  // After a card that came too early.
+  const early = make().its, pass = (over) => look({ url: SITE + '/pass', ...over });
+  early.typed(1, look({ url: SITE + '/who', user: field('#mail', 'ann') }));
+  early.typed(1, pass({ passwords: [field('#pass', 'Sum')] }));
+  early.offer(1, pass(), ok);
+  for (const page of [look({ url: SITE + '/other', user: field('#mail2', 'bob') }), pass({ texts: ['#pass'], count: 1 }), pass({ passwords: [field('#pass', 'pw-2')] })]) early.typed(1, page);
+  assert.equal(end(early), null);
+});
+
+test('a card that is taken back does not bring the old name back', () => {
+  const who = (at, selector, name) => look({ url: SITE + at, user: field(selector, name) });
+  const pass = (value) => look({ url: SITE + '/p', passwords: [field('#pass', value)] }), shown = look({ url: SITE + '/p', texts: ['#pass'], count: 1 });
+  const typed = (page) => (its) => its.typed(1, page), pause = (page) => (its) => its.offer(1, page, ok);
+  for (const steps of [
+    [typed(who('/u', '#mail', 'ann')), typed(pass('pw-1')), pause(look({ url: SITE + '/p' })), typed(who('/u', '#mail', 'bob')), pause(shown), typed(pass('pw-2'))],
+    [typed(who('/u', '#mail', 'ann')), typed(pass('pw-1')), typed(who('/u2', '#mail2', 'bob')), pause(look({ url: SITE + '/wait' })), typed(shown), typed(pass('pw-2'))],
+  ]) {
+    const { its } = make();
+    for (const step of steps) step(its);
+    const card = its.offer(1, inside, ok), login = card && its.take(card.id, inside.url, ok.cookies)?.login;
+    assert.notEqual(login?.user.value, 'ann');
+  }
+});
+
+test('a sign-out that stood beside the password already says nothing later', () => {
+  const pass = (over) => look({ url: SITE + '/pass', signOut: true, ...over }), shown = pass({ texts: ['input[type="text"]'], count: 1 });
+  for (const steps of [(its) => its.offer(1, shown, ok), (its) => { its.offer(1, pass(), ok); its.typed(1, shown); }]) {
+    const { its } = make();
+    its.typed(1, look({ url: SITE + '/who', user: field('#mail', 'ann') }));
+    its.typed(1, pass({ passwords: [field('input[type="password"]', 'Sum')] }));
+    steps(its);
+    assert.equal(its.holdsCard(1), false);
+    its.typed(1, shown);
+    assert.equal(its.offer(1, inside, ok), null);
+  }
+});
+
+test('a card stays while they type elsewhere, and where the page shows a way to sign out', () => {
+  for (const page of [look({ url: SITE + '/search', texts: ['#q'], count: 1 }), look({ url: SITE + '/login' }), look({ signOut: true, texts: ['#q'], count: 2 })]) {
+    const { its } = make();
+    its.typed(1, form());
+    const card = its.offer(1, inside, ok);
+    its.typed(1, page);
+    assert.equal(its.stands(1, card.id), true);
+  }
+});
+
+test('the page says which fields for text show and whether one is named like a password', () => {
+  const page = answerOf({ id: 'q' }, { id: 'password', value: 'Sum' }, { type: 'password', id: 'p' });
+  assert.deepEqual([page.count, page.plain, page.texts.length], [1, true, 1]);
+  for (const its of [{ id: 'passport' }, { id: 'passenger' }, { type: 'email', name: 'forgot_password' }]) assert.equal(answerOf(its).plain, false, JSON.stringify(its));
 });
 
 test('a field named like a password is no user name', () => {

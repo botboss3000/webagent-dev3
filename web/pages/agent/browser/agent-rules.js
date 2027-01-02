@@ -67,9 +67,9 @@ export function reasonToAsk(about, enter = false) {
 }
 
 /** Words for a code to type once, also inside a name such as `otp_code`; signin.js puts them in a page script. */
-export const ONCE = '(^|[^a-z0-9])one.?time|(one|1).?time.?(code|pass)|(^|[^a-z])t?otp([^a-z]|$)|(verification|security|authentication|log.?in|sms|2fa|pass|otp).?code';
+export const ONCE = '(^|[^a-z0-9])one.?time|(one|1).?time.?(code|pass|pin)|(^|[^a-z])t?otp([^a-z]|$)|(verification|security|authentication|log.?in|sms|2fa|pass|otp).?code';
 /** A PIN or a card. In a text field a PIN may be a postal code in India: secret for the agent, no sign-in code for signin.js. */
-export const PIN_OR_CARD = String.raw`(^|[^a-z])pin([^a-z]|$)|pin.?code|\bcc-(name|num|no|exp|csc|cv|type)|card.?(number|no\b)|(^|[^a-z])(cvc|cvv|csc)\d?([^a-z]|$)`;
+export const PIN_OR_CARD = String.raw`(^|[^a-z])pin([^a-z]|$)|(^|[^p])pin.?code|\bcc-(name|num|no|exp|csc|cv|type)|card.?(number|no\b)|(^|[^a-z])(cvc|cvv|csc)\d?([^a-z]|$)`;
 /** Where a joined name such as `userOtp` or `OTPInput` gets a space. */
 export const JOINED = /[a-z](?=[A-Z])|[A-Z](?=[A-Z](?!code)[a-z])/g;
 const SECRET = new RegExp(`${ONCE}|${PIN_OR_CARD}|digit.?code|passwo?r?d|(^|[^a-z])(pwd|digit.?\\d|[2mt]fa([^a-z]|$)|(auth|two.?factor).?code|cc.?num|cvn)`, 'i');

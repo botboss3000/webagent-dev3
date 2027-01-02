@@ -17,7 +17,7 @@ const DIGITS = /^\d{1,8}$/;
 const NEW = /new.?pass|confirm|repeat|again/i;
 
 /**
- * What the page shows of a sign-in, as JSON: { url, passwords, user, code, boxes, signOut, signIn }. Only its main frame is
+ * What the page shows of a sign-in, as JSON: { url, passwords, user, code, boxes, count, plain, texts, signOut, signIn }; `count`: its filled fields for text and passwords, `texts`: the selectors of those for text, `plain`: one of them is named like a password. Only its main frame is
  * asked. A field is { selector, value, hint, digits }, a name like `userOtp` in its hint as two words; `digits`: it takes only digits; `selector` is '' when nothing names just that field.
  */
 export const LOOK = `JSON.stringify((() => {
@@ -36,12 +36,13 @@ export const LOOK = `JSON.stringify((() => {
   const first = passwords[0];
   const near = first ? texts.filter((e) => e.form === first.form && e.compareDocumentPosition(first) & 4) : texts;
   // A name like user_password is that of a password shown in plain letters.
-  const isUser = (e) => e.type === 'email' || (/user|e-?mail|login/i.test([e.id, e.name, e.autocomplete].join(' ')) && !/pass|pw|kennwort|contrase|senha|secret|heslo|has[lł]o|wachtwoord/i.test([e.id, e.name, e.autocomplete].join(' ')));
+  const isPass = (e) => /pass(?!port|eng|age)|pw|kennwort|contrase|senha|secret|heslo|has[lł]o|wachtwoord/i.test([e.id, e.name, e.autocomplete].join(' '));
+  const isUser = (e) => e.type === 'email' || (/user|e-?mail|login/i.test([e.id, e.name, e.autocomplete].join(' ')) && !isPass(e));
   const user = near.filter(isUser).at(-1);
   const words = [...document.querySelectorAll('a, button, [role=button], [role=menuitem], input[type=submit]')].slice(0, 3000)
     .map((e) => (e.getAttribute('aria-label') || e.textContent || e.value || '').replace(/\\s+/g, ' ').trim()).filter((t) => t && t.length < 40);
   const says = (re) => words.some((t) => re.test(t));
-  return { url: location.href, passwords: passwords.slice(0, 5).map(field), user: user ? field(user) : null, code, boxes,
+  return { url: location.href, passwords: passwords.slice(0, 5).map(field), user: user ? field(user) : null, code, boxes, count: passwords.concat(texts).filter((e) => e.value).length, plain: texts.some((e) => e.type !== 'email' && isPass(e)), texts: texts.filter((e) => e.value).slice(0, 20).map(named),
     signOut: says(/^(sign|log) ?(out|off)\\b|^(abmelden|ausloggen|cerrar sesi[oó]n|salir|(se )?d[eé]connexion|se d[eé]connecter|esci|disconnetti|sair|terminar sess[aã]o|uitloggen|afmelden)\\b/i),
     signIn: says(/^(sign|log) ?in\\b|^(anmelden|einloggen|iniciar sesi[oó]n|(se )?connexion|se connecter|accedi|entrar|inloggen|aanmelden)\\b/i) };
 })())`;
@@ -86,9 +87,9 @@ const shielded = (cookies) => cookies.filter(({ httpOnly, value }) => httpOnly &
 /** LOOK's answer about the page at `url`, or null. A page can answer what it likes, so its address is never taken from it. */
 export function seen(answer, url) {
   try {
-    const { passwords, user, code, boxes, signOut, signIn } = JSON.parse(answer);
+    const { passwords, user, code, boxes, count, plain, texts, signOut, signIn } = JSON.parse(answer);
     return { url, passwords: passwords.map((each) => ({ selector: String(each.selector), value: String(each.value), hint: String(each.hint), digits: each.digits === true })),
-      user: user && { selector: String(user.selector), value: String(user.value), hint: String(user.hint) }, code: code === true, boxes: boxes === true, signOut: signOut === true, signIn: signIn === true };
+      user: user && { selector: String(user.selector), value: String(user.value), hint: String(user.hint) }, code: code === true, boxes: boxes === true, count: Number(count) || 0, plain: plain === true, texts: (texts || []).map(String), signOut: signOut === true, signIn: signIn === true };
   } catch { return null; }
 }
 
@@ -97,7 +98,7 @@ export function seen(answer, url) {
  * server said of the person. Every look is from `seen`; `tab` any key of a tab. `kept` is what `keeps()` gave the last time.
  */
 export function createSignIns({ may, kept = null, now = Date.now }) {
-  /** Tab → { origin, url, user, password, key, page, asked, twoPages, at, other }; `page`: the address of the password; `asked`: a field for a code stood beside it; `other`: another name was typed since, so a password that follows may be for that one; `key`: the password field they signed in with, also when nothing of it is held. */
+  /** Tab → { origin, url, user, password, key, page, count, asked, out, twoPages, at, other }; `page`: the address of the password, `count`: the filled fields there; `asked`: a field for a code stood beside it, `out`: a clear way to sign out; `other`: another name was typed since, so a password that follows may be for that one; `key`: the password field they signed in with, also when nothing of it is held. */
   const held = new Map();
   /** Tab → { id, tab, origin, login, look, at }. */
   const cards = new Map();
@@ -115,12 +116,25 @@ export function createSignIns({ may, kept = null, now = Date.now }) {
     return held.get(tab);
   }
 
+  /** Whether the password `it` was read from shows on the page in plain letters: in its own field or one named like a password. */
+  const shows = (look, it) => look.plain || look.texts.includes(JSON.parse(it.key)[0]);
+  /** A clear way to sign out, that did not stand beside the password already. */
+  const inside = (look, it) => look.signOut && !look.signIn && !it.out;
+  /** Or may show, in a field nothing tells of: the same page with as many filled fields as before, and no clear way to sign out. */
+  const mayShow = (look, it) => shows(look, it) || (look.count > 0 && look.count >= it.count && look.url.split(/[?#]/)[0] === it.page.split('?')[0] && !inside(look, it));
+
+  /** The sign-in of a card that is taken back, in the place of `it`: whose a password after it is stays open when `it` is somebody else's. */
+  const back = (login, it) => ({ ...login, other: Boolean(login.other || (it && (it.other || it.user?.value !== login.user.value))) });
+
   /** The person typed something in `tab`. */
   function typed(tab, look) {
     const origin = originOf(look.url);
     // It may be another account now: only a new card starts the renewing again.
     if (look.passwords.length) { renewing.delete(origin); rounds.set(origin, (rounds.get(origin) ?? 0) + 1); }
     let it = fresh(tab);
+    // A card that came too early: they go on typing its password.
+    const login = cards.get(tab)?.login;
+    if (login && !look.passwords.length && (mayShow(look, login) || (look.count > 0 && look.url.split('#')[0] === login.page && !(look.code || look.boxes || inside(look, login))))) { cards.delete(tab); it = back(login, it); held.set(tab, it); }
     if (it && it.origin !== origin) { drop(tab); it = undefined; }
     if (!origin || refused.has(origin) || !may(origin, tab)) { drop(tab); return; }
     const field = signInField(look);
@@ -135,15 +149,17 @@ export function createSignIns({ may, kept = null, now = Date.now }) {
       if (it?.other && !user) { held.set(tab, { ...it, password: null, at: now() }); return; }
       const before = !user && it?.user ? it : null;
       const password = text(field.value) && !field.digits && !DIGITS.test(field.value) ? { selector: field.selector, value: field.value } : null;
-      held.set(tab, { origin, url: before?.url ?? url, user: user ?? before?.user ?? null, password, key, page: url, asked: look.code || look.boxes, twoPages: Boolean(before && (before.twoPages || !before.key)), at: now() });
+      held.set(tab, { origin, url: before?.url ?? url, user: user ?? before?.user ?? null, password, key, page: url, count: look.count, asked: look.code || look.boxes, out: look.signOut && !look.signIn, twoPages: Boolean(before && (before.twoPages || !before.key)), at: now() });
     } else if (look.passwords.length) drop(tab); // A new password.
-    else if (it?.key && look.user && look.user.selector === JSON.parse(it.key)[0]) {
+    else if (it?.key && shows(look, it)) {
       // The password itself, shown in plain letters now, or the next name where one field is used for both.
       cards.delete(tab);
-      held.set(tab, { ...it, password: null, other: it.other || look.user.selector === it.user?.selector, at: now() });
+      const own = look.user?.selector === JSON.parse(it.key)[0], first = look.user?.selector === it.user?.selector;
+      const named = user && !own && user.value !== it.user?.value;
+      held.set(tab, { ...it, user: named && first ? user : it.user, password: null, other: it.other || Boolean(own ? first : named && !first), at: now() });
     } else if (it?.key && !(user && user.value !== it.user?.value)) {
       // The password may be shown in plain letters, and then what was held may not be all of it. A code is the next step.
-      if (it.asked || !(look.code || look.boxes || (look.signOut && !look.signIn))) {
+      if (it.asked || !(look.code || look.boxes || inside(look, it))) {
         cards.delete(tab);
         held.set(tab, { ...it, password: null, other: it.other && !(user && user.selector === it.user?.selector), at: now() });
       }
@@ -164,9 +180,11 @@ export function createSignIns({ may, kept = null, now = Date.now }) {
     const it = fresh(tab);
     const shown = cards.get(tab);
     if (shown && (shown.origin !== origin || !may(origin, tab) || !settled(look) || (!shown.login && !look.signOut))) drop(tab);
+    else if (shown?.login && !inside(look, shown.login) && mayShow(look, shown.login)) { cards.delete(tab); held.set(tab, back(shown.login, it)); return null; } // It came too early.
     else if (shown) return said(shown);
     if (!origin || !ok || !may(origin, tab) || !settled(look)) return null;
     const signed = it?.password;
+    if (signed && mayShow(look, it)) return null;
     // They are in, and nothing of it can be saved.
     if (it?.key && !signed) held.delete(tab);
     if (!signed && !(agent && look.signOut && !renewing.has(origin))) return null;

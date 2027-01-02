@@ -103,23 +103,23 @@ window or on another device, which has a browser of its own, it opens the addres
   forgotten 30 days after it last changed them.
 - After a reload of the app all tabs are back (`tabs.js`). The one that showed opens by itself, the others when they are selected. After a website broke
   the browser, or when a page had not finished loading, the person opens it with Reload. A page that then fails or is stopped keeps its address, so Reload tries it again. Back and Forward start afresh.
-- The calls of one chat run one after another; other chats go on while one waits for the person's answer. Questions show one at a time and name the
-  chat when it is another one. A call that waited 30 seconds behind another of its chat is not done, and the agent is told so.
+- The calls of one chat run one after another; other chats go on while one waits for the person's answer. Questions show one at a time and name
+  another chat. A call that waited 30 seconds behind another of its chat is not done, and the agent is told so.
 
 ### In the chat
 
-A chat shows the browser of its agent itself, on every screen size, for an agent with Browser Control.
+On every screen size a chat shows its agent's browser, for an agent with Browser Control.
 
-- **The card**: one in each chat, in the transcript. It comes with the first browser call of a run, stays at the end while that run goes on and then keeps its
-  place there; a later run that uses the browser takes it along. It shows a small picture, the website and what the agent does. Which run: each tab
+- **The card**: one in each chat, in the transcript. It comes with the first browser call of a run, stays at the end during that run and then keeps its
+  place; a later run that uses the browser takes it along. It shows a small picture, the website and what the agent does. Which run: each tab
   remembers the run that used it last (`run` in `tabs.js`), and the card shows the chat's tab with the newest one (`place.js`).
 - **Opened**: a press puts the browser over the conversation, with the message box free below it. Close, a phone's back press or another chat ends that; the browser runs on.
-  On a phone the message box of **Point** takes the place of the chat's own while it is open. What is attached or pasted in that box stays in it. The other button leads to the Browser page. There is one browser and one view of it, which moves: an open Browser page says that the chat
+  On a phone the message box of **Point** takes the place of the chat's own while it is open. What is attached or pasted there stays there. The other button opens the Browser page. The one view of the browser moves: an open Browser page says that the chat
   has it and offers **Show it here**, and gets it back when the chat closes it.
 - **Chat options → Browser** shows this chat's tabs as pictures, also when there is only one (the kept ones at once, newer ones when they are ready); a press opens that tab in the chat. With the Browser setting on
   Both the same row also holds the choice of browser. Without tabs, and with another setting, there is no row.
-- **Pictures** are 320 pixels wide, at most one a second for each tab. None is made, and the last one is dropped, while a password, one-time code or card field
-  on the page has something in it, after the person typed in a page the agent gave them with Your turn, or when the page cannot be asked. A field is known by its type, names and label. A field inside a frame of another website is not recognised.
+- **Pictures** are 320 pixels wide, at most one a second for each tab. None is made, and the last is dropped, while a password, one-time code or card field
+  on the page has something in it, after the person typed in a page the agent gave them with Your turn, or when the page cannot be asked. A field inside a frame of another website is not recognised.
 - After a reload the card and the pictures come from what the device keeps; the browser starts only when it is needed.
 - In a window or on a device without the chat's tabs the card says so and opens the address there. It knows of them only from a link to the page
   in the agent's reply, so without a link there is no card.
@@ -182,7 +182,7 @@ the top when it would cover what the agent works on. Without a run there is no b
   and, when they differ, the words painted on the control. It shows wherever the person is in the app and counts as No after 90 seconds. If the
   control changed meanwhile, it asks again.
 - When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.
-- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read for it. A field is known by its type, name or label, also inside a name like `otp_code` (`isSecret` in `agent-rules.js`), and a doubtful one counts as secret: a "PIN code" may be a postal code, and then the person fills it in. A code field named without such a word, or a row of single boxes that says nothing, is not recognised. What the person signs in with can be saved after their **Save** only ([browser-sign-ins.md](browser-sign-ins.md)).
+- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read for it. `isSecret` in `agent-rules.js` knows them by type, name or label; a "PIN code" counts too, also where it is a postal code. A code field with none of the known words (only "code", "token"), or a row of single boxes that says nothing, is not. What the person signs in with can be saved after their **Save** only ([browser-sign-ins.md](browser-sign-ins.md)).
 - A robot check is not worked around: the agent is told to give the person the tab (`your_turn`). After "too many requests" it waits 30 seconds.
 
 Not available here: signing in from the vault, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
