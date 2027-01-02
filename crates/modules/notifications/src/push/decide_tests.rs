@@ -6,13 +6,38 @@ fn facts(closing: &Value) -> CompletedFacts<'_> {
         helper: false,
         started: Started::Person,
         closing,
-        closing_pending: false,
+        closing_pending: &Value::Null,
         age: 100,
         ends_in_question: false,
         run_seconds: 120,
         since_own_message: None,
         finished_after: 60,
     }
+}
+
+/// A restart before the status call answered leaves only what code settled at publication.
+#[test]
+fn a_status_that_never_came_leaves_what_was_settled() {
+    let none = Value::Null;
+    let asked = json!({"flag":"needs_input","app_left":true});
+    let mut facts = facts(&none);
+    facts.run_seconds = 1;
+    facts.closing_pending = &asked;
+    facts.age = 74;
+    assert_eq!(completed(&facts), Completed::Wait(5));
+    facts.age = 75;
+    assert_eq!(completed(&facts), Completed::Send(Outcome::Question));
+    let open = json!({"flag":"incomplete","app_left":false});
+    facts.closing_pending = &open;
+    assert_eq!(
+        completed(&facts),
+        Completed::Send(Outcome::CouldNot { left_open: true })
+    );
+    // A recorded status wins over it.
+    let done = json!({"flag":"done"});
+    facts.closing_pending = &asked;
+    facts.closing = &done;
+    assert_eq!(completed(&facts), Completed::Drop("short"));
 }
 
 #[test]
@@ -33,7 +58,8 @@ fn completed_runs_follow_the_nine_rules_in_order() {
     assert_eq!(completed(&notices), Completed::Drop("helper"));
     // 3: the status is still asked for, until 75 seconds.
     let mut pending = facts(&none);
-    pending.closing_pending = true;
+    let saved = json!({"flag":null,"app_left":false});
+    pending.closing_pending = &saved;
     pending.age = 10;
     assert_eq!(completed(&pending), Completed::Wait(5));
     pending.age = 80;

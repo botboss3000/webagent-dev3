@@ -4,7 +4,7 @@
 const {chromium}=await import(process.env.PLAYWRIGHT_MODULE||'playwright');
 import http from 'node:http';import fs from 'node:fs/promises';import path from 'node:path';import assert from 'node:assert/strict';
 const root=path.resolve(new URL('../../..',import.meta.url).pathname);
-const CSS=['shell/tokens.css','shell/shell.css','components/config-controls/config-controls.css','components/button/button.css','components/card/card.css','components/confirm-dialog/confirm-dialog.css','components/notice-stack/notice-stack.css','shell/pops/pops.css','pages/notifications/notifications.css','pages/notifications/conversation.css','admin/pages/messages/messages.css'];
+const CSS=['shell/tokens.css','shell/shell.css','components/config-controls/config-controls.css','components/button/button.css','components/badge/badge.css','components/list/list.css','components/config-rows/config-rows.css','components/card/card.css','components/confirm-dialog/confirm-dialog.css','components/notice-stack/notice-stack.css','shell/pops/pops.css','pages/notifications/notifications.css','pages/notifications/conversation.css','admin/pages/messages/messages.css'];
 const page_=id=>'<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+`</head><body style="overflow:auto"><main id="${id}"></main></body></html>`;
 let db,fail,sent,news_,wishes={};
 const reset=()=>{fail=null;sent=[];news_=[{number:7,subject:'<i>New</i> prices',text:'From May.\nThanks',tier:null,created_at:1766450000,unread:true,conversation:null,people:40,read:12,answers:2,author:PERSON}];db=[
@@ -87,7 +87,7 @@ try{
   await page.getByRole('link',{name:'Notifications'}).click();
   await page.locator('.msg-row',{hasText:'Plan'}).filter({hasText:'Waiting for the team'}).waitFor();
   assert.equal(await page.getByRole('heading',{name:'Needs your answer'}).count(),0);
-  assert.equal(await page.locator('.msg-row',{hasText:'Plan'}).locator('.msg-row-new').count(),0);
+  assert.equal(await page.locator('.msg-row',{hasText:'Plan'}).locator('.badge').count(),0);
   await page.getByRole('button',{name:'Contact us'}).click();
   await page.getByLabel('Subject').fill('Invoice');await page.getByLabel('Your message').fill('Where is it?');await send.click();
   await page.waitForFunction(()=>location.hash==='#/notifications/c3');await page.locator('.msg-item').waitFor();
@@ -130,7 +130,7 @@ try{
   await page.getByRole('button',{name:'Closed (1)'}).click();await page.getByText('Old question').waitFor();assert.equal(await page.locator('.msg-row').count(),1);
   await page.evaluate(()=>{location.hash='#/admin/messages/c1';});await page.locator('.msg-item').nth(2).waitFor();
   assert.match(await page.locator('.msg-item').nth(1).locator('.msg-about').textContent(),/^Maria Holm · /);
-  await page.getByLabel('Answer',{exact:true}).fill('Sure?');await page.getByLabel('Ask for an answer').check();await page.getByRole('button',{name:'Send'}).click();await page.locator('.msg-item').nth(3).waitFor();
+  await page.getByLabel('Answer',{exact:true}).fill('Sure?');await page.getByLabel('Ask for an answer').evaluate(box=>box.click());await page.getByRole('button',{name:'Send'}).click();await page.locator('.msg-item').nth(3).waitFor();
   assert.equal(sent.at(-1)[1].answer_needed,true);assert.equal(await fits(page),true);await shot(page,'team-talk-'+size);
   await page.getByRole('button',{name:'Close conversation'}).click();await page.getByRole('button',{name:'Close, no more answers'}).click();
   await page.getByText('takes no more answers').waitFor();assert.deepEqual(sent.at(-1),['/admin/messages/c1/close',{replies:false}]);

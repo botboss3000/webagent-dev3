@@ -1,12 +1,10 @@
 /* Conversations with the team (conversation.js): their rows in a list, the messages and the form. */
-.msg-row{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;min-height:44px;padding:12px 14px;border:var(--border-width) solid var(--border);border-radius:var(--r-lg);background:var(--bg-elev);color:var(--fg-1);text-decoration:none;-webkit-tap-highlight-color:transparent}
-.msg-row:hover{border-color:var(--accent)}
-.msg-row:active{background:var(--bg-tint)}
-.msg-row:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
-.msg-row-subject{overflow-wrap:anywhere}
-.msg-row[data-unread=true] .msg-row-subject{font-weight:600}
-.msg-row-about,.msg-about{grid-column:1;font-size:.78rem;color:var(--fg-3);overflow-wrap:anywhere}
-.msg-row-new{grid-column:2;grid-row:1/3;align-self:center;padding:2px 8px;border-radius:999px;background:var(--accent-soft);font-size:.75rem;font-weight:600}
+/* A subject is read whole, and the row is easy to touch; a read one is lighter than an unread one. */
+.msg-row{min-height:44px;padding-block:12px}
+.msg-row .list-title{font-size:.95rem;font-weight:400;white-space:normal;overflow-wrap:anywhere}
+.msg-row[data-unread=true] .list-title{font-weight:600}
+.msg-row .list-hint{margin-left:13px;font-size:.78rem}
+.msg-about{font-size:.78rem;color:var(--fg-3);overflow-wrap:anywhere}
 .msg-talk[hidden]{display:none!important}
 .msg-back{justify-self:start;display:inline-flex;align-items:center;min-height:44px;color:var(--accent);text-decoration:none}
 .msg-list{display:grid;gap:12px;list-style:none;margin:0;padding:0}
@@ -17,7 +15,6 @@
 .msg-form{display:grid;gap:12px}
 .msg-form[hidden]{display:none}
 .msg-field{display:grid;gap:4px;font-size:.85rem;color:var(--fg-2)}
-.msg-check{display:flex;align-items:center;gap:8px;min-height:44px}
 .msg-form .btn{justify-self:start;min-width:96px;min-height:44px}
 .msg-status{margin:0;font-size:.85rem;color:var(--fg-2)}
 .msg-status:empty{display:none}

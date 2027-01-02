@@ -108,6 +108,46 @@ pub async fn file_server_errors(
     response
 }
 
+/// Whether a request changes an account or how it signs in, so its warning mail and Notifications
+/// page entry belong to it (docs/security-spec/authentication-and-sessions.md, AUTH-16).
+fn changes_an_account(method: &axum::http::Method, path: &str) -> bool {
+    !method.is_safe()
+        && [
+            "/api/v3/auth/",
+            "/api/v3/admin/access/accounts/",
+            "/api/v3/oauth/consent/approve",
+            "/api/v3/outside-tokens",
+            "/oauth/token",
+        ]
+        .iter()
+        .any(|start| path.starts_with(start))
+}
+
+/// Middleware: a change to an account runs to its end although the client closed the connection,
+/// so a saved change never goes without its Notifications page entry.
+pub async fn finish_account_changes(
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> Response {
+    if changes_an_account(request.method(), request.uri().path()) {
+        to_the_end(next.run(request)).await
+    } else {
+        next.run(request).await
+    }
+}
+
+/// Run `work` in a task of its own, which goes on when the caller is dropped.
+async fn to_the_end<F>(work: F) -> F::Output
+where
+    F: std::future::Future + Send + 'static,
+    F::Output: Send + 'static,
+{
+    match tokio::spawn(work).await {
+        Ok(output) => output,
+        Err(failed) => std::panic::resume_unwind(failed.into_panic()),
+    }
+}
+
 /// A broker call that got no answer: connecting, sending or reading failed (#403: the broker
 /// restarted for an install while a Builds page read was open). It carries only the transport's
 /// fixed stage and code names; the adapter that sees the transport wraps its failure in it.
@@ -187,6 +227,40 @@ pub fn conflict(message: &str) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_account_changes_run_to_their_end() {
+        use axum::http::Method;
+        for path in [
+            "/api/v3/auth/passkeys/register/finish",
+            "/api/v3/auth/password-reset/confirm",
+            "/api/v3/admin/access/accounts/u1/second-factors",
+            "/api/v3/outside-tokens",
+        ] {
+            assert!(changes_an_account(&Method::POST, path), "{path}");
+            assert!(!changes_an_account(&Method::GET, path), "{path}");
+        }
+        assert!(!changes_an_account(&Method::POST, "/api/v3/sessions"));
+    }
+
+    #[tokio::test]
+    async fn work_goes_on_when_its_caller_is_dropped() {
+        let (go, wait) = tokio::sync::oneshot::channel::<()>();
+        let (done, finished) = tokio::sync::oneshot::channel();
+        let mut caller = Box::pin(to_the_end(async move {
+            let _ = wait.await;
+            let _ = done.send("written");
+        }));
+        // The caller starts the work and goes away before it ends.
+        tokio::select! {
+            biased;
+            () = &mut caller => unreachable!("the work still waits"),
+            () = tokio::task::yield_now() => {}
+        }
+        drop(caller);
+        go.send(()).unwrap();
+        assert_eq!(finished.await.unwrap(), "written");
+    }
 
     #[test]
     /// #403: a broker call with no answer names its fixed stage and code, nothing else.

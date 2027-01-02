@@ -232,7 +232,8 @@ for a button or a notification about several chats.
   case, the default port) are one device; others, such as a percent-encoded character, stay
   apart (browsers send one form).
 - The request: every looked-up address must be public (`webagent_platform::egress::public`),
-  the connection goes to exactly those addresses, no proxy, no redirect, 3 s to connect, 10 s
+  the connection goes to exactly the IPv4 ones among them (never IPv6: this server and its network
+  have ordinary public IPv6 addresses), no proxy, no redirect, 3 s to connect, 10 s
   in all, at most 1 KiB of the answer read. A `reqwest` error is never logged: its text holds
   the push address.
 - Message encryption: RFC 8291 with `aes128gcm` (RFC 8188), a fresh P-256 key and salt per

@@ -3,7 +3,7 @@
 // page), and the announcements (announcements.js). What a user writes is shown as text. The server checks every right again.
 import { api } from '../../../shell/api.js';
 import { choiceDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
-import { button, conversationRow, el, messageForm, messageList, when } from '../../../pages/notifications/conversation.js';
+import { button, conversationList, conversationRow, el, messageForm, messageList, when } from '../../../pages/notifications/conversation.js';
 import { announcementForm, announcementList } from './announcements.js';
 
 const HOME = '#/admin/messages';
@@ -40,7 +40,7 @@ export function mountMessages(mount) {
     }
     if (sent) { list.replaceChildren(tabs, ...sent); return; }
     const rows = page.conversations.map((item) => conversationRow(item, HOME + '/' + item.id, nameOf(item.user) + ' · ' + when(item.updated_at)));
-    list.replaceChildren(tabs, ...(rows.length ? rows : [el('p', 'messages-empty', 'No conversations here.')]));
+    list.replaceChildren(tabs, rows.length ? conversationList(rows) : el('p', 'messages-empty', 'No conversations here.'));
   }
 
   function back() {

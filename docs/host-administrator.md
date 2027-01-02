@@ -158,7 +158,7 @@ what they cannot do.
 ## 4. Broker actions (`build_work` tool)
 
 Agents call the broker through three front tools, each with its own actions and small skill:
-`build_edit` (begin, which takes `on` to stack a new task on another open task, review,
+`build_edit` (begin, which takes `on` to stack a new task on another open or handed-in task, review,
 reservations, reserve, rebase, heartbeat, take_over, recover, suspend, note, note_remove,
 ui_waivers), `build_release` (check, finish, reopen, abandon, job control, release alone
 (`stack_alone`), its own number of audit tries (`build_settings`), evidence, dispute, reconcile, dependency-cache and production requests) and `build_status`

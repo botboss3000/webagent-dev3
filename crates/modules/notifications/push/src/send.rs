@@ -186,7 +186,7 @@ pub async fn post(
         .domain()
         .ok_or_else(|| anyhow!("push host missing"))?
         .to_owned();
-    let addresses: Vec<SocketAddr> = tokio::time::timeout(
+    let found: Vec<SocketAddr> = tokio::time::timeout(
         Duration::from_secs(3),
         tokio::net::lookup_host((host.as_str(), 443)),
     )
@@ -194,7 +194,8 @@ pub async fn post(
     .map_err(|_| anyhow!("push host lookup timed out"))?
     .map_err(|_| anyhow!("push host lookup failed"))?
     .collect();
-    if !crate::address::all_public(&addresses.iter().map(SocketAddr::ip).collect::<Vec<_>>()) {
+    let addresses = crate::address::reachable(&found);
+    if addresses.is_empty() {
         return Err(Refused.into());
     }
     let client = reqwest::Client::builder()

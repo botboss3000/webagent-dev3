@@ -157,10 +157,15 @@ fn a_sealed_subscription_reads_back_and_is_checked_again() {
 }
 
 #[test]
-fn only_public_lookup_answers_are_connected_to() {
-    let ip = |text: &str| text.parse::<IpAddr>().unwrap();
-    assert!(all_public(&[ip("142.250.180.10")]));
-    assert!(!all_public(&[]));
+fn only_public_ipv4_lookup_answers_are_connected_to() {
+    let at = |text: &str| std::net::SocketAddr::new(text.parse::<IpAddr>().unwrap(), 443);
+    let public = at("142.250.180.10");
+    assert_eq!(reachable(&[public]), [public]);
+    assert!(reachable(&[]).is_empty());
+    // An ordinary IPv6 address could be one of this server's own network.
+    let ipv6 = at("2606:4700:4700::1111");
+    assert_eq!(reachable(&[ipv6, public]), [public]);
+    assert!(reachable(&[ipv6]).is_empty());
     for private in [
         "10.0.0.1",
         "127.0.0.1",
@@ -168,11 +173,8 @@ fn only_public_lookup_answers_are_connected_to() {
         "::1",
         "::ffff:192.168.1.1",
     ] {
-        assert!(!all_public(&[ip(private)]), "{private}");
+        assert!(reachable(&[at(private)]).is_empty(), "{private}");
         // Mixed answers are refused as a whole.
-        assert!(
-            !all_public(&[ip("142.250.180.10"), ip(private)]),
-            "{private}"
-        );
+        assert!(reachable(&[public, at(private)]).is_empty(), "{private}");
     }
 }

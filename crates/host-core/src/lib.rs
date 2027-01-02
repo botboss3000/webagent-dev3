@@ -12,7 +12,8 @@ mod run_fence;
 mod store;
 
 pub use error::{
-    bad, conflict, file_server_errors, retryable_capacity, Api, ApiError, BrokerUnreachable,
+    bad, conflict, file_server_errors, finish_account_changes, retryable_capacity, Api, ApiError,
+    BrokerUnreachable,
 };
 pub use store::{AccountsPlace, StoreCore};
 pub use webagent_configuration::digest;

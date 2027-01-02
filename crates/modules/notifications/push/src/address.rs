@@ -145,14 +145,22 @@ pub fn parse(value: &Value) -> Result<Subscription, &'static str> {
     })
 }
 
-/// Whether every looked-up address of a push service may be connected to: at least one, and
-/// all public (never a private, local or special-purpose address).
+/// The looked-up addresses of a push service that may be connected to: its IPv4 addresses, or
+/// none when any address found is private, local or special-purpose. IPv6 is never used: this
+/// server and its network have ordinary public IPv6 addresses, which no range tells apart.
 #[must_use]
-pub fn all_public(addresses: &[std::net::IpAddr]) -> bool {
-    !addresses.is_empty()
-        && addresses
-            .iter()
-            .all(|address| webagent_platform::egress::public(*address))
+pub fn reachable(found: &[std::net::SocketAddr]) -> Vec<std::net::SocketAddr> {
+    if !found
+        .iter()
+        .all(|address| webagent_platform::egress::public(address.ip()))
+    {
+        return Vec::new();
+    }
+    found
+        .iter()
+        .filter(|address| address.is_ipv4())
+        .copied()
+        .collect()
 }
 
 #[cfg(test)]

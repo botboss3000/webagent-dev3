@@ -52,7 +52,9 @@ pub struct CompletedFacts<'a> {
     /// The run's `closing` status (its flag), `Null` while none is recorded.
     pub closing: &'a Value,
     /// The status call is still running.
-    pub closing_pending: bool,
+    /// What code settled when the reply was published (`{"flag", ...}`), kept until the status is
+    /// recorded; null once it is.
+    pub closing_pending: &'a Value,
     /// Seconds since the event.
     pub age: i64,
     /// The reply's last non-empty line ends in "?".
@@ -93,17 +95,24 @@ pub fn completed(facts: &CompletedFacts<'_>) -> Completed {
     {
         return Completed::Drop("helper");
     }
-    if facts.closing_pending && facts.age < STATUS_WAIT {
+    if !facts.closing_pending.is_null() && facts.age < STATUS_WAIT {
         return Completed::Wait(5);
     }
     let flag = model_flag(facts.closing);
     // An open form from this run, or the app closed while the agent needed it: code sets `needs_input`
     // only for these.
-    let form_open = facts.closing["code_flag"] == true && facts.closing["flag"] == "needs_input";
+    // Without a status after the wait (a restart cut the call short), what was settled then counts.
+    let settled = if facts.closing.is_null() {
+        &facts.closing_pending["flag"]
+    } else {
+        &Value::Null
+    };
+    let form_open = settled == "needs_input"
+        || (facts.closing["code_flag"] == true && facts.closing["flag"] == "needs_input");
     if form_open || flag == Some("needs_input") || (flag.is_none() && facts.ends_in_question) {
         return Completed::Send(Outcome::Question);
     }
-    let left_open = facts.closing["flag"] == "incomplete";
+    let left_open = facts.closing["flag"] == "incomplete" || settled == "incomplete";
     if flag == Some("failed") || left_open {
         return Completed::Send(Outcome::CouldNot { left_open });
     }

@@ -4,7 +4,7 @@
 import { api } from '../../shell/api.js';
 import { announcementOf, announcementRows, openAnnouncement } from './announcements.js';
 import { SETTINGS } from './kinds.js';
-import { button, conversationRow, el, messageForm, messageList, when } from './conversation.js';
+import { button, conversationList, conversationRow, el, messageForm, messageList, when } from './conversation.js';
 
 const HOME = '#/notifications';
 const STATES = { waiting_for_us: 'Waiting for the team', waiting_for_user: 'Needs your answer', open: 'Open', closed: 'Closed' };
@@ -132,10 +132,10 @@ export function createMessages({ list, talk }) {
     const others = page.conversations.filter((item) => item.state !== 'waiting_for_user');
     const contact = page.may_start ? button('Contact us', 'btn btn-sm', () => { window.location.hash = HOME + '/new'; }) : null;
     return [
-      ...(asked.length ? [section('Needs your answer', asked.map(row))] : []),
-      section('Messages', others.length ? others.map(row)
+      ...(asked.length ? [section('Needs your answer', [conversationList(asked.map(row))])] : []),
+      section('Messages', others.length ? [conversationList(others.map(row))]
         : [el('p', 'alerts-empty', asked.length ? 'No other messages.' : 'No messages. The team writes to you here.')], contact),
-      ...(page.announcements.length ? [section('Announcements', announcementRows(page.announcements))] : []),
+      ...(page.announcements.length ? [section('Announcements', [conversationList(announcementRows(page.announcements))])] : []),
     ];
   }
 

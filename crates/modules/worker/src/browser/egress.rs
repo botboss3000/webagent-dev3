@@ -30,8 +30,9 @@ pub fn public(address: IpAddr) -> bool {
     is_global(address) && !address.is_multicast()
 }
 
-/// Checks a host's resolved addresses: all must be public. Returns the address to
-/// connect to, or the refusal reason.
+/// Checks a host's resolved addresses: all must be public. Returns the IPv4 address to
+/// connect to, or the refusal reason. IPv6 is never used: this server and its network have
+/// ordinary public IPv6 addresses, which no list of ranges can tell apart.
 ///
 /// # Errors
 /// The reason the host is refused.
@@ -39,13 +40,17 @@ pub fn decide(port: u16, addresses: &[IpAddr]) -> Result<IpAddr, &'static str> {
     if !PORTS.contains(&port) {
         return Err("only ports 80 and 443 are allowed");
     }
-    let Some(first) = addresses.first() else {
+    if addresses.is_empty() {
         return Err("the name does not resolve");
-    };
+    }
     if !addresses.iter().all(|address| public(*address)) {
         return Err("it resolves to a private or internal address");
     }
-    Ok(*first)
+    addresses
+        .iter()
+        .find(|address| address.is_ipv4())
+        .copied()
+        .ok_or("it has no IPv4 address")
 }
 
 async fn resolve(host: &str, port: u16) -> Result<IpAddr, &'static str> {
@@ -327,7 +332,14 @@ mod tests {
     #[test]
     fn only_wholly_public_hosts_on_web_ports_pass() {
         assert_eq!(decide(443, &[ip("93.184.216.34")]), Ok(ip("93.184.216.34")));
-        assert_eq!(decide(80, &[ip("2606:4700::1")]), Ok(ip("2606:4700::1")));
+        assert_eq!(
+            decide(80, &[ip("2606:4700::1"), ip("93.184.216.34")]),
+            Ok(ip("93.184.216.34"))
+        );
+        assert_eq!(
+            decide(80, &[ip("2606:4700::1")]),
+            Err("it has no IPv4 address")
+        );
         assert_eq!(
             decide(8080, &[ip("93.184.216.34")]),
             Err("only ports 80 and 443 are allowed")

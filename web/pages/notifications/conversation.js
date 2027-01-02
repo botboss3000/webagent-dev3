@@ -1,6 +1,7 @@
 // One conversation between an app user and the team, as both sides see it: its messages and the
 // form that writes the next one. Used by the Notifications page (messages.js) and the
 // administrators' Messages page (web/admin/pages/messages/). Text is always shown as text.
+import { createConfigList, createToggleRow } from '../../components/config-rows/config-rows.js';
 import { requestTouchVibration } from '../../components/vibrate/vibrate.js';
 
 // As the server checks them (crates/modules/notifications/messages/src/store.rs).
@@ -23,13 +24,21 @@ export function button(label, className, action) {
 
 export const when = (seconds) => new Date(seconds * 1000).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' });
 
-/** One row of a list of conversations: a link to it. `about` is the small line under the subject. */
+/** The list (web/components/list) around conversation rows. */
+export function conversationList(rows) {
+  const list = el('div', 'list');
+  list.append(...rows);
+  return list;
+}
+
+/** One row of a conversationList: a link to it. `about` is the small line under the subject. */
 export function conversationRow(conversation, href, about) {
-  const row = el('a', 'msg-row');
+  const row = el('a', 'list-row msg-row');
   row.href = href;
   row.dataset.unread = String(conversation.unread);
-  row.append(el('span', 'msg-row-subject', conversation.subject), el('span', 'msg-row-about', about));
-  if (conversation.unread) row.append(el('span', 'msg-row-new', 'New'));
+  row.append(el('span', 'list-title', conversation.subject));
+  if (conversation.unread) row.append(el('span', 'badge', 'New'));
+  row.append(el('span', 'list-hint', about));
   return row;
 }
 
@@ -66,11 +75,7 @@ export function messageForm({ start = {}, subject = false, answerNeeded = false,
   text.required = true;
   let needed = null;
   if (answerNeeded) {
-    needed = el('input');
-    needed.type = 'checkbox';
-    const row = el('label', 'msg-check');
-    row.append(needed, 'Ask for an answer');
-    form.append(row);
+    needed = createToggleRow(createConfigList(form), { title: 'Ask for an answer' }).control;
   }
   const submit = el('button', 'btn btn-primary', 'Send');
   submit.type = 'submit';
