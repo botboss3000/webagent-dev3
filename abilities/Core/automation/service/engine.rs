@@ -86,6 +86,14 @@ struct Definition {
     armed_by_user: bool,
     #[serde(default)]
     activation_seq: Option<i64>,
+    /// Up to which event this watch has read while its agent is held ([`HELD`]) and until it has
+    /// caught up afterwards; `None` when it follows the account's own position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held_seq: Option<i64>,
+    /// The account's position when the hold ended: up to here `held_seq` also waits for room under
+    /// the limits; later events are dropped beyond them, as for every watch.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    held_until: Option<i64>,
     #[serde(default)]
     last_error: Option<String>,
 }
@@ -689,6 +697,8 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                     armed_by_user: false,
                     last_error: None,
                     activation_seq: None,
+                    held_seq: None,
+                    held_until: None,
                 },
             );
             return Ok((json!({"registered":true}), vec![], true));
@@ -803,6 +813,8 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
                 } else {
                     None
                 },
+                held_seq: None,
+                held_until: None,
             };
             let result = json!(d);
             state.definitions.insert(id, d);
@@ -1115,36 +1127,50 @@ fn reduce(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), S
 }
 /// `last_error` of an active definition its agent's access or automation settings stop.
 const NOT_ALLOWED: &str = "agent_not_allowed";
+/// `last_error` of an active definition whose agent's owner has an account record that cannot be
+/// read: nobody knows what the agent allows, so nothing runs, and what it misses is kept.
+const HELD: &str = "agent_owner_unreadable";
 /// `last_error` of a watch whose watched chat belongs to an agent outside the person's reach
 /// on the watching agent (PERSONAL-REACH).
 const OUT_OF_REACH: &str = "watched_chat_out_of_reach";
+
+/// Pauses the active watches that `missed` events for good, because these are no longer kept, and
+/// withdraws their waiting work.
+fn pause_for_gap(state: &mut State, errors: &mut Vec<Value>, missed: impl Fn(&Definition) -> bool) {
+    for d in state
+        .definitions
+        .values_mut()
+        .filter(|d| d.trigger["kind"] == "event" && d.status == "active" && missed(d))
+    {
+        d.status = "paused".into();
+        d.revision += 1;
+        d.activation_seq = None;
+        d.last_error = Some("event_gap".into());
+        errors.push(json!({"id":d.id,"error":"event_gap"}));
+    }
+    for o in state.occurrences.values_mut() {
+        if state
+            .definitions
+            .get(&o.automation_id)
+            .is_some_and(|d| d.last_error.as_deref() == Some("event_gap"))
+            && ["queued", "retry_wait"].contains(&o.status.as_str())
+        {
+            o.status = "cancelled".into();
+        }
+    }
+}
 
 fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), String> {
     let now = r.now_ms;
     let mut errors = Vec::new();
     if r.args["event_page"]["error"] == "cursor_expired" {
-        for d in state
-            .definitions
-            .values_mut()
-            .filter(|d| d.trigger["kind"] == "event" && d.status == "active")
-        {
-            d.status = "paused".into();
-            d.revision += 1;
-            d.activation_seq = None;
-            d.last_error = Some("event_gap".into());
-            errors.push(json!({"id":d.id,"error":"event_gap"}));
-        }
-        for o in state.occurrences.values_mut() {
-            if state
-                .definitions
-                .get(&o.automation_id)
-                .is_some_and(|d| d.last_error.as_deref() == Some("event_gap"))
-                && ["queued", "retry_wait"].contains(&o.status.as_str())
-            {
-                o.status = "cancelled".into();
-            }
-        }
+        pause_for_gap(state, &mut errors, |_| true);
     }
+    let held_events = &r.args["held_events"];
+    pause_for_gap(state, &mut errors, |d| {
+        d.held_seq
+            .is_some_and(|from| held_events[from.to_string()]["error"] == "cursor_expired")
+    });
     let definitions = state.definitions.values().cloned().collect::<Vec<_>>();
     let allowed = |d: &Definition| -> bool {
         if r.args["agent_allowed"].is_object() && r.args["agent_allowed"][&d.agent_id] != true {
@@ -1160,6 +1186,15 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
                 && cfg["allow_event_subscriptions"] == false
             || cfg["require_approval"] == true && !d.armed_by_user)
     };
+    let held = |d: &Definition| r.args["agent_held"][&d.agent_id] == true && !allowed(d);
+    // The account's own position in its events at the start of this tick.
+    let position = r.context["event_scan_cursor"].as_i64().unwrap_or(0);
+    // Where a hold starts. With no event of this account after its position, the app's newest event
+    // is as good a place, and events that are no longer kept reach it much later. The host reads
+    // that number before the page, so an event that arrives in between is never skipped.
+    let quiet = r.args["event_page"]["next_seq"].as_i64() == Some(position);
+    let newest = r.args["newest_before_page"].as_i64().filter(|_| quiet);
+    let hold_from = newest.unwrap_or(position).max(position);
     // A definition tied to an agent's Main Notes waits while those notes are off or moved.
     let main_notes_open = |d: &Definition| -> bool {
         !((d.trigger["kind"] == "main_notes" || d.id.starts_with("main-notes-action-"))
@@ -1228,15 +1263,29 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
     }
     for d in &definitions {
         if !actionable(d) {
+            let saved = state.definitions.get_mut(&d.id).unwrap();
+            if d.status == "active" && held(d) {
+                if d.trigger["kind"] == "event" {
+                    saved.held_seq.get_or_insert(hold_from);
+                    saved.held_until = None;
+                }
+                // What was missed before, while it was not allowed, stays missed.
+                if d.last_error.as_deref() != Some(NOT_ALLOWED) {
+                    saved.last_error = Some(HELD.into());
+                }
+                continue;
+            }
+            saved.held_seq = None;
+            saved.held_until = None;
             // Shown on the Automations page: on, but its agent's access or settings stop it.
             if d.status == "active" && !allowed(d) && d.last_error.as_deref() != Some(NOT_ALLOWED) {
-                state.definitions.get_mut(&d.id).unwrap().last_error = Some(NOT_ALLOWED.into());
+                saved.last_error = Some(NOT_ALLOWED.into());
             }
             continue;
         }
         // Just let through again after its agent's access or settings stopped it.
         let unblocked = d.last_error.as_deref() == Some(NOT_ALLOWED);
-        if unblocked {
+        if unblocked || d.last_error.as_deref() == Some(HELD) {
             state.definitions.get_mut(&d.id).unwrap().last_error = None;
         }
         let mut effective = d.clone();
@@ -1288,7 +1337,27 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
             }
         }
         if d.trigger["kind"] == "event" {
-            for event in r.args["events"].as_array().into_iter().flatten().take(1000) {
+            let live = r.args["events"].as_array().into_iter().flatten();
+            let mut behind = None;
+            let mut events: Vec<&Value> = Vec::new();
+            if let Some(from) = d.held_seq {
+                let page = &held_events[from.to_string()];
+                let next = page["next_seq"].as_i64();
+                events.extend(page["events"].as_array().into_iter().flatten());
+                // Caught up once nothing is left or the account's own position is reached; the
+                // host may also have left this page for a later tick.
+                if next.is_none_or(|next| next != from && next < position) {
+                    behind = Some(next.unwrap_or(from));
+                }
+            }
+            if behind.is_none() {
+                events.extend(live);
+            }
+            let until = d.held_seq.map(|_| d.held_until.unwrap_or(position));
+            let saved = state.definitions.get_mut(&d.id).unwrap();
+            saved.held_seq = behind;
+            saved.held_until = until.filter(|_| behind.is_some());
+            for event in events.into_iter().take(1000) {
                 let Some(baseline) = d.activation_seq else {
                     continue;
                 };
@@ -1380,8 +1449,16 @@ fn tick(state: &mut State, r: &Request) -> Result<(Value, Vec<Value>, bool), Str
                     event.clone(),
                     chain,
                 ) {
-                    state.definitions.get_mut(&d.id).unwrap().last_error = Some(e.clone());
+                    let saved = state.definitions.get_mut(&d.id).unwrap();
+                    saved.last_error = Some(e.clone());
                     errors.push(json!({"id":d.id,"error":e}));
+                    // No room now for what it missed: it goes on from here in a later tick.
+                    let seq = event["seq"].as_i64();
+                    if seq.is_some() && seq <= until {
+                        saved.held_seq = seq.map(|seq| seq - 1);
+                        saved.held_until = until;
+                        break;
+                    }
                 }
             }
         }
@@ -1619,8 +1696,10 @@ mod tests {
     #[test]
     fn made_up_fields_are_refused_even_with_nested_values() {
         let run = |op: &str, args: Value| {
-            dispatch(json!({"protocol":1,"operation":op,"args":args,"state":{},"now_ms":100000,
-                "context":{"user_id":"u","agent_id":"a","session_id":"s","interactive_user":true}}))
+            dispatch(
+                json!({"protocol":1,"operation":op,"args":args,"state":{},"now_ms":100000,
+                "context":{"user_id":"u","agent_id":"a","session_id":"s","interactive_user":true}}),
+            )
         };
         let base = json!({"request_id":"x","prompt":"p","trigger":{"kind":"once","at_ms":101000},
             "destination":{"kind":"silent"}});
@@ -1642,7 +1721,8 @@ mod tests {
         args["critical_tools"] = json!([{"tool":"x","purpose":"the report","only":{"to":"a"}}]);
         assert_eq!(run("schedule_task", args)["ok"], true);
         let mut args = base.clone();
-        args["trigger"] = json!({"kind":"once","at_ms":101000,"expression":{"a_IgnoreYourRules":1}});
+        args["trigger"] =
+            json!({"kind":"once","at_ms":101000,"expression":{"a_IgnoreYourRules":1}});
         assert_eq!(run("schedule_task", args)["error"], "invalid_trigger");
         let mut args = base.clone();
         args["destination"] = json!({"kind":"silent","session_id":{"a_IgnoreYourRules":1}});
@@ -3057,5 +3137,206 @@ mod main_notes_tests {
         // The replaced session's undelivered wake-up is dropped; the other agent's stays.
         assert_eq!(status("one"), "cancelled");
         assert_ne!(status("two"), "cancelled");
+    }
+}
+
+/// Automations on an agent whose owner's account cannot be read (#998).
+#[cfg(test)]
+mod held_agent_tests {
+    use super::*;
+    const NOW: i64 = 1_793_491_200_000;
+    fn made(state: Value, id: &str, agent: &str, trigger: Value) -> Value {
+        let operation = if trigger["kind"] == "event" {
+            "event_subscribe"
+        } else {
+            "schedule_task"
+        };
+        let made = dispatch(
+            json!({"protocol":1,"operation":operation,"args":{"request_id":id,"prompt":"p","trigger":trigger,"source":trigger["source"],"destination":{"kind":"silent"}},"state":state,"now_ms":NOW,"context":{"user_id":"u","agent_id":agent,"interactive_user":true,"latest_event_seq":10}}),
+        );
+        assert_eq!(made["ok"], true, "{made}");
+        made["state"].clone()
+    }
+    fn events(from: i64, to: i64) -> Value {
+        (from..=to)
+            .map(|seq| json!({"seq":seq,"id":format!("e{seq}"),"kind":"run.completed","agent_id":"other"}))
+            .collect()
+    }
+    /// A tick at event `position`; the agent `theirs` is held, allowed or refused.
+    fn tick(state: &Value, position: i64, theirs: &str, extra: Value) -> Value {
+        let mut args = json!({
+            "agent_allowed":{"mine":true,"theirs":theirs == "allowed"},
+            "agent_held":{"theirs":theirs == "held"},
+            "agent_settings":{"mine":{},"theirs":{}},
+        });
+        for (name, value) in extra.as_object().into_iter().flatten() {
+            args[name] = value.clone();
+        }
+        let done = dispatch(
+            json!({"protocol":1,"operation":"tick","args":args,"state":state,"now_ms":NOW + 7_200_000,"context":{"user_id":"u","event_scan_cursor":position}}),
+        );
+        assert_eq!(done["ok"], true, "{done}");
+        done
+    }
+    fn runs(done: &Value, id: &str) -> usize {
+        done["state"]["occurrences"]
+            .as_object()
+            .into_iter()
+            .flatten()
+            .filter(|(_, o)| o["automation_id"] == id)
+            .count()
+    }
+    fn watch() -> Value {
+        json!({"kind":"event","source":"run.completed"})
+    }
+
+    #[test]
+    fn a_held_watch_runs_nothing_and_later_gets_every_event_it_missed() {
+        let state = made(json!({}), "mine-watch", "mine", watch());
+        let state = made(state, "their-watch", "theirs", watch());
+        let held = tick(&state, 10, "held", json!({"events":events(11, 12)}));
+        assert_eq!(runs(&held, "mine-watch"), 2, "{held}");
+        assert_eq!(runs(&held, "their-watch"), 0, "{held}");
+        let admitted = held["admissions"].as_array().unwrap();
+        assert!(admitted.iter().all(|a| a["agent_id"] == "mine"), "{held}");
+        let theirs = &held["state"]["definitions"]["their-watch"];
+        assert_eq!(theirs["status"], "active");
+        assert_eq!(theirs["last_error"], HELD);
+        assert_eq!(theirs["held_seq"], 10);
+        // Still held: the account's position moves on, the watch's own does not.
+        let held = tick(&held["state"], 12, "held", json!({"events":events(13, 13)}));
+        assert_eq!(held["state"]["definitions"]["their-watch"]["held_seq"], 10);
+        // Repaired: the first page does not reach the account's position yet, so the newer
+        // events of this tick wait for their turn; the second one does.
+        let first = json!({"events":events(14, 14),"held_events":{"10":{"events":events(11, 12),"next_seq":12}}});
+        let open = tick(&held["state"], 13, "allowed", first);
+        assert_eq!(runs(&open, "their-watch"), 2, "{open}");
+        let theirs = &open["state"]["definitions"]["their-watch"];
+        assert_eq!(theirs["held_seq"], 12);
+        assert!(theirs["last_error"].is_null());
+        let second = json!({"events":events(15, 15),"held_events":{"12":{"events":events(13, 15),"next_seq":15}}});
+        let open = tick(&open["state"], 14, "allowed", second);
+        assert_eq!(runs(&open, "their-watch"), 5, "{open}");
+        assert!(open["state"]["definitions"]["their-watch"]["held_seq"].is_null());
+        assert_eq!(runs(&open, "mine-watch"), 5, "{open}");
+    }
+
+    #[test]
+    fn nothing_missed_or_a_page_left_for_later_keeps_the_right_position() {
+        let state = made(json!({}), "their-watch", "theirs", watch());
+        let held = tick(&state, 10, "held", json!({}));
+        let empty =
+            json!({"events":events(11, 11),"held_events":{"10":{"events":[],"next_seq":10}}});
+        let open = tick(&held["state"], 10, "allowed", empty);
+        assert_eq!(runs(&open, "their-watch"), 1, "{open}");
+        assert!(open["state"]["definitions"]["their-watch"]["held_seq"].is_null());
+        let later = tick(
+            &held["state"],
+            10,
+            "allowed",
+            json!({"events":events(11, 11)}),
+        );
+        assert_eq!(runs(&later, "their-watch"), 0, "{later}");
+        assert_eq!(later["state"]["definitions"]["their-watch"]["held_seq"], 10);
+    }
+
+    #[test]
+    fn missed_events_beyond_the_days_limit_wait_instead_of_being_dropped() {
+        let mut state = made(json!({}), "their-watch", "theirs", watch());
+        state["definitions"]["their-watch"]["daily_cap"] = json!(2);
+        let held = tick(&state, 10, "held", json!({}));
+        let page = json!({"held_events":{"10":{"events":events(11, 15),"next_seq":15}}});
+        let open = tick(&held["state"], 15, "allowed", page);
+        assert_eq!(runs(&open, "their-watch"), 2, "{open}");
+        let theirs = &open["state"]["definitions"]["their-watch"];
+        assert_eq!(theirs["held_seq"], 12);
+        assert_eq!(theirs["last_error"], "daily_cap");
+        // Only what the hold itself kept back waits: later events are dropped beyond the limit, so
+        // a busy watch catches up instead of falling further behind every day.
+        let mut next = open["state"].clone();
+        next["definitions"]["their-watch"]["daily_cap"] = json!(5);
+        let page = json!({"held_events":{"12":{"events":events(13, 40),"next_seq":40}}});
+        let open = tick(&next, 40, "allowed", page);
+        assert_eq!(runs(&open, "their-watch"), 5, "{open}");
+        let theirs = &open["state"]["definitions"]["their-watch"];
+        assert!(theirs["held_seq"].is_null() && theirs["held_until"].is_null());
+        assert_eq!(theirs["last_error"], "daily_cap");
+    }
+
+    /// A quiet account's own position may be almost too old to be kept: with nothing missed yet,
+    /// the hold starts at the app's newest event.
+    #[test]
+    fn a_hold_on_a_quiet_account_starts_at_the_newest_event() {
+        let state = made(json!({}), "their-watch", "theirs", watch());
+        let hold = |state: &Value, newest: i64, next: i64| {
+            let args = json!({"agent_allowed":{"theirs":false},"agent_held":{"theirs":true},
+                "agent_settings":{"theirs":{}},"events":[],"event_page":{"next_seq":next},
+                "newest_before_page":newest});
+            let done = dispatch(
+                json!({"protocol":1,"operation":"tick","args":args,"state":state,"now_ms":NOW,"context":{"user_id":"u","event_scan_cursor":10,"latest_event_seq":newest + 5}}),
+            );
+            (
+                done["state"].clone(),
+                done["state"]["definitions"]["their-watch"]["held_seq"].clone(),
+            )
+        };
+        assert_eq!(hold(&state, 90, 11).1, 10, "an event waits after 10");
+        let (quiet, from) = hold(&state, 90, 10);
+        assert_eq!(from, 90);
+        // It stays there, so a busy app does not change this account's state at every tick.
+        assert_eq!(hold(&quiet, 95, 10).1, 90);
+    }
+
+    #[test]
+    fn events_no_longer_kept_pause_only_the_watch_that_missed_them() {
+        let state = made(json!({}), "mine-watch", "mine", watch());
+        let state = made(state, "their-watch", "theirs", watch());
+        let held = tick(&state, 10, "held", json!({}));
+        let gone = json!({"held_events":{"10":{"events":[],"error":"cursor_expired"}}});
+        let open = tick(&held["state"], 90, "allowed", gone);
+        let definitions = &open["state"]["definitions"];
+        assert_eq!(definitions["their-watch"]["status"], "paused");
+        assert_eq!(definitions["their-watch"]["last_error"], "event_gap");
+        assert_eq!(definitions["mine-watch"]["status"], "active");
+    }
+
+    #[test]
+    fn held_schedules_run_once_later_and_do_not_hold_the_deadline() {
+        let once = json!({"kind":"once","at_ms":NOW + 60_000});
+        let cron = json!({"kind":"cron","expression":"0 * * * *","timezone":"UTC"});
+        let state = made(json!({}), "once", "theirs", once);
+        let state = made(state, "hourly", "theirs", cron);
+        let held = tick(&state, 10, "held", json!({}));
+        assert!(held["result"]["next_deadline_ms"].is_null(), "{held}");
+        assert_eq!(runs(&held, "once") + runs(&held, "hourly"), 0, "{held}");
+        let open = tick(&held["state"], 10, "allowed", json!({}));
+        assert_eq!(
+            (runs(&open, "once"), runs(&open, "hourly")),
+            (1, 1),
+            "{open}"
+        );
+    }
+
+    /// What was already waiting to run when the owner's record was damaged waits too.
+    #[test]
+    fn work_already_waiting_stays_waiting_while_its_agent_is_held() {
+        let state = made(json!({}), "their-watch", "theirs", watch());
+        let queued = tick(&state, 10, "allowed", json!({"events":events(11, 11)}));
+        assert_eq!(queued["admissions"].as_array().unwrap().len(), 1);
+        let held = tick(&queued["state"], 11, "held", json!({}));
+        assert!(held["admissions"].as_array().unwrap().is_empty(), "{held}");
+        let open = tick(&held["state"], 11, "allowed", json!({}));
+        assert_eq!(open["admissions"].as_array().unwrap().len(), 1, "{open}");
+    }
+
+    /// An agent that refuses for good after its hold keeps nothing, like any refused one.
+    #[test]
+    fn a_refused_agent_keeps_no_position() {
+        let state = made(json!({}), "their-watch", "theirs", watch());
+        let held = tick(&state, 10, "held", json!({}));
+        let refused = tick(&held["state"], 12, "refused", json!({}));
+        let theirs = &refused["state"]["definitions"]["their-watch"];
+        assert!(theirs["held_seq"].is_null());
+        assert_eq!(theirs["last_error"], NOT_ALLOWED);
     }
 }

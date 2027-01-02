@@ -173,11 +173,12 @@ that does not answer stays an error. A record that opens but whose status, level
   trial notice is tried again every hour. A busy
   database is not a damaged one: then the whole list is an error, to be tried again.
 - **Later:** a widget trial notice is tried again every hour and holds up nobody else's.
+- **Held:** other people's automations on an agent that account owns. They run nothing and keep what they miss for after
+  the repair; those people's other automations go on (docs/removable-modules.md).
 - **Done all the same:** the work of its ended outside connections is stopped.
 
 **Refused while any record of the app's own accounts cannot be read:** saving a level's settings, before anything is written, because every account on
 the level must be found to end its old rights; and connecting to billing, where a missing account would count as Free.
-One automation on an agent whose owner cannot be read still stops the pass over that person's other automations.
 
 ## Events
 

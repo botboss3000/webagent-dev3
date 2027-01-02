@@ -98,6 +98,24 @@ blocked and continues at its next scheduled time, as after downtime (the first t
 through sees `agent_not_allowed` still set and does not queue the past time; a time that falls due
 between the unblocking and that tick, at most 60 s, is skipped too).
 
+When the account record of an agent's owner cannot be read (docs/account-databases.md, "An account
+that cannot be read"), nobody knows what the agent allows. Its automations are then **held**: they
+stay on, show `agent_owner_unreadable`, run nothing, and hold up none of the person's others. What
+they miss is kept:
+
+- A watch keeps its own position in the person's events (`held_seq`). Once the record is repaired it
+  reads from there, one page per tick, until it has caught up with the account's position. Events
+  from the hold itself (up to `held_until`) beyond its daily limit or its full queue wait for a later
+  tick instead of being dropped; later ones are dropped beyond them as usual.
+- A missed one-shot runs once. So does a missed recurring time, also after a restart during the hold.
+  It is skipped, as after any downtime, only when the first tick after a start lets it through.
+- A change of Main Notes on an agent that was deleted meanwhile is passed over.
+- A watch whose end date passes meanwhile ends, without what it missed.
+- Events are kept for 30 days. After a hold that lasts longer, a watch can be paused with
+  `event_gap`; that stops no other automation.
+
+A database that does not answer is no damaged record: then the whole tick ends and is tried again.
+
 The loop ticks an account's automation again at its next deadline, one second after a change,
 and at most every 60 s otherwise (`webagent_extensions::health::delay`). A deadline the tick
 leaves in the past (due but neither run nor rescheduled) waits one second, so a schedule due

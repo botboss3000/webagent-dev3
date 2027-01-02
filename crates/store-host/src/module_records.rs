@@ -131,9 +131,17 @@ impl ModuleRecordsStoreExt for Store {
             let mut payload = payload;
             if row.get::<String, _>("type") == "main_notes.updated" {
                 let agent = row.get::<String, _>("agent_id");
-                if self.agent_stop(&agent).await?.is_some() {
-                    // Its automations are refused meanwhile, so nobody misses the change; the
-                    // person's other agents' events go on.
+                let there = agent == "shared_default"
+                    || sqlx::query_scalar(
+                        "SELECT EXISTS(SELECT 1 FROM agent_directory WHERE id=?)",
+                    )
+                    .bind(&agent)
+                    .fetch_one(&self.app_pool)
+                    .await?;
+                if !there || self.agent_stop(&agent).await?.is_some() {
+                    // Stopped: its automations are refused meanwhile, so nobody misses the change.
+                    // Deleted since (an event may be read days later): its notes are gone. Either
+                    // way the person's other events go on.
                     payload = Value::Null;
                 } else if let Some(version) = payload["status"].as_str() {
                     payload = self.for_agent(&agent).await?.main_chat_state().await?["changes"]
