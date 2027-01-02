@@ -367,6 +367,13 @@ async fn change_tier(
             }
         })?;
     drop(guard);
+    // The level is saved and already decides (`tier_clients`), so this stops nothing below.
+    if let Err(error) = app.store.access_repository().tier_clients(&id, true).await {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "The people of client groups on a changed level were not reached"
+        );
+    }
     stop_tier_runs(&app, &id).await?;
     Ok(Json(json!({"tier":tier})))
 }

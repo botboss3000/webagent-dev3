@@ -9,6 +9,7 @@ mod address_lookup;
 mod auth_ceremonies;
 mod authentication;
 mod cbor;
+pub mod group_making;
 pub mod groups;
 pub mod guest_archive;
 pub mod guest_log;

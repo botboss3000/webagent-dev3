@@ -52,6 +52,17 @@ pub trait Host: Sync {
         id: &'a str,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
     fn gate(&self) -> &webagent_gate::Gate;
+    /// Whether the agent a page named (`None`: none) uses the accounts of `group` now. Asked with
+    /// the gate held before an account is made: the group was chosen before waiting for it. A host
+    /// with one group of accounts has nothing to compare.
+    fn agent_uses<'a>(
+        &'a self,
+        agent: Option<&'a str>,
+        group: &'a crate::groups::AccountsId,
+    ) -> impl Future<Output = Result<bool>> + Send + 'a {
+        let _ = (agent, group);
+        async { Ok(true) }
+    }
     /// Put a short security `message` on the account's Notifications page (a passkey was
     /// added or removed). A host without that page does nothing.
     fn account_notice<'a>(

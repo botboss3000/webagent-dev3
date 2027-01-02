@@ -229,7 +229,7 @@ impl Fixture {
                 )
                 .await
                 .unwrap();
-            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,metadata BLOB NOT NULL,revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,avatar_color TEXT NOT NULL DEFAULT '',avatar_image TEXT NOT NULL DEFAULT '');
+            sqlx::raw_sql("CREATE TABLE agents(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT NOT NULL,provider TEXT NOT NULL,model TEXT NOT NULL,status TEXT NOT NULL,metadata BLOB NOT NULL,revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,avatar_color TEXT NOT NULL DEFAULT '',avatar_image TEXT NOT NULL DEFAULT '',accounts_id TEXT NOT NULL DEFAULT 'app_accounts');
                 CREATE TABLE retained_work(id TEXT PRIMARY KEY,agent_id TEXT NOT NULL);").execute(&pool).await.unwrap();
             pools.insert(id, pool);
         }
@@ -770,4 +770,29 @@ fn admin_contact_email_accepts_plain_addresses_and_blank_clears() {
     ] {
         assert!(admin_contact_email(bad).is_err(), "{bad}");
     }
+}
+
+#[tokio::test]
+async fn an_agent_changes_its_accounts_once_per_revision() {
+    let f = Fixture::new().await;
+    let repo = f.repo();
+    let before = repo.accounts().await.unwrap();
+    assert_eq!(
+        (before.accounts_id.as_str(), before.revision),
+        ("app_accounts", 1)
+    );
+    assert!(repo.set_accounts(&before, "app_accounts").await.is_err());
+    let after = repo.set_accounts(&before, "acc_a").await.unwrap();
+    assert_eq!(after, repo.accounts().await.unwrap());
+    assert_eq!((after.accounts_id.as_str(), after.revision), ("acc_a", 2));
+    // What was read before the change decides nothing any more.
+    for to in ["acc_a", "acc_b"] {
+        let refused = repo.set_accounts(&before, to).await.unwrap_err();
+        assert_eq!(refused.to_string(), "Agent revision changed");
+    }
+    let other: String = sqlx::query_scalar("SELECT accounts_id FROM agents")
+        .fetch_one(&f.pools["foreign"])
+        .await
+        .unwrap();
+    assert_eq!(other, "app_accounts");
 }

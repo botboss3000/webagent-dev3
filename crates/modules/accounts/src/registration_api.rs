@@ -19,6 +19,19 @@ fn bad(message: &str) -> Error {
 fn conflict(message: &str) -> Error {
     Error::Public(StatusCode::CONFLICT, message.into())
 }
+/// Refuses an account in a group its agent left while the request was under way. Needs the gate.
+async fn still_used<C: RecordCodec, H: Host>(
+    repo: &Repository<'_, C>,
+    host: &H,
+    agent: Option<&str>,
+) -> Result<(), Error> {
+    if host.agent_uses(agent, &repo.group).await? {
+        return Ok(());
+    }
+    Err(conflict(
+        "This agent changed its accounts; reload and try again",
+    ))
+}
 fn policy_mode<H: Host>(host: &H) -> Result<RegistrationMode, Error> {
     Ok(RegistrationMode::from_policy(&host.registration_policy()?)?)
 }
@@ -159,6 +172,7 @@ pub async fn register<C: RecordCodec, H: Host>(
             }
         })?;
     let guard = host.gate().lock().await;
+    still_used(repo, host, body["agent"].as_str()).await?;
     let public = policy_mode(host)? == RegistrationMode::Open;
     if let (true, Some(guest)) = (public, upgrading) {
         let guest_id = guest["user_id"]
@@ -278,6 +292,7 @@ pub async fn guest_login<C: RecordCodec, H: Host>(
     let crate::AdmissionContext { now, client } = request;
     origin(headers, secure)?;
     let _guard = host.gate().lock().await;
+    still_used(repo, host, home).await?;
     if policy_mode(host)? != RegistrationMode::Open {
         return Err(Error::Public(
             StatusCode::FORBIDDEN,

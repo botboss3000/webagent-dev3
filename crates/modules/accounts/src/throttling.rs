@@ -263,6 +263,22 @@ impl Default for RequestLimits {
     }
 }
 impl RequestLimits {
+    /// The tries of `kind` one address has in a minute.
+    fn per_minute(&self, kind: Admission) -> usize {
+        let caps = self.per_address_per_minute;
+        let cap = match kind {
+            Admission::Login => caps.login,
+            Admission::Registration => caps.registration,
+            Admission::Guest => caps.guest,
+            Admission::PasswordChange => caps.password_change,
+            Admission::Email => caps.email,
+            Admission::PasswordReset => caps.password_reset,
+            Admission::SecondFactor => caps.second_factor,
+            Admission::Passkey => caps.passkey,
+            Admission::Invitation => caps.invitation,
+        };
+        cap as usize
+    }
     /// Interpret the shared access-policy document; missing values take the defaults.
     pub fn from_policy(policy: &Value) -> Result<Self> {
         let Some(section) = policy.get("request_limits") else {
@@ -664,18 +680,7 @@ impl LoginAttempts {
             },
         );
         let account = (kind, client, username.to_owned());
-        let caps = limits.per_address_per_minute;
-        let cap = match kind {
-            Admission::Login => caps.login,
-            Admission::Registration => caps.registration,
-            Admission::Guest => caps.guest,
-            Admission::PasswordChange => caps.password_change,
-            Admission::Email => caps.email,
-            Admission::PasswordReset => caps.password_reset,
-            Admission::SecondFactor => caps.second_factor,
-            Admission::Passkey => caps.passkey,
-            Admission::Invitation => caps.invitation,
-        } as usize;
+        let cap = limits.per_minute(kind);
         let per_account = kind == Admission::Login && !client.is_unspecified();
         if windows.count(&lane, now) >= cap || (per_account && windows.count(&account, now) >= 5) {
             return false;
@@ -685,6 +690,18 @@ impl LoginAttempts {
             windows.hit(account, usize::MAX, 60, now);
         }
         true
+    }
+    /// Whether `client` has tries of `kind` left in this minute. Counts nothing: for what costs
+    /// something before the try itself is counted by [`Self::admit_with`].
+    pub async fn room(
+        &self,
+        limits: &RequestLimits,
+        kind: Admission,
+        client: IpAddr,
+        now: u64,
+    ) -> bool {
+        let lane = (kind, client_group(client), String::new());
+        self.0.lock().await.windows.count(&lane, now) < limits.per_minute(kind)
     }
     /// Count one event under a per-client, per-user or per-token `key`; false, counting
     /// nothing, when `cap` events already fall inside the last `window` seconds. A full table

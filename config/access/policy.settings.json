@@ -789,6 +789,25 @@
       "notes": "A random first-party id (app cookie, widget storage), not a fingerprint. Raise it during testing."
     },
     {
+      "id": "access.client_accounts.enabled",
+      "description": "Whether owners can give an agent accounts of its own, apart from the app's accounts. Off, agents that already have them keep them, and no further agent gets any.",
+      "type": "boolean",
+      "pointer": "/client_accounts/enabled",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let owners give an agent its own accounts",
+        "no more agents with accounts of their own",
+        "separate sign-ups for each client's agent"
+      ],
+      "areas": [
+        "accounts",
+        "agents",
+        "signup"
+      ]
+    },
+    {
       "id": "access.client_accounts.new_accounts_per_group_per_day",
       "description": "Most new accounts one client's agents with accounts of their own can take per day. Each client is counted separately and apart from the app's own sign-ups.",
       "type": "integer",

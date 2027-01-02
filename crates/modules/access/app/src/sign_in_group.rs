@@ -3,7 +3,10 @@
 use crate::{
     access, json, now, ApiError, App, HeaderMap, Response, Result, StatusCode, StoreRootExt, Value,
 };
-use webagent_accounts::groups::AccountsId;
+use std::net::IpAddr;
+use webagent_access_host_storage::AccessRepositoryStore;
+use webagent_accounts::groups::{named_group, AccountsId};
+use webagent_accounts::{Admission, RequestLimits};
 use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_storage_host::agent_short_names;
 
@@ -32,10 +35,62 @@ async fn named_agent(app: &App, agent: &str) -> Result<Option<(String, AccountsI
     Ok(group.map(|group| (id, group)))
 }
 
+/// Somebody not signed in, as far as the limit per address needs it. The limit is counted where the
+/// try is answered; this only looks, so that an address over it has no client's file opened.
+#[derive(Clone, Copy)]
+pub struct Try {
+    pub kind: Admission,
+    pub client: IpAddr,
+}
+impl Try {
+    async fn may_open(self, app: &App, group: &AccountsId) -> std::result::Result<(), ApiError> {
+        if group.is_app() {
+            return Ok(());
+        }
+        let limits = RequestLimits::from_policy(&app.store.read_access_policy()?)?;
+        let attempts = &app.login_attempts;
+        if attempts.room(&limits, self.kind, self.client, now()).await {
+            return Ok(());
+        }
+        if matches!(self.kind, Admission::Login | Admission::Passkey) {
+            webagent_notifications_host_storage::alert(&app.store.app_pool, "login_blocked");
+        }
+        Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many tries. Try again in one minute".into(),
+        ))
+    }
+    /// The accounts of `group`, for an agent's page.
+    pub async fn open<'a>(
+        self,
+        app: &'a App,
+        group: AccountsId,
+    ) -> std::result::Result<GroupAccounts<'a>, ApiError> {
+        self.may_open(app, &group).await?;
+        Ok(GroupAccounts::open(&app.store, group).await?)
+    }
+    /// The accounts a one-time value names: a mailed link or a second sign-in step.
+    pub async fn of_value<'a>(
+        self,
+        app: &'a App,
+        value: &Value,
+    ) -> std::result::Result<GroupAccounts<'a>, ApiError> {
+        let value = value.as_str().unwrap_or_default();
+        if let Some((group, _)) = named_group(value) {
+            self.may_open(app, &group).await?;
+        }
+        Ok(GroupAccounts::of_value(&app.store, value).await?)
+    }
+}
+
 impl<'a> Asked<'a> {
     /// Reads `agent` from `body`. A group is only ever found through an agent: a page that names
     /// one itself is refused.
-    pub async fn read(app: &'a App, mut body: Value) -> std::result::Result<Asked<'a>, ApiError> {
+    pub async fn read(
+        app: &'a App,
+        mut body: Value,
+        who: Try,
+    ) -> std::result::Result<Asked<'a>, ApiError> {
         if !body["accounts_id"].is_null() {
             return Err(ApiError(
                 StatusCode::BAD_REQUEST,
@@ -52,7 +107,7 @@ impl<'a> Asked<'a> {
         };
         if let Some((agent, group)) = named_agent(app, &agent).await? {
             body["agent"] = json!(agent);
-            let accounts = GroupAccounts::open(&app.store, group).await?;
+            let accounts = who.open(app, group).await?;
             return Ok(Self { accounts, body });
         }
         body["agent"] = Value::Null;

@@ -71,6 +71,18 @@ impl webagent_accounts::api::Host for AccountsHost {
             .create_admin_account(username, hash, generation)
             .await?)
     }
+    async fn agent_uses<'a>(
+        &'a self,
+        agent: Option<&'a str>,
+        group: &'a webagent_accounts::groups::AccountsId,
+    ) -> webagent_accounts::api::Result<bool> {
+        // No agent, or none that is known: the app's own accounts, as when the group was chosen.
+        let used = match agent {
+            Some(agent) => self.store.accounts_id_of_agent(agent).await?,
+            None => None,
+        };
+        Ok(used.map_or(group.is_app(), |used| used == *group))
+    }
     async fn guest_created<'a>(
         &'a self,
         id: &'a str,

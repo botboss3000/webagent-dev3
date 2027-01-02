@@ -128,14 +128,14 @@ pub async fn finished(app: &SqlitePool) -> Result<Vec<(AccountsId, String)>> {
         .collect()
 }
 
-/// Limits of the clients' groups of accounts (`client_accounts` in the access policy).
+/// The clients' groups of accounts in the access policy (`client_accounts`).
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
 #[serde(default, deny_unknown_fields)]
 pub struct ClientAccounts {
     /// Accounts that can be created in one client's group in 24 hours, from all addresses.
     pub new_accounts_per_group_per_day: u32,
-    /// Nothing reads this yet: the release after this one does. It is accepted here so that this
-    /// version still starts with a policy file that release wrote.
+    /// Whether agents can be given accounts of their own. Switched off, agents that have them
+    /// keep them and go on working; no further one gets any.
     pub enabled: bool,
 }
 impl Default for ClientAccounts {
@@ -502,7 +502,7 @@ mod tests {
         assert_eq!(usual.new_accounts_per_group_per_day, 200);
         let own = read(json!({"new_accounts_per_group_per_day": 7})).unwrap();
         assert_eq!(own.new_accounts_per_group_per_day, 7);
-        // A policy file of the next release does not stop this one.
+        // Off until somebody switches it on.
         assert!(!usual.enabled && read(json!({"enabled": true})).unwrap().enabled);
         for wrong in [
             json!({"new_accounts_per_group_per_day": 0}),

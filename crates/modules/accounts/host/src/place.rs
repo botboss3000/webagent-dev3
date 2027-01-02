@@ -135,7 +135,7 @@ async fn alone(root: &Path, app: &SqlitePool) -> Result<File> {
 }
 
 /// Where the accounts of `group` are.
-fn database_file(root: &Path, group: &AccountsId) -> PathBuf {
+pub(crate) fn database_file(root: &Path, group: &AccountsId) -> PathBuf {
     let id = group.as_str();
     root.join(format!("user_accounts/{id}/{id}.db"))
 }
@@ -167,7 +167,7 @@ async fn connect_unfinished(path: &Path) -> Result<SqlitePool> {
 /// What the file at `path` says about itself. Changes nothing in a file with no log beside it,
 /// whatever it is, and leaves no file beside it, also when it is refused. A log that is there is
 /// written into the file, as every last connection does.
-async fn described(path: &Path, group: &AccountsId) -> Result<database::Description> {
+pub(crate) async fn described(path: &Path, group: &AccountsId) -> Result<database::Description> {
     let mut file = options(path).connect().await?;
     let found = database::description(&mut file, group).await;
     let closed = file.close().await;
@@ -281,7 +281,7 @@ async fn make(root: &Path, app: &SqlitePool, codec: &Codec) -> Result<String> {
 
 /// Makes the file `file_id` for the accounts of `group`, where none is, and writes it to the
 /// disk. Nothing uses it before the application database names it.
-async fn make_file(
+pub(crate) async fn make_file(
     root: &Path,
     app: &SqlitePool,
     codec: &Codec,
@@ -435,7 +435,8 @@ pub(crate) fn open_group<'a>(
     })
 }
 
-/// Makes a group for the client `owner`. Tests only: nothing in the app may make one yet.
+/// Makes a group for the client `owner` without an agent. Tests only: the app makes one with
+/// `group_making::make`.
 #[cfg(any(test, feature = "test-support"))]
 pub async fn make_group(
     root: &Path,

@@ -1,11 +1,12 @@
-// The Members & Access page: Access & Limits, Help & Chats, People, and for the owner the Guest
-// archive, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
+// The Members & Access page: Access & Limits, Help & Chats, People, for the owner the Guest
+// archive, and whose accounts the agent uses where that can be changed, as cards on one page. Setting edits wait in one draft (parts.js) for the page's save
 // pill, which sends each kind in turn on the newest revision; people, levels' shape and archived chats
 // change at once. A change made meanwhile in another tab is read again and kept.
 import {mountSavePill} from '../../../components/save-pill/save-pill.js';
 import {recordsPage} from '../../shared/settings-look/records.js';
 import {createAccessCard} from './access.js';
 import {createArchiveCard} from './archive.js';
+import {createAccountsCard} from './own-accounts.js';
 import {createChatsCard} from './chats.js';
 import {createDraft, node} from './parts.js';
 import {createPeopleCard} from './people.js';
@@ -71,6 +72,7 @@ export async function renderMembers(host, request, {agentId, owned = false}) {
   const people = createPeopleCard(stack, context);
   if (owned) createArchiveCard(stack, context);
   stack.append(status);
+  createAccountsCard(stack, context).then(() => { if (current()) stack.append(status); });
   const pill = mountSavePill(host, {
     leavePrompt: 'This page has unsaved settings. Leave it?',
     onReset: async () => { draft.entries.clear(); status.textContent = ''; refresh(); },

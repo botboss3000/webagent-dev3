@@ -177,6 +177,7 @@ GET /api/v3/guest-archives
 GET /api/v3/guest-archives/{id}
 GET /api/v3/guest-archives/{id}/download
 GET /api/v3/models/agents
+GET /api/v3/models/agents/{id}/accounts
 GET /api/v3/models/agents/{id}/credentials
 GET /api/v3/models/agents/{id}/identity
 GET /api/v3/models/agents/{id}/main-chat
@@ -514,6 +515,7 @@ PUT /api/v3/auth/profile
 PUT /api/v3/auth/session-policy
 PUT /api/v3/auth/time-zone
 PUT /api/v3/control
+PUT /api/v3/models/agents/{id}/accounts
 PUT /api/v3/models/agents/{id}/credentials
 PUT /api/v3/models/agents/{id}/identity
 PUT /api/v3/models/agents/{id}/main-chat

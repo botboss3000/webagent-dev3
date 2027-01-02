@@ -1,13 +1,13 @@
 ---
 status: living
-covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/groups.rs, crates/host-core/src/account_groups.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/access/app/src/unreadable_accounts.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs, crates/modules/access/src/client_accounts.rs, crates/modules/access/src/membership.rs
-summary: Where the account records are stored: in a file of their own with its own key; the index, groups of accounts for clients (none is made yet), how a new installation makes it, and what every start checks
+covers: crates/modules/accounts/src/account_database.rs, crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/groups.rs, crates/host-core/src/account_groups.rs, crates/modules/accounts/src/old_rows.rs, crates/modules/access/app/src/unreadable_accounts.rs, crates/modules/accounts/host/src/place.rs, crates/modules/storage/src/accounts_cipher.rs, crates/modules/access/src/client_accounts.rs, crates/modules/accounts/src/group_making.rs, crates/modules/accounts/host/src/group_making.rs, crates/modules/agents/src/own_accounts.rs, crates/modules/agents/host/own_accounts.rs, crates/modules/access/src/membership.rs
+summary: Where the account records are stored: in a file of their own with its own key; the index, groups of accounts for clients and how an agent gets one, how a new installation makes it, and what every start checks
 ---
 
 # Account databases
 
-All accounts belong to one group, `app_accounts`; the app can read groups for clients, but makes none yet ("Groups for
-clients"). **Its records are in a file of their own,
+The app's own accounts are one group, `app_accounts`; an agent can have a group of its own ("Groups for
+clients"). **The records of `app_accounts` are in a file of their own,
 `user_accounts/app_accounts/app_accounts.db`.** Every start reads the marker (`accounts_place`) in `db/app.db`,
 which names the file; the accounts have a connection of their own (`StoreCore::accounts_pool`).
 
@@ -52,8 +52,8 @@ Every program holds its share of `user_accounts/use.lock` while it runs.
 
 ## Groups for clients
 
-In progress (step 2 of the account databases): the app reads such groups, but **nothing outside tests makes one.** A client's group
-has an ID `acc_` and 32 hex digits, and a file of the same kind with its own key, `user_accounts/<id>/<id>.db`.
+An agent's owner can give it accounts of its own ("How an agent gets its own accounts"), **once the administrator has
+switched that on; it is off as shipped.** A client's group has an ID `acc_` and 32 hex digits, and a file of the same kind with its own key, `user_accounts/<id>/<id>.db`.
 
 | In `app.db` | Holds |
 | --- | --- |
@@ -79,7 +79,7 @@ at every read and write (`fits_group` in `groups.rs`), so no check of rights eve
 **Open groups.** At most `account_database_pools.max_connected` (16) in each process, each with up to 4 connections. One in use is never
 closed; when all are, a request waits and is then told to try again (503). Many first requests at once open a group only once.
 
-**Who may use which agent.** `accounts_id` in an agent's own record (`agents`) says whose accounts it uses, `app_accounts` for all now. The one rule
+**Who may use which agent.** `accounts_id` in an agent's own record (`agents`) says whose accounts it uses, `app_accounts` unless its owner changed it. The one rule
 is `group_admits` in `crates/modules/access/src/membership.rs`; status, level and blocks are asked afterwards as always:
 
 | The person's account | Agent on the app's accounts | Agent with a client's accounts |
@@ -94,6 +94,29 @@ their own files (`client_accounts.rs`). A group that cannot be opened is an erro
 `Unreadable`, `unless_client` in `groups.rs`), and nobody counts as gone for it. A change of a level reaches the clients' people on it too. Setting `accounts_id` has to raise the agent's
 `revision` in the same statement: kept answers about access are tied to it. A guest is made in the agent's
 group; signing in, mail and clean-up per group: [accounts-sign-in.md](accounts-sign-in.md). A run's comparison counters (`revision_shadow.rs`) have no value for a client account, which counts as changed.
+
+## How an agent gets its own accounts
+
+The card "Accounts" on an agent's page Members & Access shows who would keep the agent, by name, and how many people and
+guests would lose it; then the button asks once more. Behind it are `GET` and `PUT /api/v3/models/agents/{id}/accounts` (`crates/modules/agents/host/own_accounts.rs`).
+
+- **Who:** the agent's owner or an administrator, never an Operator. Not for the app's built-in agents.
+- **Switch:** `client_accounts.enabled` in `config/access/policy.json` (All Settings), off as shipped. Off, no agent gets a group. Groups
+  in use go on working: switching it off takes nobody's account away.
+- **One group per owner and agent.** Its ID is worked out from the two (`id_for`), so a repeat after a stop finds the same group and no
+  second one. The steps are the row `making`, the file, then `in_use`; a stop after any of them is finished by the next try. A file in that
+  place that is not the group's own is refused and stays as it is.
+- **The change** is one statement in the agent's record, and raises its `revision`. It is refused (409) when the agent changed since the
+  page showed it. The numbers on the page are those of that moment: a new member or guest does not raise the revision. From then on the table above decides. Nobody's account is moved: the same people sign up with the agent anew.
+- **What ends:** access of everybody the table no longer lets in, with their chats there, open pages (within 3 seconds), places in
+  shared chats, invitation links, website chats and outside connections. Work in progress on the agent is stopped.
+- **Back** to the app's accounts, or to another group of the same owner, only while nobody has or is making an account in the
+  group; a guest of the website chat counts too. Every sign-up and new guest asks again which group the agent uses, with the app's gate held, before the account is made, and is refused
+  (409, reload) when the agent changed it meanwhile (`agent_uses`). The empty group stays for the next time.
+- **Deleting the agent** does not delete its group: the accounts and their file stay, nobody can sign in to them any more, and nothing
+  deletes them yet. This has to be settled before `client_accounts.enabled` is first switched on.
+
+Anybody who knows or guesses an agent's name can see whether it has accounts of its own ([accounts-sign-in.md](accounts-sign-in.md)).
 
 ## Older accounts
 

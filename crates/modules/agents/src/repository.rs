@@ -23,6 +23,9 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
     pub fn agent_id(&self) -> &str {
         self.agent
     }
+    pub(crate) fn pool(&self) -> &SqlitePool {
+        self.pool
+    }
     pub async fn summary(&self) -> Result<Value> {
         let row = sqlx::query(
             "SELECT name,description,status,revision,avatar_color,avatar_image FROM agents WHERE id=?",

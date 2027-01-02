@@ -19,6 +19,8 @@ use webagent_agents_host_storage::{AgentStorageStoreExt, Recheck};
 use webagent_app_models::ModelsAppExt;
 use webagent_models::catalog_switch::CatalogBlocked;
 use webagent_storage::agent_short_names;
+#[path = "own_accounts.rs"]
+mod own_accounts;
 #[path = "bridge.rs"]
 mod super_bridge;
 async fn principal(app: &App, identity: &Value) -> Result<Principal, ApiError> {
@@ -1272,6 +1274,10 @@ pub fn router() -> Router<App> {
         .route("/agents/{id}/remove", post(remove_agent))
         .route("/agents/{id}/unarchive", post(unarchive_agent))
         .route("/agents/{id}/identity", get(identity_get).put(identity_put))
+        .route(
+            "/agents/{id}/accounts",
+            get(own_accounts::read).put(own_accounts::change),
+        )
         .route("/agents/{id}/review-test", post(try_review))
         .route("/agents/{id}/reviews", get(reviews))
         .route("/agents/{id}/reviews/{row}", post(mark_review))
@@ -2039,6 +2045,71 @@ mod tests {
                 .is_err(),
             "no other chat was closed after the agent was switched on again"
         );
+    }
+    /// Somebody half made in a client group whose file is gone keeps nobody from deleting an agent
+    /// that uses other accounts; an agent of that very group stays, with their chats.
+    #[tokio::test]
+    async fn an_unreadable_client_group_holds_up_only_its_own_agents_deletion() {
+        use webagent_accounts_host::place;
+        let (_root, app) = fixture().await;
+        let store = &app.store;
+        let owner = json!({"_user_id":store.current_user_id()});
+        let group = place::make_group(&store.root, &store.app_pool, &store.codec, "admin")
+            .await
+            .unwrap();
+        let folder = store.root.join("user_accounts").join(group.as_str());
+        std::fs::rename(&folder, store.root.join("aside")).unwrap();
+        sqlx::query("INSERT INTO account_index(user_id,accounts_id,pending) VALUES('half',?,1)")
+            .bind(group.as_str())
+            .execute(&store.app_pool)
+            .await
+            .unwrap();
+        for (name, in_group) in [("elsewhere", false), ("of-the-group", true)] {
+            let Json(created) = create_agent(
+                State(app.clone()),
+                Extension(owner.clone()),
+                Json(NewAgent {
+                    client_request_id: name.into(),
+                    name: name.into(),
+                    description: None,
+                }),
+            )
+            .await
+            .unwrap();
+            let id = created["id"].as_str().unwrap().to_owned();
+            let view = store.for_agent(&id).await.unwrap();
+            let revision = status_value(&view, &id).await.unwrap()["revision"]
+                .as_u64()
+                .unwrap();
+            let _ = remove_agent(
+                State(app.clone()),
+                Extension(owner.clone()),
+                Path(id.clone()),
+                Json(ArchiveChange {
+                    expected_revision: revision,
+                }),
+            )
+            .await
+            .unwrap();
+            if in_group {
+                sqlx::query("UPDATE agents SET accounts_id=?")
+                    .bind(group.as_str())
+                    .execute(&view.agent_pool)
+                    .await
+                    .unwrap();
+            }
+            let deleted = delete_agent(
+                State(app.clone()),
+                Extension(owner.clone()),
+                Path(id.clone()),
+                Json(ArchiveChange {
+                    expected_revision: revision + 1,
+                }),
+            )
+            .await;
+            assert_eq!(deleted.is_err(), in_group, "{name}");
+            assert_eq!(store.root.join("agent_data").join(&id).exists(), in_group);
+        }
     }
     /// #599: work still running in a chat of the agent (here a sub-agent run of another agent)
     /// is stopped, which takes the gate; and the deletion ends although its request is dropped.

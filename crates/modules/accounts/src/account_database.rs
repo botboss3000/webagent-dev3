@@ -9,8 +9,7 @@ use anyhow::{ensure, Result};
 use sqlx::{Connection, Row, SqliteConnection, SqlitePool};
 use std::collections::HashSet;
 
-/// The ID of the app's own accounts. Every account belongs to this group today: nothing makes
-/// another one yet (`groups.rs`).
+/// The ID of the app's own accounts. Clients' groups have IDs of their own (`groups.rs`).
 pub const APP_ACCOUNTS: &str = "app_accounts";
 
 pub(crate) const DOCS: &str = "docs";

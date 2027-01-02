@@ -1,6 +1,6 @@
 //! Thin registration adapters; Access continues to own the shared policy writer and page decisions.
 use crate::account_management::AccountsHost;
-use crate::sign_in_group::{leave_other_group, signed_in_elsewhere, signs_in, Asked};
+use crate::sign_in_group::{leave_other_group, signed_in_elsewhere, signs_in, Asked, Try};
 use crate::*;
 pub use access::configuration::{page_allowed, validate_configuration, validate_pages};
 use webagent_access_host_storage::AccessRepositoryStore;
@@ -36,7 +36,12 @@ pub async fn register(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
-    let Asked { accounts, body } = Asked::read(&app, body).await?;
+    let client = crate::account_authentication::throttle_client(&app, peer, &headers)?;
+    let who = Try {
+        kind: webagent_accounts::Admission::Registration,
+        client,
+    };
+    let Asked { accounts, body } = Asked::read(&app, body, who).await?;
     let answer = webagent_accounts::registration_api::register(
         &accounts.repository(),
         AccountsHost::of(&app),
@@ -44,10 +49,7 @@ pub async fn register(
         &headers,
         &body,
         app.secure,
-        webagent_accounts::AdmissionContext {
-            now: now(),
-            client: crate::account_authentication::throttle_client(&app, peer, &headers)?,
-        },
+        webagent_accounts::AdmissionContext { now: now(), client },
     )
     .await?;
     if signs_in(&answer) {
@@ -105,7 +107,20 @@ async fn guest_in(
     // An agent nobody knows takes no guests: the answer of the app's own accounts says so.
     let group = app.store.accounts_id_of_agent(agent).await?;
     let accounts = match group {
-        Some(group) => GroupAccounts::open(&app.store, group).await?,
+        // A guest who comes back here is no try and is not counted as one.
+        Some(group)
+            if webagent_accounts::groups::cookie_group(webagent_accounts::session_token(
+                headers,
+            ))
+            .as_ref()
+                == Some(&group) =>
+        {
+            GroupAccounts::open(&app.store, group).await?
+        }
+        Some(group) => {
+            let kind = webagent_accounts::Admission::Guest;
+            Try { kind, client }.open(app, group).await?
+        }
         None => GroupAccounts::App(&app.store),
     };
     // Only for an agent that takes guests: nobody is asked to leave their chats for a refusal.

@@ -1,5 +1,6 @@
 //! Signing in, guests and the website chat with a client's group of accounts beside the app's own
-//! (docs/accounts-sign-in.md), through the real routes. Nothing makes a second group outside tests.
+//! (docs/accounts-sign-in.md), through the real routes. The action that gives
+//! an agent its group is tested in `own_accounts_tests.rs`.
 use super::*;
 use webagent_access_host_storage::{AccessPolicyStore, AccountsInit};
 use webagent_accounts_host::group_accounts::GroupAccounts;
@@ -312,4 +313,165 @@ async fn a_group_that_cannot_be_opened_is_an_error_and_never_the_apps_accounts()
         post(&app, "/auth/guest-login", "", json!({})).await.status,
         StatusCode::OK
     );
+}
+
+/// With the group's file unusable a person can still sign out here, and the clean-up at start
+/// still knows their chats.
+#[tokio::test]
+async fn an_unusable_group_keeps_nobody_signed_in_and_no_chat_looks_deleted() {
+    let (_root, app, group) = with_client().await;
+    let body = json!({"username":"ana","password":CLIENT_WORDS,"agent":CLIENT});
+    let cookie = post(&app, "/auth/register", "", body).await.cookie.unwrap();
+    let ana = me(&app, &cookie).await.body["user_id"].clone();
+    let ana = ana.as_str().unwrap();
+    let store = app.store.for_user(ana).await.unwrap();
+    for (sid, status) in [("anas-chat", "active"), ("anas-old", "deleted")] {
+        let chat = json!({"id":sid,"agent_id":CLIENT,"status":status});
+        store.put(&format!("session:{sid}"), &chat).await.unwrap();
+    }
+    sqlx::raw_sql("UPDATE account_groups SET file_id='another'; UPDATE account_index SET pending=1 WHERE accounts_id<>'app_accounts'")
+        .execute(&app.store.app_pool)
+        .await
+        .unwrap();
+    assert!(app.store.for_user(ana).await.is_err(), "{}", group.as_str());
+    let kept = webagent_store_host::kept_chats::ids(&app.store)
+        .await
+        .unwrap();
+    assert!(kept.iter().any(|sid| sid == "anas-chat"));
+    assert!(!kept.iter().any(|sid| sid == "anas-old"));
+
+    let foreign = Request::builder()
+        .method("POST")
+        .uri("/api/v3/auth/logout")
+        .header("host", "dev.test")
+        .header("origin", "https://elsewhere.test")
+        .header("cookie", format!("v3_session={cookie}"))
+        .body(Body::empty())
+        .unwrap();
+    let refused = router(app.clone()).oneshot(foreign).await.unwrap();
+    assert!(refused.status().is_server_error());
+    assert!(!refused.headers().contains_key("set-cookie"));
+    let left = post(&app, "/auth/logout", &cookie, Value::Null).await;
+    assert_eq!(left.status, StatusCode::OK, "{}", left.body);
+    assert_eq!(left.cookie.as_deref(), Some(""));
+    // Nothing else is answered with that sign-in.
+    assert!(me(&app, &cookie).await.status.is_server_error());
+}
+
+/// An address over its limit is refused before the client's file is opened for it.
+#[tokio::test]
+async fn an_address_over_its_limit_opens_no_clients_file() {
+    let (_root, app, group) = with_client().await;
+    let body = json!({"username":"nobody","password":CLIENT_WORDS,"agent":CLIENT});
+    let limits = webagent_accounts::RequestLimits::default();
+    for _ in 0..limits.per_address_per_minute.login {
+        let kind = webagent_accounts::Admission::Login;
+        let client = std::net::Ipv4Addr::UNSPECIFIED.into();
+        assert!(app.login_attempts.admit(kind, client, "x", now()).await);
+    }
+    sqlx::query("UPDATE account_groups SET file_id='another' WHERE accounts_id=?")
+        .bind(group.as_str())
+        .execute(&app.store.app_pool)
+        .await
+        .unwrap();
+    let answer = post(&app, "/auth/login", "", body).await;
+    assert_eq!(
+        answer.status,
+        StatusCode::TOO_MANY_REQUESTS,
+        "{}",
+        answer.body
+    );
+}
+
+/// A guest who comes back is no new try, also at an address over its limit.
+#[tokio::test]
+async fn a_returning_guest_is_let_in_at_an_address_over_its_limit() {
+    let (_root, app, _group) = with_client().await;
+    let body = json!({"agent":CLIENT});
+    let guest = post(&app, "/auth/guest-login", "", body.clone()).await;
+    let guest = guest.cookie.unwrap();
+    let limits = webagent_accounts::RequestLimits::default();
+    for _ in 0..limits.per_address_per_minute.guest {
+        let kind = webagent_accounts::Admission::Guest;
+        let client = std::net::Ipv4Addr::UNSPECIFIED.into();
+        app.login_attempts.admit(kind, client, "", now()).await;
+    }
+    let anew = post(&app, "/auth/guest-login", "", body.clone()).await;
+    assert_eq!(anew.status, StatusCode::TOO_MANY_REQUESTS);
+    let back = post(&app, "/auth/guest-login", &guest, body).await;
+    assert_eq!(back.status, StatusCode::OK, "{}", back.body);
+}
+
+/// Who chose the group before the agent changed it gets no account in the one it left.
+#[tokio::test]
+async fn a_sign_up_under_way_makes_no_account_in_a_group_the_agent_left() {
+    let (_root, app, group) = with_client().await;
+    let own = AccountsId::app();
+    let view = app.store.for_agent(CLIENT).await.unwrap();
+    let indexed = || async {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM account_index")
+            .fetch_one(&app.store.app_pool)
+            .await
+            .unwrap()
+    };
+    let count = || async {
+        (
+            people(&app, &own).await,
+            people(&app, &group).await,
+            indexed().await,
+        )
+    };
+    for next in [&own, &group] {
+        let before = count().await;
+        let guard = app.gate.lock().await;
+        let asked = app.gate.exclusive_count();
+        let send = |path: &'static str| {
+            let app = app.clone();
+            let body = json!({"username":"eve","password":CLIENT_WORDS,"agent":CLIENT});
+            tokio::spawn(async move { post(&app, path, "", body).await })
+        };
+        let under_way = [send("/auth/register"), send("/auth/guest-login")];
+        // Both have chosen their group and wait for the gate.
+        let waiting = async {
+            while app.gate.exclusive_count() < asked + 2 {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(60), waiting)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE agents SET accounts_id=?,revision=revision+1 WHERE id=?")
+            .bind(next.as_str())
+            .bind(CLIENT)
+            .execute(&view.agent_pool)
+            .await
+            .unwrap();
+        drop(guard);
+        for one in under_way {
+            let answer = one.await.unwrap();
+            assert_eq!(answer.status, StatusCode::CONFLICT, "{}", answer.body);
+            assert!(answer.cookie.is_none());
+        }
+        assert_eq!(count().await, before);
+    }
+}
+
+/// A group that cannot be opened does not fail the change of a level, which is saved already.
+#[tokio::test]
+async fn a_level_changes_although_a_group_cannot_be_opened() {
+    use crate::plus_tier_moved_tests::{call, sign_in_as};
+    let (_root, app, group) = with_client().await;
+    let body = json!({"username":"ana","password":CLIENT_WORDS,"agent":CLIENT});
+    let made = post(&app, "/auth/register", "", body).await;
+    assert_eq!(made.status, StatusCode::OK, "{}", made.body);
+    sqlx::query("UPDATE account_groups SET file_id='another' WHERE accounts_id=?")
+        .bind(group.as_str())
+        .execute(&app.store.app_pool)
+        .await
+        .unwrap();
+    let admin = sign_in_as(&app, "admin").await;
+    let body = json!({"expected_revision":1,"tier":{"id":"free","revision":1,
+        "max_sessions":10,"max_active_runs":2}});
+    let (status, body) = call(&app, "PUT", "/api/v3/admin/access/tiers/free", &admin, body).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }

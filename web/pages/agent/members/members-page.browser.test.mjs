@@ -23,7 +23,7 @@ const server=http.createServer(async(req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 
-async function mount({owned=false,isPrivate=false}={}){
+async function mount({owned=false,isPrivate=false,accounts=null}={}){
  const {renderMembers}=await import('/web/pages/agent/members/page.js');
  const level=(id,name,more={})=>({id,name,revision:1,...more});
  const agent={id:'one',short_name:'basil',revision:3,private:isPrivate,can_manage:true,owner_limits:{agent_users:50,agent_users_at_once:3,visitor_daily_turns:30},
@@ -55,6 +55,13 @@ async function mount({owned=false,isPrivate=false}={}){
   if(url.endsWith('/join')&&method==='POST'){fixture.joins.push(url);return {joined:true};}
   if(url.startsWith('/guest-archives?'))return {keep_days:60,used_bytes:2048,space_bytes:1048576,archives:[{id:'g1',guest:'Guest 7',title:'Opening hours',messages:2,last_at:now-86400,bytes:2048,delete_after:now+86400*30}]};
   if(url.startsWith('/guest-archives/g1'))return {messages:[{role:'user',at:now-90000,text:'<img src=x onerror=alert(1)>Are you open?'},{role:'assistant',at:now-89990,text:'Yes, until six.'}],total:2,omitted:0};
+  if(url==='/models/agents/one/accounts'){
+   if(!accounts)throw Object.assign(Error('denied'),{status:403});
+   if(method==='PUT'){
+    if(fixture.accountsMoved){fixture.accountsMoved=false;accounts.revision++;accounts.who.people++;throw Object.assign(Error('Agent changed; reload and try again'),{status:409});}
+    if(body.expected_revision!==accounts.revision)refuse();
+    accounts.accounts=body.accounts==='own'?'own':'app';accounts.revision++;return {accounts:accounts.accounts,revision:accounts.revision};}
+   return structuredClone(accounts);}
   throw Error('Unscoped route '+url);
  };
  window.__webagentOpenSession=()=>{};
@@ -153,6 +160,34 @@ try{
   await card('Access & Limits').getByText('This agent is private: only people added below can use it.').waitFor();
   assert.equal(await card('Guest Archive').count(),0);
   assert.equal(await page.getByLabel('Who can use this agent').count(),0);
+  await fits();
+
+  // The agent's own accounts: what it means, a refusal that is read again, the change, and back.
+  const again=async accounts=>{await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});await page.evaluate(mount,{owned:true,accounts});};
+  assert.equal(await card('Accounts').count(),0,'no card where nothing can be changed');
+  await again({accounts:'app',can_change:true,revision:3,who:{people:4,guests:1,unreadable:1,stay:[{username:'owner'},{username:'<b>ann</b>'}]}});
+  const accounts=card('Accounts');
+  await accounts.getByText('As of now, 4 people and 1 guest lose access at once.').waitFor();
+  await accounts.getByText('These people keep access: owner, <b>ann</b>. So do administrators.').waitFor();
+  await accounts.getByText('1 account can’t be read',{exact:false}).waitFor();
+  await fits();
+  if(process.env.SHOTS)await accounts.screenshot({path:path.join(process.env.SHOTS,'accounts-'+where+'.png')});
+  const give=accounts.getByRole('button',{name:'Give this agent its own accounts'});
+  const approve=name=>page.getByRole('dialog').getByRole('button',{name,exact:true});
+  await page.evaluate(()=>{fixture.accountsMoved=true;});
+  await give.click();await approve('Give it its own accounts').click();
+  await accounts.getByText('Agent changed; reload and try again').waitFor();
+  await accounts.getByText('As of now, 5 people and 1 guest lose access at once.').waitFor();
+  await give.click();
+  if(process.env.SHOTS)await page.screenshot({path:path.join(process.env.SHOTS,'accounts-confirm-'+where+'.png')});
+  await approve('Give it its own accounts').click();
+  await accounts.getByText('This agent has its own accounts. People sign up for this agent only.').waitFor();
+  assert.deepEqual((await sent()).map(one=>one.body),[{expected_revision:3,accounts:'own'},{expected_revision:4,accounts:'own'}]);
+  await accounts.getByRole('button',{name:'Use the app’s accounts again'}).click();await approve('Use the app’s accounts').click();
+  await accounts.getByText('People use their account of this app for this agent. If you give it its own accounts:').waitFor();
+  await again({accounts:'own',can_change:false,revision:9});
+  await accounts.getByText('It keeps them, because somebody, or a guest, already has one.',{exact:false}).waitFor();
+  assert.equal(await accounts.getByRole('button').count(),0);
   await fits();
   assert.deepEqual(errors,[],where);
   await context.close();

@@ -7,8 +7,7 @@ covers: crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/
 # Signing in with more than one group of accounts
 
 The app has its own accounts, and an agent can belong to a client with a separate group of accounts in a file of its own
-([account-databases.md](account-databases.md)). Equal usernames in two groups are two people. Nothing in the app makes a
-client's group yet, so today everybody is in the app's own group; what follows is how the routes choose.
+([account-databases.md](account-databases.md), "How an agent gets its own accounts"). Equal usernames in two groups are two people.
 
 ## Which group a request is about
 
@@ -37,7 +36,9 @@ server after the new one worked. The pages ask first (`web/components/account-si
 - a guest with chats: "Leave your guest chats?", also before the first message to such an agent. The server refuses the new
   guest with 409 until the page sends `leave: true`, also when it cannot open the old group's file.
 
-Notification devices of the old sign-in end also when its group cannot be opened. Signing out there fails until it can be.
+When the group of a sign-in cannot be opened, signing out still works in this browser: the cookie is cleared and its notification
+devices end (`sign_out_unopened`). Its record in the group's file stays until it runs out, and nothing accepts it while the file
+cannot be opened; once it can, the sign-in would count again for somebody who copied the cookie.
 
 `GET /auth/me?agent=ID` answers `other_accounts: true` when the agent has other accounts than this sign-in. Signing up
 turns a guest into an account only within one group. A person of a client's group starts in the chat of the agent they signed
@@ -45,7 +46,8 @@ in at (`home_agent` in `/auth/me`).
 
 ## Limits
 
-Limits per internet address are shared by all groups. Wrong passwords are counted per group and name. New accounts in a
+Limits per internet address are shared by all groups. They are looked at before a client's file is opened, so an address over its
+limit opens none (a guest who comes back with a cookie of that group is no try); the try itself is counted afterwards, as for the app's own accounts. Wrong passwords are counted per group and name. New accounts in a
 client's group have a limit for 24 hours, `client_accounts.new_accounts_per_group_per_day` (200), instead of the app's own.
 
 ## Mail and clean-up

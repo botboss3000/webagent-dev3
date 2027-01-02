@@ -1,8 +1,9 @@
 //! Thin HTTP adapters preserve the existing host State extractor and authenticated identity.
 use crate::account_management::AccountsHost;
-use crate::sign_in_group::{leave_other_group, signs_in, Asked};
+use crate::sign_in_group::{leave_other_group, signs_in, Asked, Try};
 use crate::*;
 use axum::{extract::Path, response::IntoResponse, Extension, Json};
+use webagent_accounts::Admission;
 use webagent_accounts_host::group_accounts::GroupAccounts;
 pub async fn login(
     State(app): State<App>,
@@ -10,7 +11,9 @@ pub async fn login(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
-    let Asked { accounts, body } = Asked::read(&app, body).await?;
+    let request = admission(&app, peer, &headers)?;
+    let Asked { accounts, body } =
+        Asked::read(&app, body, tries(Admission::Login, &request)).await?;
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::authentication_api::login(
             &accounts.repository(),
@@ -19,10 +22,7 @@ pub async fn login(
             &headers,
             &body,
             app.secure,
-            webagent_accounts::AdmissionContext {
-                now: now(),
-                client: throttle_client(&app, peer, &headers)?,
-            },
+            request,
         )
         .await
         .map_err(Into::into);
@@ -171,6 +171,13 @@ pub async fn change_password(
     .await
     .map_err(Into::into)
 }
+/// What the limit per address knows of `request` before it is counted.
+fn tries(kind: Admission, request: &webagent_accounts::AdmissionContext) -> Try {
+    Try {
+        kind,
+        client: request.client,
+    }
+}
 type Peer = Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>;
 fn admission(
     app: &App,
@@ -252,9 +259,10 @@ pub async fn email_verify(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
-    let accounts =
-        GroupAccounts::of_value(&app.store, body["token"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
+    let accounts = tries(Admission::Email, &request)
+        .of_value(&app, &body["token"])
+        .await?;
     webagent_accounts::email::verify(
         &accounts.repository(),
         AccountsHost::of(&app),
@@ -274,8 +282,9 @@ pub async fn password_reset(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
-    let Asked { accounts, body } = Asked::read(&app, body).await?;
     let request = admission(&app, peer, &headers)?;
+    let Asked { accounts, body } =
+        Asked::read(&app, body, tries(Admission::PasswordReset, &request)).await?;
     webagent_accounts::password_reset::request(
         &accounts.repository(),
         AccountsHost::of(&app),
@@ -296,9 +305,10 @@ pub async fn password_reset_confirm(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
-    let accounts =
-        GroupAccounts::of_value(&app.store, body["token"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
+    let accounts = tries(Admission::PasswordReset, &request)
+        .of_value(&app, &body["token"])
+        .await?;
     webagent_accounts::password_reset::confirm(
         &accounts.repository(),
         AccountsHost::of(&app),
@@ -318,8 +328,10 @@ pub async fn login_second_factor(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
-    let accounts = GroupAccounts::of_value(&app.store, body["step"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
+    let accounts = tries(Admission::SecondFactor, &request)
+        .of_value(&app, &body["step"])
+        .await?;
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::second_factor::second_step(
             &accounts.repository(),
@@ -435,10 +447,47 @@ pub async fn logout(
     headers: HeaderMap,
 ) -> std::result::Result<Response, ApiError> {
     let token = webagent_accounts::session_token(&headers);
-    let accounts = GroupAccounts::of_cookie(&app.store, token).await?;
-    webagent_accounts::authentication_api::logout(&accounts.repository(), &headers)
+    // The file can also fail here, after the sign-in was read from it.
+    let error = match GroupAccounts::of_cookie(&app.store, token).await {
+        Ok(accounts) => {
+            let repository = accounts.repository();
+            match webagent_accounts::authentication_api::logout(&repository, &headers).await {
+                Err(webagent_accounts::api::Error::Storage(error)) => error,
+                answer => return answer.map_err(Into::into),
+            }
+        }
+        Err(error) => error,
+    };
+    sign_out_unopened(&app, &headers, &error)
         .await
-        .map_err(Into::into)
+        .ok_or_else(|| error.into())
+}
+/// Signing out, for a client's person whose sign-in could not be read because of `error`: the
+/// browser forgets it, and its notification devices, which are the app's, end. The sign-in itself
+/// stays in the group's file until its normal end. `None` when that is not the case, or when
+/// trying again will do.
+pub async fn sign_out_unopened(
+    app: &App,
+    headers: &HeaderMap,
+    error: &anyhow::Error,
+) -> Option<Response> {
+    let token = webagent_accounts::session_token(headers);
+    let group = webagent_accounts::groups::cookie_group(token).filter(|group| !group.is_app())?;
+    let header = |name| headers.get(name).and_then(|value| value.to_str().ok());
+    let host = header("host").unwrap_or_default();
+    if webagent_host_core::retryable_capacity(error)
+        || !webagent_accounts::valid_origin(header("origin"), host, app.secure)
+    {
+        return None;
+    }
+    let app_accounts = GroupAccounts::App(&app.store);
+    app_accounts.repository().end_devices_of(token).await;
+    tracing::warn!(
+        group = group.as_str(),
+        error = format!("{error:#}"),
+        "Somebody signed out while their accounts could not be opened"
+    );
+    Some(webagent_accounts::authentication_api::signed_out())
 }
 pub fn throttle_client(
     app: &App,
@@ -474,8 +523,10 @@ pub async fn passkey_login_options(
     body: Option<Json<Value>>,
 ) -> Api {
     let body = body.map_or(Value::Null, |Json(body)| body);
-    let accounts = Asked::read(&app, body).await?.accounts;
     let request = admission(&app, peer, &headers)?;
+    let accounts = Asked::read(&app, body, tries(Admission::Passkey, &request))
+        .await?
+        .accounts;
     webagent_accounts::passkeys::login_options(
         &accounts.repository(),
         AccountsHost::of(&app),
@@ -494,8 +545,9 @@ pub async fn passkey_login_finish(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> std::result::Result<Response, ApiError> {
-    let Asked { accounts, body } = Asked::read(&app, body).await?;
     let request = admission(&app, peer, &headers)?;
+    let Asked { accounts, body } =
+        Asked::read(&app, body, tries(Admission::Passkey, &request)).await?;
     let result: std::result::Result<Response, ApiError> =
         webagent_accounts::passkeys::login_finish(
             &accounts.repository(),
@@ -530,8 +582,10 @@ pub async fn login_second_factor_passkey_options(
     headers: HeaderMap,
     Json(body): Json<Value>,
 ) -> Api {
-    let accounts = GroupAccounts::of_value(&app.store, body["step"].as_str().unwrap_or("")).await?;
     let request = admission(&app, peer, &headers)?;
+    let accounts = tries(Admission::SecondFactor, &request)
+        .of_value(&app, &body["step"])
+        .await?;
     webagent_accounts::passkeys::step_options(
         &accounts.repository(),
         AccountsHost::of(&app),

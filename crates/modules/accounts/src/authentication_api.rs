@@ -247,12 +247,16 @@ pub async fn logout<C: RecordCodec>(
 ) -> Result<Response, Error> {
     let token = crate::session_token(headers);
     repo.logout(token).await?;
+    Ok(signed_out())
+}
+/// The answer that takes the sign-in cookie from the browser.
+pub fn signed_out() -> Response {
     let mut response = Json(json!({"ok":true})).into_response();
     response.headers_mut().insert(
         "set-cookie",
         HeaderValue::from_static("v3_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"),
     );
-    Ok(response)
+    response
 }
 
 #[cfg(test)]

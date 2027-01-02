@@ -680,6 +680,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             })
             .collect()
     }
+    /// Afterwards, without the gate: [`Self::tier_clients`] for the people of client groups.
     pub async fn save_entitlement_tier(
         &self,
         mut tier: Tier,
@@ -739,7 +740,6 @@ impl<C: RecordCodec> Repository<'_, C> {
             )
             .await?;
         tx.commit().await?;
-        self.tier_clients(&tier.id, true).await?;
         Ok(tier)
     }
     pub async fn agent_membership(&self, user: &str, agent: &str) -> Result<Option<Value>> {

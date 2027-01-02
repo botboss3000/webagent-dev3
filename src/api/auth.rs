@@ -10,8 +10,8 @@ pub(crate) use crate::account_authentication::{
     change_password, email_remove, email_request, email_resend, email_verify, email_view,
     list_auth_sessions, login, login_second_factor, login_second_factor_passkey_options, logout,
     me, me_at, passkey_login_finish, passkey_login_options, password_reset, password_reset_confirm,
-    revoke_auth_session, session_policy, setup_admin, setup_status, update_profile,
-    update_session_policy, update_time_zone,
+    revoke_auth_session, session_policy, setup_admin, setup_status, sign_out_unopened,
+    update_profile, update_session_policy, update_time_zone,
 };
 use axum::response::IntoResponse;
 use std::sync::Arc;
@@ -146,7 +146,15 @@ pub(crate) async fn auth(State(app): State<App>, mut request: Request, next: Nex
                     return ApiError(StatusCode::UNAUTHORIZED, "Sign in required".into())
                         .into_response()
                 }
-                Err(error) => return ApiError::from(error).into_response(),
+                Err(error) => {
+                    let leaves = method == "POST" && path.ends_with("/auth/logout");
+                    if leaves {
+                        if let Some(left) = sign_out_unopened(&app, &headers, &error).await {
+                            return left;
+                        }
+                    }
+                    return ApiError::from(error).into_response();
+                }
             };
             let principal = match access::Principal::from_account(candidate.account_state()) {
                 Ok(principal) if principal.active() => principal,
