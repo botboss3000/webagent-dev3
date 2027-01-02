@@ -106,6 +106,22 @@ impl<C: RecordCodec> Repository<'_, C> {
             .transpose()
     }
 
+    /// The profile for lists of several people, which one damaged profile must not stop (#999):
+    /// it is then `{"unreadable":true}`. A database that does not answer stays an error.
+    pub async fn listed_profile(&self, id: &str) -> Result<Option<Value>> {
+        let blob: Option<Vec<u8>> =
+            sqlx::query_scalar("SELECT value FROM user_profiles WHERE user_id=?")
+                .bind(id)
+                .fetch_optional(self.accounts)
+                .await?;
+        Ok(blob.map(|blob| {
+            self.unseal(&blob).unwrap_or_else(|error| {
+                tracing::warn!(account = id, %error, "Listed an account without its damaged profile");
+                json!({"unreadable":true})
+            })
+        }))
+    }
+
     pub async fn record_user_login(&self, id: &str, timestamp: u64) -> Result<()> {
         // Read-then-write: take the write lock first, so a concurrent writer makes this wait
         // (busy_timeout) instead of failing with 'database is locked'.

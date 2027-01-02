@@ -30,10 +30,12 @@ pub trait Host: Sync {
         identity: &'a Value,
     ) -> impl Future<Output = Result<()>> + Send + 'a;
     fn account_view(&self, record: &Value) -> Result<Value>;
+    /// The person's sessions and messages; `None` when their own database cannot be read, which
+    /// must not take the list from everybody else (#999).
     fn user_counts<'a>(
         &'a self,
         user: &'a str,
-    ) -> impl Future<Output = Result<(i64, i64)>> + Send + 'a;
+    ) -> impl Future<Output = Result<Option<(i64, i64)>>> + Send + 'a;
 
     fn initial_guest_access(&self) -> crate::InitialAccess<'_>;
     fn administrator_account(&self, record: &Value) -> Result<bool>;
@@ -97,10 +99,10 @@ pub async fn accounts<C: RecordCodec, H: Host>(
         let id = record["user_id"]
             .as_str()
             .ok_or_else(|| anyhow::anyhow!("Account has no stable identity"))?;
-        account["profile"] = repo.user_profile(id).await?.unwrap_or_else(|| json!({}));
-        let (sessions, messages) = host.user_counts(id).await?;
-        account["session_count"] = json!(sessions);
-        account["message_count"] = json!(messages);
+        account["profile"] = repo.listed_profile(id).await?.unwrap_or_else(|| json!({}));
+        let counts = host.user_counts(id).await?;
+        account["session_count"] = json!(counts.map(|(sessions, _)| sessions));
+        account["message_count"] = json!(counts.map(|(_, messages)| messages));
         accounts.push(account);
     }
     Ok(Json(json!({"accounts":accounts,"unreadable":unreadable})))

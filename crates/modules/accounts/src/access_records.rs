@@ -144,20 +144,23 @@ impl<C: RecordCodec> Repository<'_, C> {
     pub async fn account_state(&self, id: &str) -> Result<Option<Value>> {
         Ok(self.account_by_id(id).await?.as_ref().map(state))
     }
-    /// The account for work over several. Only a record that cannot be read is `Unreadable`, and
-    /// the log names it; a database that does not answer stays an error.
+    /// The record of `id` as work over several accounts takes it: one that opens and whose status,
+    /// level and revision can be used. Everything else counts as a record that cannot be read.
+    fn whole(&self, id: &str, blob: &[u8]) -> Result<Value> {
+        let account = self.unseal(blob)?;
+        self.names(&account, id)?;
+        crate::usable(&account)?;
+        Ok(account)
+    }
+    /// The account for work over several. Only a record that cannot be read ([`Self::whole`]) is
+    /// `Unreadable`, and the log names it; a database that does not answer stays an error.
     pub async fn listed_account(&self, id: &str) -> Result<ListedAccount> {
         let blob: Option<Vec<u8>> =
             sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
                 .bind(id)
                 .fetch_optional(self.accounts)
                 .await?;
-        let account = blob.map(|blob| {
-            let account = self.unseal(&blob)?;
-            self.names(&account, id)?;
-            anyhow::Ok(account)
-        });
-        Ok(match account {
+        Ok(match blob.map(|blob| self.whole(id, &blob)) {
             None => ListedAccount::Gone,
             Some(Ok(account)) => ListedAccount::Whole(state(&account)),
             Some(Err(error)) => {
@@ -211,7 +214,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .await?;
         let (mut readable, mut unreadable) = (Vec::new(), Vec::new());
         for (id, blob) in rows {
-            match self.unseal(&blob) {
+            match self.whole(&id, &blob) {
                 Ok(account) => readable.push(account),
                 Err(_) => unreadable.push(id),
             }
@@ -302,7 +305,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .await?;
         Ok(rows
             .into_iter()
-            .filter(|(_, blob)| self.unseal(blob).is_err())
+            .filter(|(id, blob)| self.whole(id, blob).is_err())
             .map(|(id, _)| id)
             .collect())
     }

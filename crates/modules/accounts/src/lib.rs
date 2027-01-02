@@ -283,6 +283,32 @@ pub fn account_status(account: &Value) -> Result<AccountStatus> {
     }
 }
 
+/// The level in an account's record; `None` only for the first administrator's old record, which
+/// names none.
+pub fn account_tier(account: &Value) -> Result<Option<&str>> {
+    match account["tier_id"].as_str() {
+        Some(tier) if valid_id(tier) => Ok(Some(tier)),
+        None if account["user_id"] == "admin" => Ok(None),
+        _ => anyhow::bail!("Account has no valid tier"),
+    }
+}
+
+pub fn account_revision(account: &Value) -> Result<u64> {
+    match account["access_revision"].as_u64() {
+        Some(revision) if revision > 0 => Ok(revision),
+        None if account["user_id"] == "admin" => Ok(1),
+        _ => anyhow::bail!("Account has no access revision"),
+    }
+}
+
+/// Refuses a record that opens but says nothing an access decision can use (#999).
+pub(crate) fn usable(account: &Value) -> Result<()> {
+    account_status(account)?;
+    account_tier(account)?;
+    account_revision(account)?;
+    Ok(())
+}
+
 pub use authentication::VerifiedCredentials;
 
 pub mod authentication_api;

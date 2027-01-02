@@ -15,7 +15,8 @@ export async function mountUsers(host){
       const wrap=el('div','members-table-wrap'),table=el('table','members-table');
       const head=el('thead'),tr=el('tr');for(const label of ['User','Experience','Sessions','Messages','Last login','Status','Actions'])tr.append(el('th','',label));head.append(tr);table.append(head);const tbody=el('tbody');table.append(tbody);
       for(const account of rows){
-        const row=el('tr'),name=el('td');name.append(el('div','members-user-name',account.profile?.display_name||account.username),el('div','members-user-sub',account.username));if(account.role!=='guest')name.append(emailLine(account));row.append(name);
+        const row=el('tr'),name=el('td');name.append(el('div','members-user-name',account.profile?.display_name||account.username),el('div','members-user-sub',account.username));if(account.role!=='guest')name.append(emailLine(account));
+        const damaged=[account.profile?.unreadable&&'profile',account.session_count===null&&'chats'].filter(Boolean);if(damaged.length)name.append(el('div','members-user-sub members-damaged','Damaged: '+damaged.join(', ')));row.append(name);
         const tierCell=el('td'),select=el('select','ac-input ac-config-sel');select.setAttribute('aria-label','Tier for '+account.username);
         for(const tier of tiers.tiers){if(tier.id==='anonymous'&&account.role!=='guest')continue;const option=el('option','',tier.name||tier.id);option.value=tier.id;select.append(option);}select.value=account.tier_id;select.disabled=account.user_id==='admin'||account.role==='guest';tierCell.append(select);
         if(canEnd(tiers.order,account.tier_id))tierCell.append(endDate(account,(until,control)=>save({tier_until:until},control)));

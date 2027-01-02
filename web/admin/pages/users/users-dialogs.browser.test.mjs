@@ -12,7 +12,7 @@ const CSS=['shell/tokens.css','shared-assets/shared/css/design-system.css','comp
 const tier=(id,name)=>({id,name,revision:1,max_sessions:5,max_active_runs:1,model_policy:null});
 const TIERS={revision:3,order:['administrator','plus','pro','free','anonymous'],tiers:[tier('administrator','Administrator'),tier('plus','Plus'),tier('pro','Pro'),tier('free','Free'),tier('anonymous','Anonymous')]};
 const ANSWERS={'/api/v3/auth/me':{user_id:'admin',is_admin:true,csrf_token:'fixture'},'/api/v3/admin/access/tiers':TIERS,'/api/v3/admin/access/registration':{access_mode:'admin_approval',revision:1},'/api/v3/abilities':{abilities:[]},
- '/api/v3/admin/access/accounts':{accounts:[{user_id:'ann',username:'ann',role:'user',tier_id:'free',status:'active',access_revision:2},{user_id:'bob',username:'bob',role:'administrator',tier_id:'administrator',status:'active',access_revision:4}],unreadable:[LOST]},
+ '/api/v3/admin/access/accounts':{accounts:[{user_id:'ann',username:'ann',role:'user',tier_id:'free',status:'active',access_revision:2,profile:{unreadable:true},session_count:null,message_count:null},{user_id:'bob',username:'bob',role:'administrator',tier_id:'administrator',status:'active',access_revision:4}],unreadable:[LOST]},
  '/api/v3/admin/modules':{modules:[{id:'automation',label:'Automation',installed:true,available:true}]}};
 let sent=[];
 const server=http.createServer(async(req,res)=>{
@@ -41,6 +41,8 @@ try{
   const closed=page.locator('section.members-section',{hasText:'Cannot be read'});
   assert.equal(await closed.locator('.members-unreadable').textContent(),LOST);
   assert.equal(await closed.getByRole('button').count(),0);
+  // A damaged profile or database of one person: their row stays, with what is missing.
+  assert.deepEqual(await page.locator('.members-damaged').allTextContents(),['Damaged: profile, chats']);
   assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'nothing wider than the screen');
   if(process.env.SHOTS){await closed.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.SHOTS}/users-unreadable-${width}.png`});}
   const select=page.getByLabel('Tier for ann'),dialog=page.getByRole('dialog'),gone=()=>page.locator('.confirm-dialog').waitFor({state:'detached'});

@@ -106,25 +106,31 @@ async fn read(
         if let Some(account) = listed.whole() {
             member["username"] = account["username"].clone();
             member["account_status"] = account["status"].clone();
-            let (sessions, messages, profile) = activity(&app, &user, &id).await?;
-            member["session_count"] = json!(sessions);
-            member["message_count"] = json!(messages);
-            // The member's activity with this agent only, never their sign-ins elsewhere.
-            let view = app.store.for_user(&user).await?;
-            member["last_message_at"] = json!(last_message_at(&view, &id).await?);
+            let profile = store.listed_profile(&user).await?.unwrap_or_default();
+            for key in ["display_name", "source_channel"] {
+                member[key] = profile[key].clone();
+            }
             let mut usage = serde_json::to_value(used.get(&user).cloned().unwrap_or_default())
                 .map_err(anyhow::Error::from)?;
             if !costs {
                 usage["cost_micros"] = Value::Null;
             }
-            // Messages sent in the windows that the level's limits count.
-            for (key, days) in [("day", 1), ("week", 7), ("month", 30)] {
-                usage["messages"][key] = json!(turns_since(&view, &id, now - days * 86_400).await?);
+            // One person's damaged database takes nobody else from the list (#999).
+            match activity(&app, &user, &id, now).await {
+                Ok(activity) => {
+                    member["session_count"] = json!(activity.sessions);
+                    member["message_count"] = json!(activity.messages);
+                    member["last_message_at"] = json!(activity.last_message_at);
+                    for (key, turns) in activity.turns {
+                        usage["messages"][key] = json!(turns);
+                    }
+                }
+                Err(error) => {
+                    let error = webagent_storage::fault::unless_busy(error)?;
+                    tracing::warn!(account = %user, %error, "Listed a member without their chats");
+                }
             }
             member["usage"] = usage;
-            for key in ["display_name", "source_channel"] {
-                member[key] = profile[key].clone();
-            }
         }
         page.push(member);
     }
@@ -396,15 +402,28 @@ async fn session_messages(view: &Store, sessions: &HashSet<String>) -> anyhow::R
         .sum())
 }
 
-/// This agent's public sessions and messages for one user, plus the account
-/// profile (last login, display name, sign-up channel); other agents' activity
-/// is excluded.
-async fn activity(app: &App, user: &str, agent: &str) -> anyhow::Result<(usize, i64, Value)> {
+/// What one person did with this agent; other agents' activity and their sign-ins are excluded.
+struct Activity {
+    sessions: usize,
+    messages: i64,
+    last_message_at: Option<i64>,
+    /// Messages sent in the windows that the level's limits count.
+    turns: [(&'static str, i64); 3],
+}
+
+async fn activity(app: &App, user: &str, agent: &str, now: i64) -> anyhow::Result<Activity> {
     let view = app.store.for_user(user).await?;
     let sessions = agent_sessions(&view, agent).await?;
-    let messages = session_messages(&view, &sessions).await?;
-    let profile = app.store.user_profile(user).await?.unwrap_or(Value::Null);
-    Ok((sessions.len(), messages, profile))
+    let mut turns = [("day", 1), ("week", 7), ("month", 30)];
+    for (_, count) in &mut turns {
+        *count = turns_since(&view, agent, now - *count * 86_400).await?;
+    }
+    Ok(Activity {
+        sessions: sessions.len(),
+        messages: session_messages(&view, &sessions).await?,
+        last_message_at: last_message_at(&view, agent).await?,
+        turns,
+    })
 }
 
 /// Whether `actor` may look up one more username now. Each answer tells whether a name has an
@@ -751,8 +770,9 @@ mod reassignment_tests {
                     .bind(user.seal(&json!("hi")).unwrap()).bind(1_i64).execute(&user.pool).await.unwrap();
             }
         }
-        let (sessions, messages, _) = activity(&app, "admin", "shared_default").await.unwrap();
-        assert_eq!((sessions, messages), (1, 2));
+        let activity = activity(&app, "admin", "shared_default", unix_now());
+        let activity = activity.await.unwrap();
+        assert_eq!((activity.sessions, activity.messages), (1, 2));
     }
     #[tokio::test]
     async fn owners_get_twenty_username_lookups_a_day_and_administrators_are_not_counted() {

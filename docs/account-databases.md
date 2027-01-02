@@ -160,13 +160,17 @@ Agents that account owns refuse everybody else until the record is repaired, and
 For the first administrator this includes the standard agent (`shared_default`).
 
 Work over several accounts asks `listed_account` (`AccountsStore`), which says `Gone`, `Unreadable` or `Whole`; a database
-that does not answer stays an error. Skipped accounts are named in the log. What it means for the unreadable one:
+that does not answer stays an error. A record that opens but whose status, level or access revision is invalid counts as
+`Unreadable` too; only the start still takes it for readable. Skipped accounts are named in the log. What it means for the unreadable one:
 
 - **Shown by its ID:** the Users page (a section "Cannot be read", `unreadable` in the answer), an agent's people, its
   connections (paused; they can be cancelled), messages and announcements (`unreadable`), and a held payment of it.
 - **Left out, the others served:** notices of a model outage (its entries stay, they go only with an account that is
   gone), people alerted when somebody asks for a person, the administrator in whose name the background watches work
   (another active one takes over until the next restart).
+- **Only a damaged profile, or a damaged database of the person's own:** the Users page, an agent's people and the messages
+  keep the person, without what cannot be read (`profile.unreadable`, counts that are null). A busy
+  database is not a damaged one: then the whole list is an error, to be tried again.
 - **Later:** a widget trial notice is tried again every hour and holds up nobody else's.
 - **Done all the same:** the work of its ended outside connections is stopped.
 

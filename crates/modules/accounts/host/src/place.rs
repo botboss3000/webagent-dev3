@@ -324,7 +324,9 @@ async fn make_file(
     // beside either name would be taken for this file's own.
     no_companions(&unfinished)?;
     no_companions(&path)?;
-    File::open(&unfinished)?.sync_all()?;
+    // Windows writes a file to the disk only through a handle that may write.
+    let content = OpenOptions::new().write(true).open(&unfinished)?;
+    content.sync_all()?;
     std::fs::rename(&unfinished, &path)?;
     sync_folder(&path)?;
     sync_folder(folder)?;

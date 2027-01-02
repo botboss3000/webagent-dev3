@@ -4115,7 +4115,22 @@ mod tests {
         let (_root, app) = crate::runtime_tests::fixture().await;
         let broken = widget_member(&app, "broken-owner").await;
         let whole = widget_member(&app, "whole-owner").await;
-        for (owner, at) in [(&broken, 1_000), (&whole, 1_001)] {
+        // This one opens, but its level is none (#999).
+        let odd = widget_member(&app, "odd-owner").await;
+        let record: Vec<u8> = sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
+            .bind(&odd)
+            .fetch_one(&app.store.accounts_pool)
+            .await
+            .unwrap();
+        let mut record = app.store.unseal_account(&record).unwrap();
+        record["tier_id"] = json!("");
+        sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
+            .bind(app.store.seal_account(&record).unwrap())
+            .bind(&odd)
+            .execute(&app.store.accounts_pool)
+            .await
+            .unwrap();
+        for (owner, at) in [(&broken, 1_000), (&odd, 1_000), (&whole, 1_001)] {
             let pool = &app.store.app_pool;
             webagent_engine::due::set(pool, owner, WIDGET_TRIAL_DUE, Some(at))
                 .await
@@ -4129,6 +4144,7 @@ mod tests {
         widget_trial_notices(&app, 2_000).await.unwrap();
         let retry = Some(2_000 + WIDGET_TRIAL_RETRY);
         assert_eq!(trial_due(&app, &broken).await, retry);
+        assert_eq!(trial_due(&app, &odd).await, retry);
         // No trial started, so nothing is left to tell.
         assert_eq!(trial_due(&app, &whole).await, None);
     }

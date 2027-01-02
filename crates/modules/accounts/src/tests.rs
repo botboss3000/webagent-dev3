@@ -1146,8 +1146,8 @@ impl crate::api::Host for ApiHost {
             json!({"user_id":record["user_id"],"username":record["username"],"status":record["status"],"role":record["role"],"tier_id":record["tier_id"],"access_revision":record["access_revision"]}),
         )
     }
-    async fn user_counts<'a>(&'a self, _user: &'a str) -> crate::api::Result<(i64, i64)> {
-        Ok((0, 0))
+    async fn user_counts<'a>(&'a self, _user: &'a str) -> crate::api::Result<Option<(i64, i64)>> {
+        Ok(Some((0, 0)))
     }
     async fn account_notice<'a>(
         &'a self,
@@ -1539,8 +1539,8 @@ impl crate::api::Host for AuthHost<'_> {
             json!({"user_id":record["user_id"],"username":record["username"],"status":record["status"],"role":record["role"],"tier_id":record["tier_id"],"access_revision":record["access_revision"]}),
         )
     }
-    async fn user_counts<'a>(&'a self, _user: &'a str) -> crate::api::Result<(i64, i64)> {
-        Ok((0, 0))
+    async fn user_counts<'a>(&'a self, _user: &'a str) -> crate::api::Result<Option<(i64, i64)>> {
+        Ok(Some((0, 0)))
     }
     fn gate(&self) -> &webagent_gate::Gate {
         &self.gate

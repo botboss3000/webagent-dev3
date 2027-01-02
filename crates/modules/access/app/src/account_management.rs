@@ -111,21 +111,29 @@ impl webagent_accounts::api::Host for AccountsHost {
     fn user_counts<'a>(
         &'a self,
         user: &'a str,
-    ) -> impl std::future::Future<Output = webagent_accounts::api::Result<(i64, i64)>> + Send + 'a
+    ) -> impl std::future::Future<Output = webagent_accounts::api::Result<Option<(i64, i64)>>> + Send + 'a
     {
         async move {
-            let view = self.store.for_user(user).await?;
-            let sessions = sqlx::query_scalar(
-                "SELECT COUNT(*) FROM docs WHERE key>='session:' AND key<'session;'",
-            )
-            .fetch_one(&view.pool)
-            .await
-            .map_err(anyhow::Error::from)?;
-            let messages = sqlx::query_scalar("SELECT COUNT(*) FROM chat")
+            let counts = async {
+                let view = self.store.for_user(user).await?;
+                let sessions = sqlx::query_scalar(
+                    "SELECT COUNT(*) FROM docs WHERE key>='session:' AND key<'session;'",
+                )
                 .fetch_one(&view.pool)
-                .await
-                .map_err(anyhow::Error::from)?;
-            Ok((sessions, messages))
+                .await?;
+                let messages = sqlx::query_scalar("SELECT COUNT(*) FROM chat")
+                    .fetch_one(&view.pool)
+                    .await?;
+                anyhow::Ok((sessions, messages))
+            };
+            match counts.await {
+                Ok(counts) => Ok(Some(counts)),
+                Err(error) => {
+                    let error = webagent_storage_host::fault::unless_busy(error)?;
+                    tracing::warn!(account = user, %error, "Listed an account without its chats");
+                    Ok(None)
+                }
+            }
         }
     }
     fn gate(&self) -> &webagent_gate::Gate {

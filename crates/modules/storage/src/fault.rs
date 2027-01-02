@@ -29,6 +29,16 @@ pub fn busy(error: &anyhow::Error) -> bool {
             })
 }
 
+/// For a list that leaves out what it cannot read: gives `error` back when the database itself is
+/// at fault, and fails with it when it is only [`busy`], which says nothing about the data.
+pub fn unless_busy(error: anyhow::Error) -> anyhow::Result<anyhow::Error> {
+    if busy(&error) {
+        Err(error)
+    } else {
+        Ok(error)
+    }
+}
+
 fn slots_busy(error: &anyhow::Error) -> bool {
     error.downcast_ref::<crate::pool::Busy>().is_some()
 }
@@ -36,6 +46,13 @@ fn slots_busy(error: &anyhow::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_goes_on_past_a_broken_database_and_stops_at_a_busy_one() {
+        assert!(unless_busy(sqlx::Error::PoolTimedOut.into()).is_err());
+        assert!(unless_busy(crate::pool::Busy.into()).is_err());
+        assert!(unless_busy(sqlx::Error::RowNotFound.into()).is_ok());
+    }
 
     #[test]
     fn a_shortage_is_busy_and_a_broken_database_is_only_a_database_error() {

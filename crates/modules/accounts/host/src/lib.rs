@@ -80,6 +80,11 @@ pub trait AccountsStore {
         &'a self,
         id: &'a str,
     ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
+    /// [`Self::user_profile`] for lists of several people: a damaged one is `{"unreadable":true}`.
+    fn listed_profile<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> impl Future<Output = Result<Option<Value>>> + Send + 'a;
 }
 
 impl AccountsStore for StoreCore {
@@ -170,6 +175,15 @@ impl AccountsStore for StoreCore {
         }
         match groups::of_client(self, id).await? {
             Some(group) => group.repository().user_profile(id).await,
+            None => Ok(None),
+        }
+    }
+    async fn listed_profile<'a>(&'a self, id: &'a str) -> Result<Option<Value>> {
+        if let Some(profile) = self.accounts_repository().listed_profile(id).await? {
+            return Ok(Some(profile));
+        }
+        match groups::of_client(self, id).await? {
+            Some(group) => group.repository().listed_profile(id).await,
             None => Ok(None),
         }
     }

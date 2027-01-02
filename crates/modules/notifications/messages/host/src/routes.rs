@@ -275,7 +275,7 @@ pub(crate) async fn named(
         json!({"id": id, "username": null, "display_name": null, "unreadable": true})
     } else {
         let account = listed.whole().unwrap_or_default();
-        let profile = store.user_profile(id).await?.unwrap_or_default();
+        let profile = store.listed_profile(id).await?.unwrap_or_default();
         json!({
             "id": id,
             "username": account["username"],

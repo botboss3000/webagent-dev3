@@ -482,19 +482,12 @@ impl Principal {
         if !valid_id(user_id) {
             bail!("Invalid account identity");
         }
-        let legacy_admin = user_id == "admin";
         let status = webagent_accounts::account_status(account)?;
-        let tier_id = match account["tier_id"].as_str() {
-            Some(value) if valid_id(value) => value.to_owned(),
-            None if legacy_admin => ADMINISTRATOR_TIER.into(),
-            _ => bail!("Account has no valid tier"),
-        };
+        let tier_id = webagent_accounts::account_tier(account)?
+            .unwrap_or(ADMINISTRATOR_TIER)
+            .to_owned();
         let role = Role::for_tier(&tier_id);
-        let access_revision = match account["access_revision"].as_u64() {
-            Some(value) if value > 0 => value,
-            None if legacy_admin => 1,
-            _ => bail!("Account has no access revision"),
-        };
+        let access_revision = webagent_accounts::account_revision(account)?;
         Ok(Self {
             user_id: user_id.into(),
             status,
