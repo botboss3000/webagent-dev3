@@ -1,4 +1,5 @@
 """Prepare immutable UI candidates concurrently, serializing only admitted publication effects."""
+import itertools
 import json
 import math
 import os
@@ -72,7 +73,7 @@ class UIPublication:
         """Bind preparation and recovery to this protected host's fixed release authority."""
         self.broker=broker;self.release=release;self.validate=validate
         self.context=context;self.assets=asset_root;self.policy=policy;self.scrub=scrub
-        self.wait_timeout=300.;self.holder=None
+        self.wait_timeout=300.;self.holder=None;self.line={};self.arrivals=itertools.count()
 
     def enabled(self,job):
         """Existing queued generations retain their admitted release contract."""
@@ -120,41 +121,36 @@ class UIPublication:
                     job.setdefault("publication_wait_history",[]).append(dict(value));job["publication_wait_history"]=job["publication_wait_history"][-16:]
                     self.broker._save(job)
 
-    def waiting_release(self,job):
-        """A Rust release (build_deploy) other than job that waits for the publication slot now, else None."""
-        try:others=list((getattr(self.broker,"jobs",None)or{}).values())
-        except RuntimeError:return None  # the table changed while read: no preference this time
-        for other in others:
-            wait=other.get("publication_wait")or{}
-            if(other.get("job_id")!=job["job_id"]and other.get("operation")=="build_deploy"and other.get("status")=="running"
-               and other.get("phase")=="waiting_publication"and wait.get("resource")=="deploy_lock"and wait.get("state")=="waiting"):
-                return other["job_id"]
-        return None
-
     def acquire(self,job,purpose="publication"):
-        """Track known owners without taking the broker lock across lock acquisition.
+        """Take the publication lock in order, without taking the broker lock across lock acquisition.
 
-        A page release that has not started publishing lets a Rust release that is ready to publish go first
-        (12-20: the slot otherwise goes to whichever polls first). It yields only during the first half of its own
-        wait limit, so the rule can never make it wait for good.
+        First come, first served (#1065: it went to whichever waiter polled first), except that a Rust release ready to
+        publish counts as having come wait_timeout/2 earlier than it did (12-20: its tests cost the most). So a release that
+        came more than that before it still goes first, and nobody waits for good. The line is kept in memory: a waiter that
+        ends leaves it, and a restart starts a new one.
 
         The wait itself has no limit (#1059: a docs release gave up after 300 s and stayed paused until somebody resumed
-        it, while the release ahead was only closing out its members). It keeps its place; a cancel, a revoke, the end of its
+        it, while the release ahead was only closing out its members). A cancel, a revoke, the end of its
         lease or a broker stop ends it. One longer than STALL_SECONDS is reported with its holder (host.idle_seconds)."""
-        acquired=False;started=time.monotonic()
+        acquired=False;entry=object()
+        ready=purpose=="publication"and job.get("operation")=="build_deploy"
+        place=(time.monotonic()-(self.wait_timeout/2 if ready else 0),next(self.arrivals),job["job_id"])
+        again=getattr(self.broker.deploy_lock,"_is_owned",lambda:False)()  # this thread holds it already: waiting in line would never end
+        def first():return min(list(self.line.values()))
         def probe():
             nonlocal acquired
-            if(job.get("operation")!="build_deploy"and time.monotonic()-started<self.wait_timeout/2
-               and self.waiting_release(job)is not None):
-                return False
+            if not again and first()!=place:return False
             acquired=self.broker.deploy_lock.acquire(blocking=False);return acquired
+        def owner():return dict(self.holder)if self.holder else{"job_id":first()[2]}if first()!=place else None
+        self.line[entry]=place
         try:
-            self.wait_for(job,"deploy_lock",probe,timeout=math.inf,owner=lambda:dict(self.holder)if self.holder else None,purpose=purpose)
+            self.wait_for(job,"deploy_lock",probe,timeout=math.inf,owner=owner,purpose=purpose)
             self.cancelled(job)
             self.holder={"job_id":job["job_id"],"thread_id":threading.get_ident(),"since":time.time()}
         except BaseException:
             if acquired:self.broker.deploy_lock.release()
             raise
+        finally:del self.line[entry]
 
     def await_tested_peer(self,job):
         """Start a preparation attempt only after a tested peer has published (bounded).

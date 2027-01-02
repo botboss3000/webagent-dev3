@@ -551,7 +551,8 @@ takes effect. `buildctl settings --set KEY=VALUE` changes one (repeat `--set` fo
 changes one value of a group such as `release_priority` or `sidekick`; `KEY=default` drops the installation's own value):
 `lifecycle.py settings` checks the whole file as root, keeps the file before the change in `history/` (the newest 50, `settings-*.json`), writes it in one
 step, and the broker takes it over at once. A hand edit of the file is taken over within about a minute, or at once with
-`buildctl settings --apply`. The groups are named in `config.py`:
+`buildctl settings --apply`. While the broker is drained for an install or a revert, `--set` and a memory policy change are refused:
+one that fails puts the file back as it was before. A hand edit made while an install works is carried into the file it writes, but is lost when that install fails (#1066). The groups are named in `config.py`:
 
 - **live** (`ADOPT_KEYS`, `RESOURCE_KEYS` and the values of `sidekick` other than its machine and key): used at the next
   decision or the next step; a step that runs keeps what it started with. CPU and memory policy needs the root
@@ -5041,7 +5042,8 @@ inside the publication lock (`_closeout_in_publication`) commits and frees its c
 leaves the re-merge to `_after_publication_work`, called once the lock is released (12-20: the
 re-merge held the slot about 129 s of a 192 s wait). The members of a merged build do the same
 (`_merge_close`), each re-merging onto what is live by then (#1059). A release waits for that lock without a limit and
-goes on by itself when it is free; the wait ends early only with a cancel, a revoke, its lease or a broker stop. The
+goes on by itself when it is free. The lock goes to whoever came first (`UIPublication.acquire`, #1065); only a Rust release
+that is ready to publish counts as 150 s earlier than it came, so it passes page releases that came shortly before it and never one that waited longer; the wait ends early only with a cancel, a revoke, its lease or a broker stop. The
 Builds page names the release it waits for, and past 15 minutes (`STALL_SECONDS`) the monitor and the
 Steward's `stage_stalled` report it with that holder. The snapshots, merges and the merged tree
 (`_stage_draft_base`, built beside the draft) all run outside the broker lock; each draft is then

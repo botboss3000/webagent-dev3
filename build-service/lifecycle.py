@@ -857,6 +857,23 @@ def carry_live_keys(value,reviewed_config,config_path):
  # are never carried (carrying them made every install after 283f1747 refuse the config, 12-21).
  derived=set(getattr(reviewed_config,"DERIVED_KEYS",("service_uid","service_gid","service_home","source_uid")))
  return {**{k:v for k,v in live.items() if k not in value and k not in derived},**value}
+def late_changes(value,loaded,config_path,check):
+ """value with the scheduler settings changed in the live file since its bytes `loaded` were read (#1066: an install
+ wrote its older copy over them). Both releases must accept the result, as they did without the changes."""
+ if loaded is None or Path(config_path).read_bytes()==loaded:return value
+ old,new=(json.loads(body).get("scheduler")or{} for body in (loaded,Path(config_path).read_bytes()))
+ changed=[k for k in {**old,**new} if (k in old,old.get(k))!=(k in new,new.get(k)) and k not in getattr(cfg,"IGNORED_SCHEDULER_KEYS",())]
+ policy={k:v for k,v in value["scheduler"].items() if k not in changed};policy.update({k:new[k] for k in changed if k in new})
+ value={**value,"scheduler":policy}
+ try:validate_beside(check,value,cfg)
+ except Exception as error:raise RuntimeError("A setting changed during the install does not fit the new release ("+", ".join(sorted(changed))+"): "+str(error)[:300]) from None
+ return value
+def refuse_during_install(state_root):
+ """An install that fails puts the settings file back as it was before it (host_helper restore_broker), and so does a
+ revert: a change made meanwhile would be gone without a word (#1066)."""
+ try:state=json.loads((Path(state_root)/"coordination/maintenance.json").read_text())
+ except FileNotFoundError:return
+ if state.get("drained"):raise RuntimeError("Nothing was changed: the broker is drained for "+str(state.get("task_id"))+" (an install or a revert), which may put the settings file back. Try again when it has ended.")
 def validate_beside(check,value,other):
  """check.validate(value), tolerating the scheduler keys only the other release knows (a newer release's keys in the
  file, or an older one's on a rollback). A release without that tolerance validates strictly, as before. Returns the
@@ -1424,7 +1441,9 @@ def install(args):
  value=cfg.defaults(checkout)
  value.update(instance=args.instance,service_account=args.service_account,source_owner=owner,api_container=args.api_container or ("webagent-dev-v3" if args.instance=="development" else args.instance+"-api"),loop_container=args.loop_container or ("webagent-dev-v3-loop" if args.instance=="development" else args.instance+"-loop"),bind_address=args.bind_address,port=args.port,public_origin=args.public_origin)
  install_root=Path("/var/lib/webagent")/args.instance/"build-service";value["install_root"]=str(install_root)
+ loaded=None
  if args.config and Path(args.config).exists():
+  loaded=Path(args.config).read_bytes()
   value={k:v for k,v in cfg.load(args.config).items() if k in value}
   # Retired scheduler keys (config.IGNORED_SCHEDULER_KEYS) are left out of the config this install writes, like
   # top-level keys the defaults no longer carry, so the next broker can stop accepting them.
@@ -1556,7 +1575,7 @@ def install(args):
   else:raise RuntimeError("The running installer cannot install a merged copy; install a tree that carries the holder's change")
  finally:
   installing.unlink(missing_ok=True);os.environ["WEBAGENT_BUILD_CONFIG"]=str(config_path)
- atomic(config_path,value)
+ value=late_changes(value,loaded,config_path,reviewed_config);atomic(config_path,value)
  # Best effort: a missing record only means a later tree may need --allow-stale-tree, never a failed install.
  if args.install_tree:
   try:record_lineage(value["install_root"],tree_dir,release,replaced,reviewed if merged else None,stacked,running_before)
@@ -1628,6 +1647,7 @@ def resource_policy(config_path,candidate_path,task_id,dry_run=False):
   info=os.fstat(lock.fileno())
   if info.st_uid!=0 or info.st_nlink!=1 or info.st_mode&0o022:raise PermissionError("Protected memory-policy lock required")
   fcntl.flock(lock,fcntl.LOCK_EX)
+  refuse_during_install(previous["state_root"])
   # Catch a concurrent configuration writer rather than overwrite its topology.
   if cfg.load(config_path)!=previous:raise ValueError("Installation configuration changed")
   def call(args):
@@ -1671,7 +1691,7 @@ def change_settings(config_path,changes):
   info=os.fstat(lock.fileno())
   if info.st_uid!=0 or info.st_nlink!=1 or info.st_mode&0o022:raise PermissionError("Protected settings lock required")
   fcntl.flock(lock,fcntl.LOCK_EX)
-  previous=cfg.load(config_path);body=Path(config_path).read_text();raw=json.loads(body);policy=raw.setdefault("scheduler",{});done={}
+  previous=cfg.load(config_path);refuse_during_install(previous["state_root"]);body=Path(config_path).read_text();raw=json.loads(body);policy=raw.setdefault("scheduler",{});done={}
   for change in changes:
    name,separator,text=change.partition("=");key,dot,part=name.partition(".")
    if not separator or not name:raise ValueError("A change is KEY=VALUE, not "+change[:80])
