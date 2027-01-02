@@ -1660,6 +1660,44 @@
       "approved_by": "Browser handover build",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "own-browser-away-checks",
+      "hint": "Letting a call through while the person's browser is offline? Every later check that looks for an online device (too old, parents_open, any site, pinned tab) must count the away one too, or it refuses with a wrong reason.",
+      "paths": [
+        "crates/modules/browser/host/browser.rs"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:5ccdd668-57ec-4322-932b-77036dafa9bf"
+      ],
+      "state": "active",
+      "approved_by": "Browser handover build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "worker-fact-from-app-expires",
+      "hint": "The app tells the worker something about a run (over, waiting)? Act on it in that same call and don't keep it: the run can start again a second later and nobody takes the word back.",
+      "paths": [
+        "crates/modules/worker/src/browser/pool.rs"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:5ccdd668-57ec-4322-932b-77036dafa9bf"
+      ],
+      "state": "active",
+      "approved_by": "Browser handover build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
