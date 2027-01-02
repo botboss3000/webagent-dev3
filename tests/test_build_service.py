@@ -2387,6 +2387,24 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         signature=[item["task_id"],"test",args["expected_inputs_sha256"],30,"startup_requeues_restart_cancelled"]
         self.assertEqual(job["check_signature"],hashlib.sha256(fixtures.host.canonical(signature)).hexdigest())
 
+    def test_a_check_that_names_a_missing_test_is_refused_before_it_is_queued(self):
+        item=self.begin("missing-names");tree=Path(item["workspace_path"]);self.broker.resources.enabled=True
+        (tree/"src").mkdir(exist_ok=True);(tree/"src/named.rs").write_text("fn keeps_order() {}\nmade!(by_macro);\n")
+        (tree/"tests").mkdir(exist_ok=True);(tree/"tests/test_real.py").write_text("")
+        args={"action":"check","task_id":item["task_id"],"timeout_seconds":30,"request_id":"missing-name-request",
+              "expected_inputs_sha256":self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree.parent))}
+        for named,what in(({"check":"test","test_filter":"keeps_order,keeps_ordre"},"test keeps_ordre \\(nearest: keeps_order\\)"),
+                          ({"check":"combined","parts":["compile:default","test:keeps_ordre"]},"test keeps_ordre"),
+                          ({"check":"ui_test","ui_tests":["web/none.test.mjs"]},"file web/none.test.mjs"),
+                          ({"check":"python_test","python_tests":["tests/test_rael.py"]},"file tests/test_rael.py \\(nearest: test_real\\)")):
+            with self.subTest(named),self.assertRaisesRegex(ValueError,"Not in this task's source: "+what):self.call("build_work",{**args,**named})
+        self.assertFalse(self.broker.jobs)
+        with patch.object(self.broker,"_start_next"):
+            result=self.call("build_work",{**args,"check":"test","test_filter":"by_macro"})
+            self.assertIn("test by_macro",result["note"])
+            with patch.object(fixtures.host.executor_module,"missing_tests",side_effect=OSError("gone")):
+                self.assertIn("job_id",self.call("build_work",{**args,"request_id":"lookup-fault-request","check":"test","test_filter":"keeps_ordre"}))
+
     def test_fmt_and_clippy_bind_the_task_changed_rust_files(self):
         item=self.begin("lint-paths-fixture");tree=Path(item["workspace_path"]).parent
         (Path(item["workspace_path"])/"src").mkdir(exist_ok=True);(Path(item["workspace_path"])/"src/lint_fixture.rs").write_text("fn f() {}\n")
@@ -2438,8 +2456,14 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         item=self.begin("ui-waiver-request-id")
         test="web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address"
         row={"test":test,"reason":"known swipe fixture timeout, unrelated CSS"}
+        page=Path(item["workspace_path"])/test.split("::")[0];page.parent.mkdir(parents=True,exist_ok=True);page.write_text("test('"+test.split("::")[1]+"', () => {});\n")
+        with self.assertRaisesRegex(ValueError,"Not in this task's source: test web/shell/shell.browser.test.mjs::phone swipes"):
+            self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[{**row,"test":test.split("::")[0]+"::phone swipes"}]})
         result=self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"request_id":"app-retry-1","ui_waivers":[row]})
         self.assertEqual([(w["test"],w["name"])for w in result["ui_waivers"]],[("v3/web/shell/shell.browser.test.mjs",test.split("::")[1])])
+        coded=page.with_name("coded.test.mjs");coded.write_text("test('the website\\u2019s card', () => {});\n")
+        waived=self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[{**row,"test":"web/shell/coded.test.mjs::the website’s card"}]})
+        self.assertEqual(waived["ui_waivers"][0]["name"],"the website’s card")
         with self.assertRaisesRegex(ValueError,"unexpected: broker_extra"):
             self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"broker_extra":1,"ui_waivers":[row]})
         self.assertEqual(self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[]})["ui_waivers"],[])

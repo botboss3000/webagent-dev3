@@ -21,7 +21,8 @@ class CheckGroupTests(unittest.TestCase):
 
     def setUp(self):
         self._base.setUp(self)
-        self.runner.blob = fixtures.context(extra={**CRATES, "v3/crates/a/src/x.rs": "1\n2\n3\n4\n5\n6\n"})
+        self.runner.blob = fixtures.context(extra={**CRATES, "v3/crates/a/src/x.rs": "1\n2\n3\n4\n5\n6\n",
+                                                  "v3/src/named_tests.rs": "".join("fn %s_works() {}\n" % c for c in "abcdx")})
         for target in (patch.object(host.Broker, "_audit_config", lambda self: None),
                        patch.object(host.Broker, "_checkout_live", lambda self: None),
                        patch.object(host.Broker, "_remove_job_containers", lambda self, job_id: True),

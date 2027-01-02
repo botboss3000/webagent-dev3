@@ -12252,6 +12252,17 @@ class Broker:
         with self.lock:
             return [dict(row) for row in (self.work.get(key) or {}).get("ui_waivers", ())]
 
+    def _missing_tests(self, trusted, workspace, task_id, **named):
+        """(refusal, note) for tests named that the task's draft does not have (executor missing_tests). Reads the draft
+        outside the broker lock; a draft that cannot be read now gives no verdict, and the run decides as before."""
+        key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
+        tree = self.work_dir / "trees" / (self.work.get(key) or {}).get("key", key) / "v3"
+        try:
+            return executor_module.missing_tests(tree, **named) if tree.is_dir() else (None, None)
+        except Exception as error:  # noqa: BLE001 - a lookup fault never stops a check
+            broker_log("named tests of " + str(task_id) + " not looked up: " + type(error).__name__)
+            return None, None
+
     def set_ui_waivers(self, args, trusted, workspace):
         """Replace the open task's per-test UI waivers; an empty list clears them."""
         # The app adds a request_id to every call; waivers are idempotent, so it is accepted and unused.
@@ -12272,6 +12283,7 @@ class Broker:
             rows.append({"test": path, "name": name, "reason": reason})
         if len(rows) > 8 or len({(r["test"], r["name"]) for r in rows}) != len(rows):
             raise ValueError("At most 8 distinct waived tests")
+        absent, unsure = self._missing_tests(trusted, workspace, args.get("task_id"), pages=[(r["test"], r["name"]) for r in rows])
         with self.lock:
             self._incoming_lease(trusted)
             key = hashlib.sha256(canonical([trusted["user_id"], workspace, args.get("task_id")])).hexdigest()
@@ -12280,6 +12292,8 @@ class Broker:
                 raise ValueError("state closed_after_failed_release: " + failed_release_reopen(self.scheduler.store, item))
             if not item or item.get("mode") != "isolated" or item["status"] != "open":
                 raise ValueError("Open isolated task required (task_id is the task label)")
+            if absent:
+                raise ValueError(absent)
             now = time.time()
             if rows:
                 item["ui_waivers"] = [{**r, "set_at": now, "by": trusted["user_id"]} for r in rows]
@@ -12289,7 +12303,7 @@ class Broker:
             return {"task_id": item["task_id"], "ui_waivers": item.get("ui_waivers", []),
                     "note": ("Waived tests still run. A run whose only failures are these exact tests reports "
                              "status passed_with_waivers with each waiver's outcome; any other failure still fails. "
-                             "Releases always run every selected fixture.")}
+                             "Releases always run every selected fixture." + (" " + unsure if unsure else ""))}
 
     @staticmethod
     def _python_test_argv(image, mount, names):
@@ -19200,6 +19214,12 @@ class Broker:
             timeout=min(3600,build_limit_seconds("check_compile_minutes")*max(1,sum(1 for part in parts or()if part!="dependencies")))
             # A filter that matches most of the suite takes as long as the suite, so it gets a suite step's limit.
             if any(broad_test_filter(name)for name in([selected]if selected else[])+[part[5:]for part in parts or()if part.startswith("test:")]):timeout=3600
+        # A named test that does not exist costs a place in the queue and a compile before anything says so.
+        absent=unsure=None
+        if source=="draft"and(selected or parts or selection or python_targets):
+            absent,unsure=self._missing_tests(trusted,workspace,task_id,
+                rust=[name for filters in[selected]*bool(selected)+[part[5:]for part in parts or()if part.startswith("test:")]for name in filters.split(",")],
+                pages=ids if selection else(),python=[name for name in python_targets or()if name!="gate"])
         with self.lock:
             self._incoming_lease(trusted)
             if request_key:
@@ -19215,6 +19235,7 @@ class Broker:
             if not item or item.get("mode")!="isolated"or item["status"]!="open":raise ValueError("Open isolated task required")
             key=item.get("key",key);root=self.work_dir/"trees"/key;blob=self._tree_snapshot(root);before=context_digest(blob)[0]
             if before!=expected:raise self._stale_inputs(root,blob,before,expected)
+            if absent:raise ValueError(absent)
             lint_paths=None
             if task in executor_module.LINT_TASKS:
                 # The workspace is not lint-clean, so findings are scoped to the Rust files this task changed.
@@ -19240,6 +19261,7 @@ class Broker:
             # A new check would replace the one the pending release is waiting for (finish reads the latest check).
             self._then_release_frozen(item,"A new check")
             hints=self._check_hints(item,task,selected,parts,changed_paths or(),bool(same and same["status"]=="failed"),settings)
+            if unsure:hints.append(unsure)
             ownership_value=None
             if self.scheduler.mode=="enforce":
                 if task in {"dependencies","runtime_readability"}:

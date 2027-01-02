@@ -1195,7 +1195,7 @@ Compiler checking, test compilation, test execution and release compilation use 
 
 Local operators may explicitly request a `compiler_memory_cap` in bytes for checks or coordinated releases: a multiple of 4096 between `compiler_memory_min_bytes` (default 1 GiB) and `compiler_memory_max_bytes` (default 16 GiB). Only the compile phases (`compile_test`, `compile_release`, `compile_linked`, `plugin_compile`, `plugin_test`) use it; runtime tests and publication retain their normal profiles. Admission retains the configured host reserve and requires actual kernel memory.max readback and zero swap allowance before compiler execution. Receipts record requested/observed cap, recipe, container identity, peak and OOM counters. Any OOM is a failed check and cannot calibrate successful memory history. Without one, `compiler_memory_default_bytes` (default 12 GiB) applies while resource admission is enforced.
 
-Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work, as does a module path ending in `::`. The matching tests run `scheduler.filtered_test_threads` (default 8, a live setting) at a time, going on to every test executable after a failure, and a failure is rerun alone before it counts. A filter that matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
+Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work, as does a module path ending in `::`. The matching tests run `scheduler.filtered_test_threads` (default 8, a live setting) at a time, going on to every test executable after a failure, and a failure is rerun alone before it counts. A name that is nowhere in the draft is refused before the check is queued ("Named tests that do not exist"); a filter that still matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
 
 check=fmt with `fmt_write: true` (`buildctl check --check fmt --fmt-write`, #180) runs rustfmt without `--check` on the check's copy and,
 when the draft is unchanged at the end, writes the formatted text of the task's own changed Rust files (`lint_paths`, nothing else)
@@ -3969,6 +3969,21 @@ Checks retain isolated source capture, ownership, input-integrity validation,
 compiler ceilings and resource admission. They do not deploy, promote source or
 start documentation/index maintenance. They supplement applicable tests and
 optimized linked/live equivalence; release gates still apply.
+
+### Named tests that do not exist
+
+A check that names tests (`test_filter`, a `test:` part, `ui_tests`, `python_tests`) and a UI waiver look each name up in the
+task's own draft before anything is queued (`executor.missing_tests`, called outside the broker lock). It reads source
+files only, about half a second for all Rust files, and compiles nothing.
+
+- **Refused:** a file that is not there, or a name no test can have. The reply starts with `Not in this task's source:` and
+  gives up to 3 nearest real names for each. One wrong name in a list refuses the whole request: the run would leave it out unseen.
+- **Only said in the reply's `note`:** a name that is not found but may be made while the tests run. For Rust that is a word
+  found elsewhere in the code (a macro may use it); for a page test, a file with a computed test name, a name written with a code such as `\u2019`, or a shared test
+  helper; for Python, a class with a parent from another file, a decorator or code that adds tests.
+- A Rust filter counts as present when each of its words is part of a function, module, file or folder name. So a filter
+  can pass this and still match no test; the run then fails as before.
+- Not looked up: a check of the published source, `gate`, and a draft or test file that cannot be read.
 
 ### Speed hints and reused check results
 
