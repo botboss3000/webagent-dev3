@@ -180,7 +180,6 @@ export function lessonsSection({fetchImpl = (...args) => fetch(...args)} = {}) {
   }
 
   async function ensureIdentity() {
-    if (csrfToken) return;
     const me = await fetchImpl('/api/v3/auth/me', {credentials: 'same-origin', cache: 'no-store'});
     if (!me.ok) throw Object.assign(Error('Sign in required'), {status: me.status});
     const data = await me.json().catch(() => ({}));

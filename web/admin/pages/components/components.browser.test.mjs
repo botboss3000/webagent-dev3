@@ -43,8 +43,8 @@ test('the Components page opens each category as its own subpage', async () => {
         title: node.querySelector('.spl-title')?.textContent,
         hint: node.querySelector('.spl-hint')?.textContent,
       })));
-      assert.deepEqual(rows.map((row) => row.id), ['blocks', 'features', 'behaviours', 'chat-controls', 'chat-panels', 'notifications', 'outside-agents'], `seven categories at ${width}px`);
-      assert.deepEqual(rows.map((row) => row.title), ['Building blocks', 'Full features', 'Behaviours', 'Chat controls and elements', 'Chat action panels', 'Notifications', 'Connecting outside agents'], 'the rows name the kinds of feature');
+      assert.deepEqual(rows.map((row) => row.id), ['blocks', 'features', 'behaviours', 'chat-controls', 'chat-panels', 'notifications', 'sign-in', 'outside-agents'], `eight categories at ${width}px`);
+      assert.deepEqual(rows.map((row) => row.title), ['Building blocks', 'Full features', 'Behaviours', 'Chat controls and elements', 'Chat action panels', 'Notifications', 'Sign-in & restricted access', 'Connecting outside agents'], 'the rows name the kinds of feature');
       assert.match(rows[0].hint, /^\d+ parts every page/, 'the building blocks row counts its cards');
       assert.match(rows[3].hint, /^\d+ composer, header and message parts/, 'the chat controls row counts its cards');
 
@@ -426,9 +426,37 @@ test('the Components page opens each category as its own subpage', async () => {
       await device.getByText('An iPhone shows no buttons here.').waitFor();
       await back();
 
-      // The page where a person connects an outside agent: the whole way, asked of the samples only.
       const asked = [];
       page.on('request', (request) => { if (request.url().includes('/api/')) asked.push(request.url()); });
+      // Every sign-in screen in every state: drawn by the app's own files, out of reach, and unseen by the
+      // code that looks for the real one.
+      await open('sign-in', '.gallery-panel[data-panel="first-setup"] .g-screen');
+      const screens = { 'signed-out': /You were signed out/, restricted: /Sign in/, 'second-step': /Enter your code/, 'new-password': /Choose a new password/,
+        invitation: /Ann invites you to a chat with Basil & Ember/, 'website-connect': /wants to use Basil & Ember as bo/, 'first-setup': /Create your admin account/ };
+      for (const [id, words] of Object.entries(screens)) {
+        const panel = page.locator(`.gallery-panel[data-panel="${id}"]`);
+        const states = await panel.locator('select option').evaluateAll((options) => options.map((option) => option.value));
+        for (const state of states.length ? states : ['']) {
+          if (state) await panel.locator('select').selectOption(state);
+          const shown = panel.locator(state ? '.g-stage:not(.is-drawing) .g-screen' : '.g-screen');
+          await page.waitForFunction(([id, state]) => {
+            const stages = [...document.querySelectorAll(`.gallery-panel[data-panel="${id}"] .g-screen`)];
+            return stages.length === 1 && !stages[0].closest('.is-drawing') && stages[0].shadowRoot.querySelector('body').childElementCount && (!state || document.querySelector(`.gallery-panel[data-panel="${id}"] select`).value === state);
+          }, [id, state], { timeout: 20000 });
+          const seen = await shown.evaluate((host) => ({ inert: host.inert, text: host.shadowRoot.querySelector('body').innerText, wide: host.scrollWidth - host.clientWidth,
+            cut: [...host.shadowRoot.querySelectorAll('.private-access-card, .setup-box, .join-card, [role=dialog] > div')].some((card) => { const [a, b] = [card.getBoundingClientRect(), host.getBoundingClientRect()]; return a.top < b.top || a.bottom > b.bottom || a.left < b.left + 8 || a.right > b.right - 8; }) }));
+          if (state === '0' || !state) assert.match(seen.text, words, id);
+          assert.equal(seen.cut, false, `${id} ${state}: the whole card shows at ${width}px`);
+          assert.ok(seen.inert && seen.text.trim() && seen.wide <= 1, `${id} ${state}: drawn, out of reach and not too wide (${seen.wide}px)`);
+          if (process.env.SHOTS && (width === 390) === !light) await panel.screenshot({ path: `${process.env.SHOTS}/gallery-${id}-${state || 0}-${width}.png` });
+        }
+      }
+      assert.equal(await page.evaluate(() => document.querySelectorAll('#app-restricted-overlay, #login-form, [aria-labelledby="email-link-title"]').length), 0);
+      assert.equal(await page.locator('[data-sample-failed]').count(), 0);
+      await fits('sign-in screens');
+      await back();
+
+      // The page where a person connects an outside agent: the whole way, asked of the samples only.
       await open('outside-agents', '.connect h1');
       const demo = page.locator('.gallery-panel[data-panel="connect"]');
       assert.equal(await demo.locator('.connect h1').innerText(), 'Connect claude.ai to Basil & Ember');

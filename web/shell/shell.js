@@ -27,6 +27,7 @@ import { installHoverTips } from '../components/tooltip/tooltip.js';
 import { loadSharedStyles } from '../components/appearance/appearance.js';
 import { stampedModule } from './version.js';
 import { mountAccountPanel } from './account-panel.js';
+import { watchSignIn } from './sign-in-again.js';
 import { addDrawer } from '../components/drawer-swipe/drawer-swipe.js';
 import { createShelf } from '../components/shelf/shelf.js';
 import { installLayoutDebug } from './layout-debug.js';
@@ -1191,6 +1192,8 @@ async function boot() {
   const chatShellConfig = loadChatShellConfig();
   const agentsLoad = signedOut ? null : loadAgents();
   state.me = await loadMe();
+  // A read that failed says nothing about who is signed in.
+  if (signedOut || state.me.user_id) watchSignIn(signedOut ? null : state.me);
   void reportScriptErrors(signedOut ? null : state.me);
   installLayoutDebug(state.me?.user);
   syncTimeZone(state.me);

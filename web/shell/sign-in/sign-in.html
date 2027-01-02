@@ -11,6 +11,7 @@
       </svg>
     </div>
 
+    <div id="signed-out-line" role="status" hidden><strong id="signed-out-title"></strong><p id="signed-out-text"></p></div>
     <button type="button" class="private-access-action" data-private-access-reveal aria-expanded="false" aria-controls="private-login-fields">Sign in</button>
     <div id="private-login-fields" class="private-access-sign-in" data-private-access-form aria-label="Account sign in" hidden><form id="login-form" autocomplete="on" aria-label="Account sign in">
 <div id="login-title">Sign in</div>
@@ -24,6 +25,7 @@
 <button id="login-submit" type="submit">Sign in</button>
 <p id="registration-status" role="status" aria-live="polite"></p>
 <button id="register-toggle" type="button">Create an account</button>
+<button id="another-account" type="button" hidden>Use another account</button>
 <button id="guest-login" type="button" hidden>Continue as guest</button>
 </form><form id="forgot-form" aria-label="Reset a forgotten password" hidden>
 <label for="forgot-email">Email address of your account</label>

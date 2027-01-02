@@ -28,6 +28,7 @@ export async function mountSignIns(host, page) {
     const list = rows('Signed-in browsers');
     for (const session of [...sessions.filter((s) => s.current), ...others]) {
       const row = item(list, browserName(session.user_agent), (session.created_at ? 'Signed in ' + lately(session.created_at) : 'Earlier sign-in') + ' · ends ' + day(session.expires_at), [['Sign out', async () => {
+        if (session.current) page.signal('v3-signing-out');
         await end(session);
         if (session.current) page.signal('v3-account-signed-out', { message: 'Signed out.' });
         else await load(browserName(session.user_agent) + ' is signed out.');

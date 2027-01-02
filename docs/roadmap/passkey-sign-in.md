@@ -30,6 +30,8 @@ passkey does not see passkeys under Password and Authentication at all.
 2. Validate the failures: a cancelled prompt, a removed passkey, too many wrong tries, and a browser
    without passkeys.
 3. Validate the question about leaving guest chats when signing in with a passkey.
-4. Set `PASSKEY_SIGN_IN_OFFERED` to `true`, turn the skipped passkey button test in
+4. End the username field's waiting passkey request when the "You were signed out" box closes (`close` in
+   `web/shell/sign-in/sign-in.js`): that box goes without loading the page again, and a browser allows one request per page.
+5. Set `PASSKEY_SIGN_IN_OFFERED` to `true`, turn the skipped passkey button test in
    `web/shell/signed-out-open.browser.test.mjs` back on, update
    `web/pages/account/passkeys.browser.test.mjs`, and update `docs/guest-accounts.md` and this file.

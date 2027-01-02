@@ -224,6 +224,9 @@ export function createAsk(host) {
   const lastRun = new Map(); // session id → the run that last worked in it: a proposal arrives before it ends
   let token = ''; // read ahead: a page that is unloading cannot wait for it
   Promise.resolve(host.csrf?.()).then(value => { token = value || ''; }, () => {});
+  // Signed in again on the same page (shell/sign-in-again.js).
+  const newToken = event => { if (host.alive()) token = event.detail.token; else removeEventListener('v3-csrf-changed', newToken); };
+  addEventListener('v3-csrf-changed', newToken);
   let pending = null; // {key, sid, rid, text, before, locked, cancelled, timer, poll, cancelSent}
 
   const keyOf = (part, sub) => part + '|' + (sub || '');

@@ -8,6 +8,7 @@ import { handleEmailLink, mountForgotPassword, secondStep } from './email-link.j
 import { mountPasskeyLogin, passkeysSupported, PASSKEY_SIGN_IN_OFFERED } from '../../components/passkey/passkey.js';
 import { HANDOFF, handoffMessage } from '../../embed/auth-handoff.js';
 import { keptReturn } from '../website-return.js';
+import { SIGNED_OUT, signedOutByForce, watchSignIn } from '../sign-in-again.js';
 import { agentChatPath, openRoute, readAgentPath } from '../agent-address.js';
 
 const HERE = new URL('.', import.meta.url);
@@ -34,19 +35,23 @@ function stylesheet() {
   }
 }
 
-const signedIn = () => window.location.reload();
-
 /** The sign-in screen over the whole page; it stays until a sign-in reloads the page. `guest: false`
  * leaves "Continue as guest" out, where only an account will do. `agent` is the agent whose accounts
- * are meant; none: the app's own. */
-export async function showSignIn({ guest = true, agent = '' } = {}) {
+ * are meant; none: the app's own. `over` puts the same card in front of the page instead, which keeps what is
+ * on it: a dialog nobody can close, with `notice` {title, text} on it. `onSignedIn` stands in for the reload.
+ * `another` is what "Use another account" does; none: no such button. Returns {close}. */
+export async function showSignIn({ guest = true, agent = '', over = false, notice = null, another = null, onSignedIn: signedIn = () => window.location.reload() } = {}) {
   const at = agent ? { agent } : {};
   stylesheet();
-  const overlay = document.createElement('div');
+  const markup = await fetch(new URL('sign-in.html', HERE));
+  if (!markup.ok) throw Error(`The sign-in form did not load (${markup.status})`);
+  const overlay = document.createElement(over ? 'dialog' : 'div');
   overlay.id = 'app-restricted-overlay';
-  overlay.innerHTML = await (await fetch(new URL('sign-in.html', HERE))).text();
-  document.body.classList.add('app-restricted');
+  overlay.innerHTML = await markup.text();
+  if (!over) document.body.classList.add('app-restricted');
   document.body.append(overlay);
+  if (notice) sayWhy(overlay, notice);
+  if (over) keepOpen(overlay);
   const $ = (id) => overlay.querySelector('#' + id);
   const form = $('login-form');
   const status = $('registration-status');
@@ -65,6 +70,7 @@ export async function showSignIn({ guest = true, agent = '' } = {}) {
   };
   // Opened after a press on Sign in (no guests), or with a sign-out reason: the form shows at once.
   if (status.textContent || !guest) reveal.onclick();
+  if (over) takeMailedLink(overlay);
 
   const passwordError = (message = '') => {
     const field = $('login-password');
@@ -159,8 +165,59 @@ export async function showSignIn({ guest = true, agent = '' } = {}) {
       submit.disabled = false;
     }
   };
+  if (another) {
+    const button = $('another-account');
+    button.hidden = false;
+    button.onclick = async () => {
+      button.disabled = true;
+      try { await another(); } catch { status.textContent = 'The app could not be reached. Try again in a moment.'; }
+      button.disabled = false;
+    };
+  }
   mountForgotPassword($('forgot-password'), $('forgot-form'), agent);
   mountPasskeyLogin($('passkey-login'), status, $('login-username'), signedIn, agent);
+  return { close: () => { overlay.dispatchEvent(new Event('signed-in')); overlay.close?.(); overlay.remove(); } };
+}
+
+// A modal dialog holds the page behind it still, other dialogs too. Esc and the phone's back would close it, so
+// the box opens again at once.
+function keepOpen(dialog) {
+  dialog.setAttribute('closedby', 'none');
+  dialog.dataset.over = ''; // where email-link.js puts its panels
+  dialog.setAttribute('aria-labelledby', 'signed-out-title');
+  dialog.setAttribute('aria-describedby', 'signed-out-text');
+  let wanted = true;
+  dialog.addEventListener('signed-in', () => { wanted = false; });
+  dialog.addEventListener('cancel', (event) => event.preventDefault());
+  dialog.addEventListener('close', () => { if (wanted) dialog.showModal(); });
+  // Keys typed here are not shortcuts of the page behind.
+  dialog.addEventListener('keydown', (event) => { if (event.key === 'Escape') event.preventDefault(); event.stopPropagation(); });
+  dialog.showModal();
+}
+
+// A link from a mail (new password, email address) opens its panel before this box: it comes in front of the box, or
+// it could not be used.
+function takeMailedLink(dialog) {
+  const panel = document.querySelector('[aria-labelledby="email-link-title"]');
+  if (!panel || dialog.contains(panel)) return;
+  dialog.append(panel);
+  panel.querySelector('input, button')?.focus({ preventScroll: true });
+}
+
+// Signed out without their own Sign Out: the screen says so for as long as it shows, with the form open.
+function sayOnScreen() {
+  const overlay = document.getElementById('app-restricted-overlay');
+  const line = sayWhy(overlay, SIGNED_OUT);
+  const reveal = overlay.querySelector('[data-private-access-reveal]');
+  if (!reveal.hidden) reveal.click();
+  return { close: () => { line.hidden = true; } };
+}
+function sayWhy(overlay, { title, text }) {
+  const line = overlay.querySelector('#signed-out-line');
+  overlay.querySelector('#signed-out-title').textContent = title;
+  overlay.querySelector('#signed-out-text').textContent = text;
+  line.hidden = false;
+  return line;
 }
 
 /** The challenge id that the widget frame which opened this popup hands over (see
@@ -183,12 +240,8 @@ function challengeFromOpener(opener, hint) {
   });
 }
 
-/** The embedded widget's sign-in popup: takes the challenge from the widget frame that opened it,
- * explains the request and authorizes it on consent. */
-async function authorizeEmbed(me) {
-  stylesheet();
-  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/web/embed/embed-base.css' }));
-  document.body.classList.add('app-restricted');
+/** The card that asks whether a website's chat may use this account, not yet on the page. */
+export function embedConnectCard() {
   const card = document.createElement('section');
   card.className = 'wa-embed-connect';
   const title = Object.assign(document.createElement('h1'), { textContent: 'Connect website chat' });
@@ -202,6 +255,19 @@ async function authorizeEmbed(me) {
   const overlay = document.createElement('div');
   overlay.id = 'app-restricted-overlay';
   overlay.append(card);
+  const says = (origin, agent, person) => `${origin} wants to use ${agent} as ${person}. `
+    + 'You chat there with your own access. The website’s own code can send suggestions the agent’s owner prepared as your message, '
+    + 'but it can’t write other messages or approve anything for you.';
+  return { overlay, detail, status, connect, says };
+}
+
+/** The embedded widget's sign-in popup: takes the challenge from the widget frame that opened it,
+ * explains the request and authorizes it on consent. */
+async function authorizeEmbed(me) {
+  stylesheet();
+  document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href: '/web/embed/embed-base.css' }));
+  document.body.classList.add('app-restricted');
+  const { overlay, detail, status, connect, says } = embedConnectCard();
   document.body.append(overlay);
   const opener = window.opener;
   const hint = (shown) => {
@@ -214,9 +280,7 @@ async function authorizeEmbed(me) {
     let session = '';
     try {
       const info = await call('/embed/challenges/' + encodeURIComponent(challenge));
-      detail.textContent = `${info.origin} wants to use ${info.agent.name} as ${me.display_name || me.user || 'your account'}. `
-        + 'You chat there with your own access. The website’s own code can send suggestions the agent’s owner prepared as your message, '
-        + 'but it can’t write other messages or approve anything for you.';
+      detail.textContent = says(info.origin, info.agent.name, me.display_name || me.user || 'your account');
       // The chat they joined by a link made on this website, if they come from there.
       session = keptReturn({ user: me.user_id, agent: info.agent.id, origin: info.origin });
       connect.disabled = false;
@@ -273,6 +337,7 @@ export async function gate(linkedAgent) {
       return false;
     }
     await showSignIn({ agent: await addressedAgent(linkedAgent) });
+    if (signedOutByForce()) watchSignIn(null, { show: sayOnScreen });
     return true;
   }
   // The Connect popup: the challenge itself comes from the widget frame that opened it.

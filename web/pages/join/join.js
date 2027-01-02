@@ -42,15 +42,16 @@ export function validName(value) {
 /**
  * Draws the page for `token`; `onDrawn` runs once it shows something. Resolves with `{joined}`: the
  * chat, `{id, agent_id}`, or null when the person goes to the app without joining. After a join the
- * page stays over the app until `finish()`, which the shell calls once the chat is drawn.
+ * page stays over the app until `finish()`, which the shell calls once the chat is drawn. The Components
+ * page draws it `into` a sample and answers what it asks with `request`.
  */
-export async function showJoin(token, { onDrawn = () => {} } = {}) {
+export async function showJoin(token, { onDrawn = () => {}, into = document.body, request = api } = {}) {
   await styles();
   const page = node('main', 'join-page');
   const card = node('div', 'join-card');
   page.append(card);
-  document.body.append(page);
-  const app = document.querySelector('.app');
+  into.append(page);
+  const app = into === document.body && document.querySelector('.app');
   if (app) app.inert = true;
   const finish = () => { if (app) app.inert = false; page.remove(); };
 
@@ -172,7 +173,7 @@ export async function showJoin(token, { onDrawn = () => {} } = {}) {
       card.replaceChildren(node('p', 'join-text', 'Opening the invitation…'));
       if (!token) { dead(); return; }
       try {
-        const link = await api('/chat-invitations/preview', 'POST', { token });
+        const link = await request('/chat-invitations/preview', 'POST', { token });
         if (link.already_in) await redeem();
         else draw(link);
       } catch (error) {

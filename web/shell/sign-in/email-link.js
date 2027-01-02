@@ -40,7 +40,8 @@ function panel(titleText) {
   text.setAttribute('role', 'status');
   card.append(title);
   shade.append(card);
-  document.body.append(shade);
+  // Over the sign-in box that covers the app (sign-in.js, `over`), only what is inside it can be used.
+  (document.querySelector('dialog#app-restricted-overlay[data-over]') || document.body).append(shade);
   const close = button('Continue');
   close.onclick = () => shade.remove();
   return {card, text, close};
@@ -102,7 +103,8 @@ function verify(token) {
     .catch(() => { text.textContent = 'The app could not be reached. Open the link again in a moment.'; });
 }
 
-function reset(token) {
+/** The new-password panel; `methods` looks up what the link guards (the Components page gives its own). */
+export function reset(token, methods = resetChoices) {
   const {card, text, close} = panel('Choose a new password');
   if (!token) { text.textContent = REFUSED; card.append(text, close); close.focus(); return; }
   const label = el('label', 'New password (at least 8 characters)');
@@ -140,7 +142,7 @@ function reset(token) {
   input.focus();
   const load = () => {
     text.textContent = 'Loading the sign-in methods on this account…';
-    resetChoices(token, card, label).then(choices => {
+    methods(token, card, label).then(choices => {
       chosen = choices;
       save.disabled = false;
       text.textContent = '';

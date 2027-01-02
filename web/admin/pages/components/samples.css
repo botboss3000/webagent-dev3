@@ -104,6 +104,20 @@
   }
 }
 
+/* A whole screen in a card: what covers the window in the app covers this box here. */
+.g-screen {
+  height: 640px;
+  overflow: hidden;
+  contain: strict;
+  border: var(--border-width) solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-0);
+}
+
+.g-screen.is-tall {
+  height: 780px;
+}
+
 .g-connect-starts {
   flex-wrap: wrap;
   margin: 12px 0;

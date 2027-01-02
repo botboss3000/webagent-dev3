@@ -322,6 +322,7 @@ export function start(mount) {
     }, 60000);
   }
   window.addEventListener('v3-identity-changed', () => { void syncIdentity(); });
+  window.addEventListener('v3-csrf-changed', (event) => { if (me) me.csrf_token = event.detail.token; });
   document.addEventListener('visibilitychange', () => {
     if (document.hidden || !timer) return;
     load().catch(() => {});

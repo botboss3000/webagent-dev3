@@ -178,6 +178,34 @@ body.app-restricted #chat-toggle-btn{ display: none !important; }
   outline-offset: 2px;
 }
 
+/* Why somebody is here again (sign-in-again.js). */
+#signed-out-line { margin: 0 0 20px; line-height: 1.5; color: var(--fg-2); }
+#signed-out-line strong { font-size: 18px; color: var(--fg-1); }
+#signed-out-line p { margin: 4px 0 0; }
+
+/* In front of the app (sign-in.js, `over`): the page shows dimly and blurred around the card and can't be
+   pressed; where the browser can't blur, it doesn't show. */
+dialog#app-restricted-overlay {
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  margin: 0;
+  box-sizing: border-box;
+  border: 0;
+  color: inherit;
+  background: rgb(0 0 0 / 0.6);
+  backdrop-filter: blur(14px);
+  scrollbar-gutter: auto;
+}
+@supports not (backdrop-filter: blur(1px)) {
+  dialog#app-restricted-overlay { background: var(--bg-0); }
+}
+dialog#app-restricted-overlay .private-access-glow { display: none; }
+dialog#app-restricted-overlay::backdrop { background: none; }
+dialog#app-restricted-overlay .private-access-page { min-height: 0; margin: auto; }
+dialog#app-restricted-overlay .private-access-card { background: var(--bg-1); padding-block: 28px; }
+
 /* Hidden must override the flex layouts of the reveal button and form host. */
 .private-access-approval[hidden],
 .private-access-sign-in[hidden],
@@ -189,7 +217,7 @@ body.app-restricted #chat-toggle-btn{ display: none !important; }
 .private-access-sign-in form {display:flex;flex-direction:column;gap:10px;width:100%;margin:0;}
 .private-access-sign-in input {width:100%;padding:8px 10px;background:var(--bg-0);border:var(--border-width) solid var(--border);border-radius:6px;color:var(--fg-1);font:13px var(--font-sans);box-sizing:border-box;}
 .private-access-sign-in button {width:100%;padding:8px;border:0;border-radius:6px;background:var(--brand);color:var(--bg-0);font:650 14px var(--font-sans);cursor:pointer;}
-.private-access-sign-in #register-toggle, .private-access-sign-in #forgot-password {background:transparent;color:var(--accent);font-size:12px;-webkit-tap-highlight-color:transparent;}
+.private-access-sign-in #register-toggle, .private-access-sign-in #forgot-password, .private-access-sign-in #another-account {background:transparent;color:var(--accent);font-size:12px;-webkit-tap-highlight-color:transparent;}
 /* Passkey sign-in: a secondary button above the fields, shown only where the browser has passkeys. */
 .private-access-sign-in #passkey-login {min-height:44px;background:transparent;color:var(--fg-1);border:var(--border-width) solid var(--border);-webkit-tap-highlight-color:transparent;}
 .private-access-sign-in #passkey-login:active {border-color:var(--accent);}

@@ -99,11 +99,24 @@ export async function openChatSignIn(surface, { agentId, register = false, say =
   // Signed in, but not with the accounts this agent has: the form, which says what it ends.
   const elsewhere = me?.other_accounts ? { name: me.display_name || me.user, guest: me.role === 'guest' } : null;
   if (me && me.role !== 'guest' && !elsewhere) {
+    // In a frame (the extension's side panel) the browser may keep this page's storage apart from the app's, so the app
+    // could not be told that this was the person's own Sign Out (shell/sign-in-again.js).
+    if (window.parent !== window) {
+      showCard(surface, {
+        title: `Signed in as ${me.display_name || me.user}`,
+        message: 'To use another account, sign out in the app first. This signs you out here too.',
+        actions: [{ label: 'Open the app', kind: 'approve', run: async () => { window.open('/app#/account', '_blank', 'noopener'); } }],
+      });
+      return;
+    }
     showCard(surface, {
       title: `Signed in as ${me.display_name || me.user}`,
       message: 'To use another account, sign out first. This signs you out of the whole app in this browser.',
       actions: [{ label: 'Sign out', kind: 'approve', keep: true, run: async () => {
         // The shell clears saved conversations and reloads, as after Sign Out in the sidebar.
+        // Their own Sign Out, so no tab says they were signed out; a chat outside the shell has no one else to record it.
+        try { (await import('../../shell/sign-in-again.js')).forgetSignIn(); } catch { /* signing out goes on */ }
+        window.dispatchEvent(new Event('v3-signing-out'));
         try { await api('/auth/logout', 'POST', {}); } finally { window.dispatchEvent(new Event('v3-account-signed-out')); }
         // A chat outside the shell (the extension's side panel, a handed-over chat) has nobody to do that.
         setTimeout(() => window.location.reload(), 3000);

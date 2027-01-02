@@ -273,6 +273,8 @@ export function mountAccount(mount) {
   }
 
   const redraw = () => void refresh().catch(() => {});
+  const newToken = (event) => { csrf = event.detail.token; };
   window.addEventListener('v3-identity-changed', redraw);
-  return { refresh, dispose() { generation += 1; close(); window.removeEventListener('v3-identity-changed', redraw); }, home: close };
+  window.addEventListener('v3-csrf-changed', newToken);
+  return { refresh, dispose() { generation += 1; close(); window.removeEventListener('v3-csrf-changed', newToken); window.removeEventListener('v3-identity-changed', redraw); }, home: close };
 }

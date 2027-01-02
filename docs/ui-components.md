@@ -18,7 +18,8 @@ from the app's tokens (`web/shell/tokens.css`) and takes only the open chat's co
   second page for tests.
 - **Live examples:** `samples.js` draws the shared components, `chat-parts.js` every button, field and message
   of the chat with the chat's own code in a made-up chat, `chat-panels.js` its question and approval cards, and
-  `notifications-demo.js` each kind of notification as a pop-up and on a device.
+  `notifications-demo.js` each kind of notification as a pop-up and on a device, and `sign-in-demo.js` every screen that asks
+  a person to sign in or keeps them out. A new sign-in screen gets its example there.
   Choices over an example switch between its looks. A chat part also has the Chat designer's own list of
   settings under it (`part-options.js`), so a setting added there appears here by itself; nothing is saved.
   An example must change nothing outside its card: code that looks for a chat on the whole page must leave

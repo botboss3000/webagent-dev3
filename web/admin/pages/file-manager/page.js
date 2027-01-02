@@ -6,6 +6,9 @@ import { startView, resetExplorerForRemount } from './files-page.js';
 
 export const meta = { title: 'File Manager', legacyIds: ['tab-app', 'app-files-page'], fullBleed: true };
 
+// Signed in again in this page (shell/sign-in-again.js).
+window.addEventListener('v3-csrf-changed', (event) => { window.__v3FilesCsrf = event.detail.token; });
+
 export async function start(mount) {
   const me = await fetch('/api/v3/auth/me', { credentials: 'same-origin', cache: 'no-store' }).then((r) => r.json());
   const probe = await fetch('/api/v3/file-manager', {

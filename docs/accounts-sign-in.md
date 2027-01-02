@@ -1,7 +1,7 @@
 ---
 status: living
-summary: Signing in, guests, mailed links and mail when an agent has accounts of its own - which group of accounts a request is about, what a cookie or link carries, what moving between groups ends
-covers: crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/group_accounts.rs, crates/modules/access/app/src/sign_in_group.rs, web/chat/core/sign-in-panel.js
+summary: Signing in, guests, mailed links and mail when an agent has accounts of its own - which group of accounts a request is about, what a cookie or link carries, what moving between groups ends, and the box over the app for somebody whose sign-in ended by itself
+covers: crates/modules/accounts/src/groups.rs, crates/modules/accounts/host/src/group_accounts.rs, crates/modules/access/app/src/sign_in_group.rs, web/chat/core/sign-in-panel.js, web/shell/sign-in-again.js
 ---
 
 # Signing in with more than one group of accounts
@@ -43,6 +43,33 @@ cannot be opened; once it can, the sign-in would count again for somebody who co
 `GET /auth/me?agent=ID` answers `other_accounts: true` when the agent has other accounts than this sign-in. Signing up
 turns a guest into an account only within one group. A person of a client's group starts in the chat of the agent they signed
 in at (`home_agent` in `/auth/me`).
+
+## When a sign-in ends by itself
+
+Somebody whose account sign-in ended without their own Sign Out (it ran out, was ended from another browser, the password changed, the
+account was suspended, or a release ended all sign-ins) gets "You were signed out" in the middle of every open page of the app
+(`web/shell/sign-in-again.js`): the sign-in form over the whole page. It can't be closed and has no time limit, and comes back after a
+reload until an account is signed in here, also where visitors may use the app. It does not say which of these it was: the server answers
+all of them alike.
+
+- **What counts.** Any 401 of a page makes it ask `/auth/me`; only a 401 there, or a guest in the account's place, shows the box.
+  A restart, a lost connection, a 403 or a wrong password does not. An open page notices within about a minute, sooner when it is used.
+- **What the browser keeps.** One entry, `app.account-sign-in` in its local storage: when the sign-in began and, for an account of an
+  agent's own, that agent's id. It is removed just before the person's own Sign Out, so signed out with the entry still there means the
+  sign-in ended by itself. Guests and first-time visitors have none.
+- **Signing in.** The page stays underneath, out of reach. The same person goes on where they were: the page is not loaded again, so
+  what they typed stays. When it is somebody else, every open page of the first person starts afresh and the saved conversations and
+  unsent messages in this browser go. Until then such a page gets no request token of the other person, so it can't save anything as
+  them. A page that was loaded as a visitor's only loads again: it can't tell who was signed in before, so what was saved stays, under
+  the first person's own account and chat ids, and the app shows it to nobody else. Other tabs follow by themselves.
+- **Nobody is kept out.** For an account of an agent's own the box signs in at that agent, and "Use another account" goes on to the app's
+  own accounts, also when the agent is gone. A link from a mail (new password, email address) opens in front of the box.
+- With restricted registration a reload shows the full sign-in screen, which then says the same.
+
+The website chat, the join page and handed-over chats keep their own sign-in messages. In the Connect popup somebody signed out by force
+sees the same box, or the same words on the sign-in screen, and goes on to Connect after signing in. The extension's side panel sends a
+person who wants another account to the app to sign out. Somebody who was signed out
+by force and joins a chat as a guest is still asked to sign in once the app opens.
 
 ## Limits
 

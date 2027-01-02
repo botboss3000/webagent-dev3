@@ -7,6 +7,7 @@ import { icon } from '../components/icon/icon.js';
 import { api } from './api.js';
 import { motion } from '../components/motion/motion.js';
 import { createAccountSignIn } from '../components/account-sign-in/account-sign-in.js';
+import { signedOutByForce } from './sign-in-again.js';
 
 const THEMES = [
   { value: 'light', label: 'Light', iconName: 'sun' },
@@ -131,8 +132,8 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
     // The website widget's /signup opens this page as its popup (embed/embed-app.js).
     const signIn = createAccountSignIn({ register: new URLSearchParams(window.location.search).get('embed_auth') === 'signup' });
     items.append(signIn.element);
-    // Why this browser was signed out, kept across the reload that followed.
-    try {
+    // Why this browser was signed out, kept across the reload that followed. The box over the app says it when there is one.
+    if (!signedOutByForce()) try {
       const reason = sessionStorage.getItem('v3-signed-out-message') || '';
       sessionStorage.removeItem('v3-signed-out-message');
       signIn.say(reason);
@@ -238,6 +239,7 @@ export function mountAccountPanel(host, trigger, { me, getTheme, setTheme, befor
   });
   signOut.addEventListener('click', async () => {
     signOut.disabled = true;
+    window.dispatchEvent(new Event('v3-signing-out'));
     try {
       await api('/auth/logout', 'POST', {});
     } finally {

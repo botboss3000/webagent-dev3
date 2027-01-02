@@ -1,5 +1,6 @@
 // Composer drafts are browser-local, one per session, keyed by session ID.
-// shortcut: drafts never expire and survive logout in the app; a website that signs somebody out removes them (forgetDrafts).
+// shortcut: drafts never expire and survive logout in the app; a website that signs somebody out removes them (forgetDrafts),
+// and so does the app when somebody else signs in on an open page (shell/sign-in-again.js).
 const PREFIX='v3.chat.draft.';
 const key=id=>PREFIX+id;
 /** Reads a session's saved draft; missing or blocked storage reads as empty. */
