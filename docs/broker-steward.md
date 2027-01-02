@@ -45,7 +45,7 @@ modules it already lists. Writing the log never fails the operation that logged 
 | `claim_requested`, `claim_granted`, `claim_waited` (each holder's task, session and scopes), `claim_released` | The scheduler's wrapper around the claim store |
 | `note_posted`, `note_cleared` | `BoardClient` in the scheduler (every note the broker posts or removes) |
 | `wait_cycle` | Housekeeping, when a queued task's wait cycle appears or changes |
-| `maintenance_drain`, `maintenance_resume`, `broker_restart` | The broker |
+| `maintenance_drain`, `maintenance_resume`, `broker_restart`, `install_turn` (the releases that get a turn before the next broker install) | The broker |
 | `install_requested`, `install_refused` (every holder, no truncation), `install_merged`, `install_done` | `lifecycle.py`, through the spool |
 | `timer_heartbeat` | `docker_retention.py` (docker-disk-guard, every 15 min) and `artifact_prune.py`, through the spool |
 | `approval_opened`, `approval_decided` (who, how long), `turn_needs_input`, `provider_error_stop` | The app, through the `steward_event` request |

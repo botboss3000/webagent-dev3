@@ -1288,6 +1288,8 @@ PARK_WATCH_SECONDS = 15
 INSTALL_WATCH_SECONDS = 60
 # A running check younger than this makes way for a waiting broker install (Broker._install_frees_checks).
 INSTALL_FRESH_CHECK_SECONDS = 300
+# The releases' turn between two broker installs (Broker._install_turn), kept here so the restart of an install keeps it.
+INSTALL_TURN = "coordination/install-turn.json"
 # Reminders to the owner of a live, uncommitted broker install, at these ages (seconds; the first is the release grace).
 INSTALL_REMINDER_AGES = ("grace", 900)
 # One timer per broker for holds that end by a clock (_wake_queue_at).
@@ -10826,6 +10828,69 @@ class Broker:
                         "live and uncommitted (its bytes are untested until it commits)"
                         %(time.strftime("%H:%M:%S",time.localtime(at+grace)),owner))
         return None
+    def _install_turn(self,owners):
+        """The open turn of the releases that waited while a broker install went live and released (#530; README "One turn between
+        installs"), else None. Every queue pass and every install's question brings it up to date, under the broker lock.
+        INSTALL_TURN keeps {"owners": [task, ...]} while installs are live and uncommitted and, once the last of them is gone,
+        {"turn": {"after", "opened_at", "until", "releases"}} for the releases queued at that moment. owners: _install_owner_times()."""
+        path=self.state/INSTALL_TURN;kept=self.__dict__.get("_install_turn_kept")
+        if kept is None:
+            try:kept=json.loads(path.read_text())if path.is_file()and not path.is_symlink()else{}
+            except (OSError,ValueError):kept={}
+            turn=kept.get("turn")if isinstance(kept,dict)else None
+            if not isinstance(kept,dict)or turn is not None and not(isinstance(turn,dict)and isinstance(turn.get("until"),(int,float))
+                    and isinstance(turn.get("releases"),list)and isinstance(turn.get("after"),list)):kept={}
+        now=time.time();state=kept;limit=float(CONFIG.get("scheduler",{}).get("install_turn_seconds",600))
+        if owners:state={"owners":[task for task,_at in owners]}
+        elif kept.get("owners"):
+            waiting=[j["job_id"]for j in self._queued_releases()]
+            state={"turn":{"after":kept["owners"],"opened_at":now,"releases":waiting,
+                           "until":now+limit}}if waiting else{}
+        elif kept.get("turn")and not now<kept["turn"]["until"]<=now+limit:state={}  # over, or the clock went back
+        if state!=kept:
+            try:scheduler_module.Scheduler.write_record(path,state)
+            except OSError as error:broker_log("the releases' turn was not saved: "+type(error).__name__)  # it still holds in memory
+            if state.get("turn"):self.log_event("install_turn",detail={"after":state["turn"]["after"],"releases":state["turn"]["releases"][:40],"until":state["turn"]["until"]})
+        self._install_turn_kept=state
+        return state.get("turn")
+    def _install_turn_note(self,owners):
+        """_install_turn for a queue pass, which no fault in it may stop."""
+        try:self._install_turn(owners)
+        except Exception as error:broker_log("the releases' turn was not updated: "+type(error).__name__+": "+str(error)[:200])  # noqa: BLE001
+    def _queued_releases(self):
+        """Queued releases in queue order."""
+        return sorted((j for j in self.jobs.values()if j.get("isolated")and j.get("status")=="queued"and j.get("operation")in RELEASE_OPERATIONS),
+                      key=lambda j:self._start_order(j,()))
+    def _install_turn_wait(self,task):
+        """Why this task's broker install must not hold the queue yet, as {"reason", "until"}, else None (#530). lifecycle.trial asks
+        before anything holds or drains. Until 2027-01-01 the next install's hold was there before the last one's release had
+        ended, so four installs in a row kept eight releases waiting for 50 minutes. It waits for the release of another
+        task's live install (running, or ordered within the release grace), then while a release of the open turn can start.
+        One that waits for its audit, its base task, a pause or a running release does not keep an install waiting."""
+        owners=self._install_owner_times();turn=self._install_turn(owners);now=time.time()
+        if any(owner==task for owner,_at in owners):return None  # its own install again: nothing else may go live before it
+        grace=float(CONFIG.get("scheduler",{}).get("install_release_grace_seconds",300))
+        clock=lambda at:time.strftime("%H:%M:%S",time.localtime(at))
+        for owner,at in owners:
+            states={j["status"]for j in self.jobs.values()if j.get("task_id")==owner and j.get("operation")in RELEASE_OPERATIONS and j.get("status")in("queued","running")}
+            ordered=states or any(isinstance(v,dict)and v.get("task_id")==owner and(v.get("install_release")or{}).get("state")in("pending","submitting")
+                                  for v in self.work.values())
+            if "running"in states or ordered and now<at+grace:
+                until=None if "running"in states else at+grace
+                return {"until":until,"reason":"for the release of task %s, whose broker install is live and uncommitted (%s); the releases that "
+                        "already wait then get one turn before this install"%(owner,"until it ends"if until is None else"until "+clock(until)+" unless it starts")}
+        # Nothing can start now whatever the turn says: a hold, a drain or an uncertain release keeps them all.
+        if not turn or now>=turn["until"]or self._maintenance().get("drained")or self._install_hold()is not None or self._queue_hold():return None
+        # A job just started is in active_jobs while still "queued"; one that just ended is there for a moment after its end.
+        active=[j for key in self.active_jobs if(j:=self.jobs.get(key))and j.get("status")in("queued","running")];reserved=set();due=[]
+        for job in self._queued_releases():
+            if(job["job_id"]in self.active_jobs or self._queue_pause(job.get("task_id"))or self._stack_waiting(job)or self._audit_queue_wait(job)
+                    or(job.get("build_clash")or{}).get("build")in self.active_jobs):continue
+            if self.scheduler.queue_eligible(job,active,reserved)and job["job_id"]in turn["releases"]:due.append(job)
+        if not due:return None
+        return {"until":turn["until"],"reason":"until %s at the latest for the releases that already waited while the install of task %s went live: "
+                "they get one turn first (%s%s)"%(clock(turn["until"]),", ".join(map(str,turn["after"])),
+                ", ".join("%s of task %s"%(j["job_id"][:8],j.get("task_id"))for j in due[:4])," and %d more"%(len(due)-4)if len(due)>4 else"")}
     def _wake_queue_at(self,deadline):
         """Re-run the queue once at deadline + 1 s, for a hold that ends by a clock. One timer per broker: an earlier
         deadline replaces a later one, and the wake schedules the next itself while anything is still held."""
@@ -11932,7 +11997,7 @@ class Broker:
         # An uncertain release holds only work with effects (releases, deploys); checks keep starting.
         held=bool(self._show_queue_hold())
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:
-            owners=self._install_owner_times();full="waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"]
+            owners=self._install_owner_times();self._install_turn_note(owners);full="waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"]
             self._check_group_sweep()
             for job in self.jobs.values():
                 if job["status"]!="queued" or job["job_id"] in self.active_jobs or held or self._check_group_of(job):continue
@@ -11952,6 +12017,7 @@ class Broker:
         chain=self._install_owner()
         first=set(chain)
         owners=self._install_owner_times()
+        self._install_turn_note(owners)  # before anything starts: the turn belongs to the releases queued now
         pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
         # An install commits after the installs below it in the chain: while a lower one's release is queued or running, wait.
         releasing={j.get("task_id") for j in self.jobs.values() if j.get("operation")=="host_service_deploy" and j.get("status") in ("queued","running")}
@@ -23830,6 +23896,8 @@ class Broker:
                     if not state["drained"] and not state.get("held"):
                         self._start_next()
                 shown=self._maintenance()
+                # A broker install asks with its task before it holds the queue (lifecycle.turn_wait).
+                if args["action"]=="status"and args.get("task_id")and(wait:=self._install_turn_wait(args["task_id"])):shown["install_turn"]=wait
                 if shown.get("pause")and time.time()>=shown["pause"]["until"]:shown.pop("pause")
                 return {**shown,"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}

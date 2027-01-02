@@ -777,6 +777,28 @@ def audit_exit(view):
     return None
 
 
+def ask_patiently(name, arguments, request=call, pause=time.sleep):
+    """A broker install's question: (reply, None), (None, "unreachable") for a broker that is down or (None, "busy")."""
+    for attempt in range(12):  # a restarting broker refuses connections for a while; one that is down keeps doing so
+        try:
+            return request(name, arguments), None
+        except (ConnectionRefusedError, FileNotFoundError):
+            pause(5)
+        except (BrokerUnresponsive, BrokerRestarting, TimeoutError):
+            return None, "busy"
+    return None, "unreachable"
+
+
+def install_turn_command(task, request=call, pause=time.sleep):
+    """`maintenance status --install-turn` (lifecycle.turn_wait): whether releases go before this task's install (#530)."""
+    reply, problem = ask_patiently("build_service_maintenance", {"action": "status", "task_id": task}, request, pause)
+    wait = (reply or {}).get("install_turn")
+    if problem == "busy":
+        wait = {"until": None, "reason": "the broker is too busy to say whether releases go first; it is asked again"}
+    print(json.dumps({"install_turn": wait}, sort_keys=True))
+    return 0
+
+
 def audit_command(args, request=call, pause=time.sleep, clock=time.time):
     """Record requests, evidence or the user's answer on an operator task's audit, then print where it stands.
     With --wait a broker that does not answer means undecided (2), never 1, which says the audit refused the release."""
@@ -785,16 +807,10 @@ def audit_command(args, request=call, pause=time.sleep, clock=time.time):
         print(json.dumps(request("v3_build_audit", {"action": "report_view", "since": since}), indent=1, sort_keys=True))
         return 0
     if getattr(args, "install_gate", False):
-        for attempt in range(12):  # a restarting broker refuses connections for a while; one that is down keeps doing so
-            try:
-                gate = request("v3_build_audit", {"action": "install_gate", "task_id": args.task_id})
-                break
-            except (ConnectionRefusedError, FileNotFoundError):
-                gate = {"decision": "unreachable"}
-                pause(5)
-            except (BrokerUnresponsive, BrokerRestarting, TimeoutError):
-                gate = {"decision": "hold", "reason": "the broker is too busy to answer; it is asked again"}
-                break
+        gate, problem = ask_patiently("v3_build_audit", {"action": "install_gate", "task_id": args.task_id}, request, pause)
+        if problem:
+            gate = ({"decision": "unreachable"} if problem == "unreachable" else
+                    {"decision": "hold", "reason": "the broker is too busy to answer; it is asked again"})
         print(json.dumps(gate, sort_keys=True))
         return 0
     if getattr(args, "outside", None):
@@ -1259,6 +1275,7 @@ def main():
     maintenance=commands.add_parser("maintenance")
     maintenance.add_argument("action",choices=("status","drain","resume","hold","pause","unpause","stacks","memory"),help="pause: nothing new starts for --minutes, installs included in between, then the queue goes on by itself; unpause ends it early; stacks: write every broker thread's stack to coordination/diagnostics (operator); memory: what the broker holds in memory, by name and type (operator)")
     maintenance.add_argument("--task-id")
+    maintenance.add_argument("--install-turn",action="store_true",help="status: print only whether waiting releases go before the broker install of --task-id")
     maintenance.add_argument("--minutes",type=int,help="pause: how long, 1-1440 (default: the live setting queue_pause_minutes)")
     maintenance.add_argument("--allow-task",action="append",help="pause: a task whose jobs may still start (repeatable)")
     succ=commands.add_parser("successor",help="hand an open task's draft and claims to a fresh empty replacement task (same chat, no unresolved job)")
@@ -1462,6 +1479,9 @@ def main():
         if not 1<=args.timeout<=7200:raise SystemExit("--timeout must be 1 to 7200 seconds")
         print(json.dumps(call("build_service_sidekick",{"action":args.action,**({"reason":args.reason}if args.reason else{}),**({"task":args.task}if args.task else{})}),sort_keys=True))
         return sidekick_wait(args.timeout)if args.wait else 0
+    if args.command=="maintenance" and args.install_turn:
+        if args.action!="status" or not args.task_id:raise ValueError("--install-turn goes with status and --task-id")
+        return install_turn_command(args.task_id)
     if args.command=="maintenance":
         print(json.dumps(call("build_service_maintenance",{"action":args.action,**({"task_id":args.task_id} if args.task_id else {}),
             **({"minutes":args.minutes}if args.minutes is not None else{}),**({"allow_tasks":args.allow_task}if args.allow_task else{})}),sort_keys=True));return 0

@@ -1200,15 +1200,34 @@ def staged_installer(source,copy):
   installer=module(name,installation_entry(folder))
   if "staged" in inspect.signature(installer.install).parameters:return installer
  raise RuntimeError("Neither the running installer nor the staged copy's can install a staged copy; nothing installed")
+def broker_cli(value,config_path,*words):
+ """One question to the running broker through its own CLI, asked as the operator; raises subprocess.TimeoutExpired after 300 s."""
+ owner=pwd.getpwuid(Path(value["checkout_root"]).stat().st_uid).pw_name
+ return subprocess.run(["runuser","-u",owner,"--","env","WEBAGENT_BUILD_CONFIG="+str(config_path),"python3","-B",
+                        str(Path(value["service_dir"])/"buildctl.py"),*words],capture_output=True,text=True,timeout=300)
+def turn_wait(value,config_path,task):
+ """Why this install must let releases go first, else None (#530; host.Broker._install_turn_wait). Asked at the end of the
+ trial, before the host helper holds anything. A broker that is down, or older than the question, lets the install go on:
+ it may be the repair. A busy one is asked again."""
+ if not task:return None
+ try:result=broker_cli(value,config_path,"maintenance","status","--task-id",task,"--install-turn")
+ except subprocess.TimeoutExpired:return "the broker is too busy to say whether releases go first; it is asked again"
+ except (OSError,KeyError):return None
+ try:wait=json.loads(result.stdout).get("install_turn") if result.returncode==0 else None
+ except (ValueError,AttributeError):wait=None
+ return str(wait["reason"])[:800] if isinstance(wait,dict) and wait.get("reason") else None
+def front_renew(state_root,tree,now):
+ """The front tree keeps its place while it waits for the releases' turn: its front time (install_turn) starts again."""
+ path=Path(state_root)/INSTALL_QUEUE
+ try:line=json.loads(path.read_text()) if path.is_file() else []
+ except (OSError,ValueError):return
+ if line and isinstance(line[0],dict) and line[0].get("tree")==tree:line[0]["front_since"]=now;write_install_queue(path,line)
 def audit_gate(value,config_path,task):
  """The running broker's pre-build audit gate for a task's install, asked through its CLI as the operator. Only a broker
  that is down (audit --install-gate says unreachable) lets it go on unjudged, or no install could repair that broker: a
  slow one is asked again, and an answered error refuses the install."""
  if not task:return {"decision":"hold","reason":"the broker's task list does not name this tree's task"}
- owner=pwd.getpwuid(Path(value["checkout_root"]).stat().st_uid).pw_name
- try:
-  result=subprocess.run(["runuser","-u",owner,"--","env","WEBAGENT_BUILD_CONFIG="+str(config_path),"python3","-B",
-                         str(Path(value["service_dir"])/"buildctl.py"),"audit",task,"--install-gate"],capture_output=True,text=True,timeout=300)
+ try:result=broker_cli(value,config_path,"audit",task,"--install-gate")
  except subprocess.TimeoutExpired:return {"decision":"hold","reason":"the broker is too busy to answer; it is asked again"}
  if result.returncode:return {"decision":"revise","reason":"the build audit could not start: "+(result.stderr or result.stdout).strip()[-600:]}
  try:gate=json.loads(result.stdout);decision=gate["decision"]
@@ -1223,8 +1242,8 @@ def trial(args):
  """`lifecycle.py trial --install-tree HASH` (root; the host helper runs it before draining for broker_install):
  check the install queue and the holders first, then try the broker code an install of that tree would run (stacked
  over open holders as the install would) while the running broker keeps serving. Returns {"waiting": ...} when the
- install must wait: another task is ahead in the install queue, or an open task's uncommitted install changes the same
- lines (the tree joins the queue behind it); the helper keeps the request and tries again."""
+ install must wait: another task is ahead in the install queue, an open task's uncommitted install changes the same
+ lines (the tree joins the queue behind it), or waiting releases get their turn first (turn_wait); the helper keeps the request and tries again."""
  if os.geteuid()!=0:raise PermissionError("The install trial starts as root")
  if not args.install_tree or not re.fullmatch(r"[0-9a-f]{64}",args.install_tree):raise ValueError("Exact reviewed tree hash required")
  value=cfg.load(args.config);tree_dir=Path(value["state_root"])/"coordination/trees"/args.install_tree
@@ -1286,7 +1305,12 @@ def trial(args):
    steward_spool(value["state_root"],"install_trial_failed",{"tree":tree_dir.name,"task":task,"error":str(error)[-300:]})
    board_note(value,task,"Automatic: your broker install was refused before going live: "+str(error)[-700:]+". Nothing changed for other sessions.")
    raise
-  return {**staged_trial(value,tree_dir,staged,lambda:ensure_trial(value,code,tree_dir,settings,args.config)),"config_dry_run":dry,"front_check":front,"audit":str(gate.get("reason"))[:300]}
+  result={**staged_trial(value,tree_dir,staged,lambda:ensure_trial(value,code,tree_dir,settings,args.config)),"config_dry_run":dry,"front_check":front,"audit":str(gate.get("reason"))[:300]}
+  # Last, right before the helper holds the queue: the checks above ran meanwhile, and their receipts are reused next time.
+  wait=turn_wait(value,args.config,task)
+  if wait:
+   front_renew(value["state_root"],args.install_tree,time.time());return {"waiting":wait}
+  return result
  except BaseException as error:
   give_up_turn(value,args.install_tree,error);raise
 ROLLBACK_REQUEST="coordination/broker-rollback.json"

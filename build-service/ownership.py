@@ -781,7 +781,7 @@ EVENT_KINDS={
     "install_requested","install_refused","install_merged","install_done",
     "note_posted","note_cleared","wait_cycle",
     "approval_opened","approval_decided","turn_needs_input","provider_error_stop",
-    "timer_heartbeat","maintenance_drain","maintenance_resume","broker_restart","steward_action","test_by_chance"}
+    "timer_heartbeat","maintenance_drain","maintenance_resume","broker_restart","steward_action","test_by_chance","install_turn"}
 # Kinds root-run scripts (the installer, cleanup timers) may leave in the spool folder for the broker to record.
 SPOOL_KINDS={"install_requested","install_refused","install_merged","install_done","timer_heartbeat"}
 SPOOL_NAME=re.compile(r"[0-9]{1,20}-[0-9a-f]{16}\.json")

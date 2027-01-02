@@ -253,6 +253,18 @@ the live checkout or containers by hand. All commands below run **on the server*
    `scheduler.install_release_grace_seconds` (300) after the install so its owner can finish (12-21: a page
    release queued during group C's install published first and failed group C's release). The install owner's
    release of any kind goes to the front of the queue.
+   One turn between installs (#530): before an install holds the queue, its trial asks the running broker whether releases go
+   first (`lifecycle.turn_wait`, `buildctl maintenance status --task-id TASK --install-turn`). The install then
+   waits, its request still approved and nothing held, and asks again every minute, while (1) the release of another task's live
+   install runs (one parked or paused for a decision does not count), or is ordered or queued within `install_release_grace_seconds`, or (2) a turn is open and one of its releases can
+   start now. A turn opens when the last live, uncommitted install is gone, for the releases queued at that moment, and ends after
+   `scheduler.install_turn_seconds` (600; 0 gives no turn). A release that waits for its audit, its base task, a pause or a running
+   release does not keep the install waiting, and one queued later does not extend the turn. Live installs and the open turn are
+   in `coordination/install-turn.json`, so the restart of an install keeps them; each turn is the event `install_turn`. The
+   install keeps its front place in the install queue meanwhile. An install whose owner does not release within the grace is
+   stacked over as before, and a broker that is down never holds up its repair. `install-broker` by hand does not ask. Case
+   (2027-01-01): each of four installs held the queue while the release of the one before still ran, so eight releases waited
+   50 minutes without one free moment.
    Holds that end by a clock wake the queue themselves (12-21: after group E's install a release waited 27 min,
    far past the grace, because only a request or a finished job ran the queue): the release grace and the
    install hold's lapse each set a timer for their end plus one second (`Broker._wake_queue_at`, one timer, the
