@@ -43,7 +43,7 @@ import {createAsk} from './designer-ask.js';
 import {matchRequest} from './designer-matcher.js';
 import {csrf} from '../../../shell/api.js';
 import {destroyCarousels, makeCarousel} from '../../../components/carousel/carousel.js';
-import {accepts, dropArrangement, isFixed, joinDetails, levelHas, lookOnly, move, OLD_DETAILS, ownArrangement, pickStyle, places, setDetails, setLevel, step, warehouse, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
+import {accepts, dropArrangement, isFixed, joinDetails, keepDetails, levelHas, lookOnly, move, OLD_DETAILS, ownArrangement, pickStyle, places, setDetails, setLevel, step, warehouse, whoHas, withArrange, withoutDetails, withWidgetLayout} from './arrangement.js';
 import {levelRefusal} from '../visitor-level.js';
 import {createWelcome} from './welcome.js';
 
@@ -595,7 +595,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     const template = templateChoices().find(item => item.id === templatePicker.value);
     if (!template) return;
     // A style brings its own layout; controls this agent arranged itself stay where they are.
-    draft = pickStyle(template.overlay, draft, chatTemplates.map(item => item.overlay));
+    draft = pickStyle(template.overlay, draft, chatTemplates.map(item => item.overlay), web?.inherited);
     startedFrom = template.id;
     memory.clear();
     changed();
@@ -1580,13 +1580,14 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     chips.setAttribute('role', 'radiogroup');
     chips.setAttribute('aria-label', 'Templates for ' + title);
     const templates = partTemplates(part, asPartSources(chatTemplates, looks), sub);
-    const current = templateOf(withWidgetLayout(draft), part, templates, sub);
+    const current = templateOf(withoutDetails(withWidgetLayout(draft)), part, templates, sub);
     const choices = [{id: 'default', label: 'App look', description: 'Build it from scratch: none of this agent’s own values for this part.'}, ...templates];
     for (const template of choices) {
       const {element: chip} = createChip({label: template.label, hint: template.description, picked: current === template.id, onPress: () => {
         const before = structuredClone(draft);
         if (template.id === 'default') clearPart(draft, part, sub); else applyTemplate(draft, part, template, sub);
         draft = withWidgetLayout(draft, before);
+        if (part === 'header') keepDetails(draft, before, web.inherited);
         memory.clear();
         changed();
       }});

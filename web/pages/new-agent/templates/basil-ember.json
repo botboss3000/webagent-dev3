@@ -529,9 +529,6 @@
               },
               "style": "flat"
             }
-          },
-          "agent-details": {
-            "avatar": false
           }
         },
         "divider": {
@@ -547,9 +544,7 @@
         },
         "rows": [
           {
-            "center": [
-              "agent-details"
-            ],
+            "center": [],
             "left": [],
             "right": [
               "session-title"
@@ -582,9 +577,7 @@
         },
         "rows": [
           {
-            "center": [
-              "agent-details"
-            ],
+            "center": [],
             "left": [
               "sidebar"
             ],
@@ -612,9 +605,7 @@
         },
         "rows": [
           {
-            "center": [
-              "agent-details"
-            ],
+            "center": [],
             "left": [
               "window-grip"
             ],

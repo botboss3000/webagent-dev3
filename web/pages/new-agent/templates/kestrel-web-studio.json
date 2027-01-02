@@ -558,9 +558,7 @@
         "rows": [
           {
             "center": [],
-            "left": [
-              "agent-details"
-            ],
+            "left": [],
             "right": [
               "session-title"
             ]
@@ -593,8 +591,7 @@
           {
             "center": [],
             "left": [
-              "sidebar",
-              "agent-details"
+              "sidebar"
             ],
             "right": [
               "session-title"
@@ -622,8 +619,7 @@
           {
             "center": [],
             "left": [
-              "window-grip",
-              "agent-details"
+              "window-grip"
             ],
             "right": [
               "session-button",

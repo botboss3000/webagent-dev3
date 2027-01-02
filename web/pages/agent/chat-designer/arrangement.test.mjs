@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {accepts, dropArrangement, joinDetails, keepArrangement, levelHas, lookOnly, move, pickStyle, places, removable, setDetails, setLevel, step, warehouse, withArrange, withWidgetLayout} from './arrangement.js';
+import {accepts, dropArrangement, joinDetails, keepArrangement, keepDetails, levelHas, lookOnly, move, pickStyle, places, removable, setDetails, setLevel, step, warehouse, withArrange, withoutDetails, withWidgetLayout} from './arrangement.js';
 import {draftEffective, draftPatch, getAt} from '../../../components/appearance/appearance-model.js';
 import {layOver} from '../../../components/appearance/appearance-model.js';
 
@@ -207,4 +207,45 @@ test('the one control takes the place of the two it holds, which are not offered
   assert.deepEqual(draft.header.common.rows[0], {left: ['agent-details'], center: [], right: ['session-title']});
   const free = warehouse(places(draftEffective(inherited, {}), 'desktop', 'idle'), catalogue, 'chat');
   assert.ok(free.includes('agent-details') && !free.includes('agent-name') && !free.includes('agent-avatar'));
+});
+
+test('no style brings the agent details, and no style takes them out', async () => {
+  const dir = new URL('../../new-agent/templates/', import.meta.url), read = async name => JSON.parse(await readFile(new URL(name + '.json', dir), 'utf8'));
+  const styles = Object.fromEntries(await Promise.all((await read('index')).templates.map(async ({id}) => [id, (await read(id)).overlay]))), all = Object.values(styles);
+  const views = ['desktop', 'mobile', 'widget'], ids = (draft, view) => places(draftEffective(inherited, draft), view, 'idle').filter(place => place.area === 'header').flatMap(place => place.ids);
+  const pick = (id, from) => pickStyle(id ? styles[id] : {}, from, all, inherited);
+  const add = (from, only) => { const draft = structuredClone(from); setDetails(draft, {inherited, record: {who: {}}}, () => draftEffective(inherited, draft), true, only); return draft; };
+  for (const [id, style] of Object.entries(styles)) for (const view of views) {
+    const has = ids(pick(id, {}), view);
+    assert.ok(!has.some(one => ['agent-details', 'agent-name', 'agent-avatar'].includes(one)), id + ' ' + view);
+    assert.ok(has.includes(view === 'widget' ? 'session-button' : 'session-title'), id + ' ' + view);
+    // Added by hand under this style, they go along to the next one, which brings all else of its own.
+    const added = add(style), next = pick('fernhill-animal-clinic', added);
+    assert.equal(ids(next, view).filter(one => one === 'agent-details').length, 1, id + ' ' + view);
+    assert.deepEqual(next.composer, styles['fernhill-animal-clinic'].composer, id);
+  }
+  // The same from the app's own look, and back to it.
+  const own = add({}), bayview = pick('bayview-library', own);
+  assert.deepEqual(bayview.composer, styles['bayview-library'].composer);
+  assert.deepEqual(ids(bayview, 'mobile').slice(0, 2), ['sidebar', 'agent-details']);
+  for (const view of views) assert.ok(ids(pick('', bayview), view).includes('agent-details'), view);
+  // In one layout only, with what they show; a place of their own among controls the agent arranged stays.
+  const phone = add({header: {common: {controls: {'agent-details': {avatar: false, subtitle: 'Here to help'}}}}}, ['mobile']), kept = pick('bayview-library', phone);
+  assert.deepEqual(views.map(view => ids(kept, view).includes('agent-details')), [false, true, false]);
+  assert.deepEqual([kept.header.common.controls['agent-details'].avatar, kept.header.common.controls['agent-details'].subtitle, kept.header.common.controls['agent-details'].size_px], [false, 'Here to help', 36]);
+  const moved = {header: {common: {rows: [{left: ['new-session'], center: ['agent-details'], right: ['session-title']}]}}};
+  assert.deepEqual(pick('bayview-library', moved).header.common.rows[0], moved.header.common.rows[0]);
+  // The header's own style chips bring rows too: the details stay, and the header is still known as that style.
+  const chip = keepDetails(structuredClone(styles['basil-ember']), own, inherited);
+  for (const view of views) assert.equal(ids(chip, view).filter(one => one === 'agent-details').length, 1, view);
+  assert.deepEqual(withoutDetails(chip).header, styles['basil-ember'].header);
+  // A chat saved with a style from when it brought the two older controls.
+  const old = structuredClone(styles['bayview-library']);
+  for (const layer of Object.values(old.header)) if (layer.rows) layer.rows[0].left.push('agent-avatar', 'agent-name');
+  old.header.common.controls['agent-avatar'] = old.header.common.controls['agent-details']; delete old.header.common.controls['agent-details'];
+  old.header.common.controls['agent-name'] = {dot: false, subtitle: 'Ask a librarian, any time'};
+  const later = pick('fernhill-animal-clinic', old);
+  assert.deepEqual(later.composer, styles['fernhill-animal-clinic'].composer);
+  for (const view of views) assert.ok(ids(later, view).includes('agent-details'), view);
+  assert.deepEqual(lookOnly(joinDetails(old)), lookOnly(styles['bayview-library']), 'and is still known as that style');
 });
