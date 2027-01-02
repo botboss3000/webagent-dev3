@@ -11022,6 +11022,10 @@ class Broker:
         if parent.get("stacked_on"):
             raise ValueError("begin on: task " + on + " is itself stacked on " + parent["stacked_on"]
                              + "; stacking is one level only. Stack on " + parent["stacked_on"] + " or wait for " + on + "'s release")
+        if parent.get("stack_alone"):
+            # Until housekeeping moves it onto published source (never while its release waits), its draft holds that work.
+            raise ValueError("begin on: task " + on + "'s draft still holds the unreleased work of " + parent["stack_alone"]
+                             + ", without which it is released; wait for " + on + "'s release, or begin without on")
         tree = Path(parent["workspace_path"]).parent
         fingerprint = self._draft_fingerprint(tree)
         blob = self._tree_snapshot(tree)

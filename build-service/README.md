@@ -5130,7 +5130,9 @@ only B's own change on top of A, and B's checks run on A plus B.
 - **One level.** `on` is refused when A is itself stacked, has no draft yet, or B already exists (only a new task
   stacks). A must be an isolated task the caller may read that is open or already handed in: closed, with its release
   queued, running, parked or waiting for a decision. Its draft no longer changes then, unless that release fails and A is
-  reopened, which reaches B as any change of A's draft does. The task records `stacked_on`.
+  reopened; that reaches B as any change of A's draft does while B is still stacked (**Unstack** below). A task that is
+  being released alone is refused: its draft still holds the work of the task it was stacked on. The task records
+  `stacked_on`.
 - **Re-fit.** Housekeeping watches A's tree (a stat-only fingerprint). When A's draft changes, B is rebased onto it
   (`rebase_draft` with A's draft as the new base, for live files such as docs and ability files too); earlier check results are stale. Same-line misfits leave B unchanged
   and name the files once. A clean re-fit leaves B a board note without a wake; a misfit wakes B. Other tasks' releases never merge into B

@@ -83,6 +83,11 @@ class StackingTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "nor one whose release is on its way"):
                     self.begin("task-top", on="task-base")
             job["status"] = "parked"
+            # Released without the task it was stacked on, its draft still holds that task's work.
+            base["stack_alone"] = "task-older"
+            with self.assertRaisesRegex(ValueError, "still holds the unreleased work of task-older"):
+                self.begin("task-top", on="task-base")
+            del base["stack_alone"]
             self.assertEqual(self.begin("task-top", on="task-base")["stacked_on"], "task-base")
             self.assertEqual(self.read("task-top", PAGE), "base-edit-1\n")
             self.edit("task-top", "top-edit-1", path=OTHER)
