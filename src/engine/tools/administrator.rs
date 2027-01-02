@@ -287,6 +287,14 @@ fn broker_unreachable(error: anyhow::Error) -> anyhow::Error {
     })
 }
 
+/// Agent database (state root, agent) -> its file's mark and whether the agent takes repository notices.
+type NoticeAnswers = std::collections::HashMap<
+    (std::path::PathBuf, String),
+    (webagent_storage_host::agent_plane::AgentFileMark, bool),
+>;
+static NOTICE_ANSWERS: std::sync::LazyLock<std::sync::Mutex<NoticeAnswers>> =
+    std::sync::LazyLock::new(std::sync::Mutex::default);
+
 impl AdministrationHost for Host<'_> {
     fn store(&self) -> &webagent_host_core::StoreCore {
         &self.0.store
@@ -587,14 +595,29 @@ impl AdministrationHost for Host<'_> {
                 if app.store.agent_stop(&agent).await?.is_some() {
                     continue;
                 }
-                // Any agent that cannot be read makes the whole answer unknown (look at all).
-                if app
-                    .store
-                    .for_agent(&agent)
-                    .await?
-                    .repository_notices_opted_in()
-                    .await?
-                {
+                // Every account asks this every 10 seconds: an agent whose database file has not
+                // changed since the last answer is not opened for it again (#693).
+                let place = (app.store.root.clone(), agent.clone());
+                let mark = app.store.agent_file_mark(&agent);
+                let known = mark.and_then(|mark| {
+                    let seen = NOTICE_ANSWERS.lock().ok()?;
+                    let (at, opted) = seen.get(&place).copied()?;
+                    (at == mark).then_some(opted)
+                });
+                let opted = match known {
+                    Some(opted) => opted,
+                    // Any agent that cannot be read makes the whole answer unknown (look at all).
+                    None => {
+                        let view = app.store.for_agent(&agent).await?;
+                        let opted = view.repository_notices_opted_in().await?;
+                        // The mark is from before the read, so a change in between is read again.
+                        if let (Some(mark), Ok(mut seen)) = (mark, NOTICE_ANSWERS.lock()) {
+                            seen.insert(place, (mark, opted));
+                        }
+                        opted
+                    }
+                };
+                if opted {
                     opted_in.insert(agent);
                 }
             }

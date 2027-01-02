@@ -17,6 +17,12 @@ pub async fn open_agent_pool(root: &Path, agent_id: &str) -> Result<SqlitePool> 
     set_up_agent_pool(webagent_storage::pool::open_pool(&path, false, false).await?).await
 }
 
+/// Time and size of an agent's database file, and of its write-ahead file unless empty.
+pub type AgentFileMark = (
+    (std::time::SystemTime, u64),
+    Option<(std::time::SystemTime, u64)>,
+);
+
 fn agent_path(root: &Path, agent_id: &str) -> std::path::PathBuf {
     root.join("agent_data")
         .join(agent_id)
@@ -265,6 +271,27 @@ impl StorageStore {
         let stop = agent_stop::stop(&self.app_pool, &self.root, agent_id, reason).await?;
         self.forget_agent(agent_id).await?;
         Ok(stop)
+    }
+
+    /// What tells whether the agent's database changed since an earlier look, without opening it:
+    /// the file's time and size, and those of its write-ahead file when that holds anything.
+    /// `None` when the file cannot be looked at, so the caller reads the database.
+    #[must_use]
+    pub fn agent_file_mark(&self, agent_id: &str) -> Option<AgentFileMark> {
+        if !webagent_access::valid_agent_id(agent_id) && agent_id != "shared_default" {
+            return None;
+        }
+        let path = agent_path(&self.root, agent_id);
+        let of = |path: &Path| {
+            let found = std::fs::metadata(path).ok()?;
+            Some((found.modified().ok()?, found.len()))
+        };
+        let mut side = path.clone().into_os_string();
+        side.push("-wal");
+        Some((
+            of(&path)?,
+            of(Path::new(&side)).filter(|(_, size)| *size > 0),
+        ))
     }
 
     /// Why and since when `agent_id` is stopped, or None. Reads nothing of the agent's own.

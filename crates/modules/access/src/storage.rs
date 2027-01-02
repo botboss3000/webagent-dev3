@@ -733,6 +733,18 @@ pub(crate) mod integration_tests {
         .await
         .unwrap();
         assert_eq!(count, 1);
+        // The access history names who made the change, whom and what; the refused one is absent.
+        let listed = repo.access_audit(50).await.unwrap();
+        let listed: Vec<&Value> = listed
+            .iter()
+            .filter(|entry| entry["kind"] == "agent_membership_changed")
+            .map(|entry| &entry["detail"])
+            .collect();
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0]["actor_id"], "admin");
+        assert_eq!(listed[0]["user_id"], "alice");
+        assert_eq!(listed[0]["agent_id"], "shared_default");
+        assert_eq!(listed[0]["relationship"], changed["relationship"]);
         let bytes: Vec<u8> =
             sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id='alice'")
                 .fetch_one(&f.accounts)

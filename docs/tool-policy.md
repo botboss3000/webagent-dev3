@@ -42,8 +42,9 @@ next role down, then the effect (a read allows, a write asks). Core tools skip a
 tier gating but keep their own policy. An ability is offered only when it is available on
 the capability level: a saved `ability_exposure` choice, else the manifest `default_policy`
 for the level's role, off when none is declared, and capped by the levels above; Base is
-always loaded. When an ability is unavailable its tools and skills are omitted. A tool
-switched Off is refused as if it did not exist.
+always loaded. Saving a level lowers every level below it that had more (tool permissions; tool, skill and
+ability visibility), never raises one: to open it again, open those too (`follow_upper`).
+When an ability is unavailable its tools and skills are omitted. A tool Off is refused as if it did not exist.
 
 Off has two sources. A permission of `off` (from `owner_tier`, `role_access`, `agent_access`, a role default
 or a level) means the agent never has the tool. An owner switching a tool Off on the

@@ -1263,7 +1263,18 @@ impl<C: RecordCodec> Repository<'_, C> {
             .execute(&mut *tx)
             .await?;
         tx.commit().await?;
+        if actor.is_some() {
+            self.list_membership_change(&receipt).await;
+        }
         Ok(value)
+    }
+    /// Puts a person's change of a member into the list [`Self::access_audit`] gives (#878). The
+    /// record that commits with the change stays in the agent's own database; this entry is beside
+    /// it, in the application's, so a failure is only reported: the change has been made.
+    pub(crate) async fn list_membership_change(&self, change: &Value) {
+        if let Err(error) = self.event("", "agent_membership_changed", change).await {
+            tracing::warn!(%error, "A member change is missing from the access history");
+        }
     }
 }
 

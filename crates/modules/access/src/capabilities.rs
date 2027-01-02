@@ -1011,6 +1011,11 @@ impl<C: RecordCodec> Repository<'_, C> {
         sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)").bind(format!("agent:{agent}:membership_audit:{}",uuid::Uuid::new_v4()))
             .bind(self.seal_agent(&json!({"actor_id":actor,"user_id":user,"level_id":level,"revision":membership["revision"]}))?).execute(&mut *tx).await?;
         tx.commit().await?;
+        self.list_membership_change(
+            &json!({"agent_id":agent,"user_id":user,"actor_id":actor,"level_id":level,
+            "relationship":membership["relationship"],"revision":membership["revision"]}),
+        )
+        .await;
         Ok(membership)
     }
 }

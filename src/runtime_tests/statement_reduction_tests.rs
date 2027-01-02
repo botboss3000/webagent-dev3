@@ -136,3 +136,24 @@ async fn main_chat_state_is_one_statement_when_nothing_is_pending() {
             .unwrap();
     assert_eq!(store.unseal(&emitted).unwrap(), json!(3));
 }
+
+/// #693: every account asks every 10 seconds which agents take repository notices, so an agent's
+/// database is read for it only after its file changed.
+#[tokio::test]
+async fn the_repository_notice_setting_is_read_only_after_a_change() {
+    use webagent_administration_host::AdministrationHost;
+    let (_root, app) = fixture().await;
+    let host = crate::tools::administrator::Host(&app);
+    let asked = || async { host.repository_notice_agents().await.unwrap().unwrap() };
+    // The first answer may store the plain flag, which is a change of its own.
+    assert!(asked().await.is_empty());
+    asked().await;
+    let agent = counting(&app.store.agent_pool).await;
+    assert!(asked().await.is_empty());
+    assert_eq!(taken(agent), 0, "nothing changed, nothing read");
+    sqlx::query("UPDATE repository_notice_optin SET opted_in=1")
+        .execute(&app.store.agent_pool)
+        .await
+        .unwrap();
+    assert!(asked().await.contains("shared_default"));
+}
