@@ -1902,6 +1902,23 @@
       "approved_by": "Browser sign-ins to vault",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "audit-question-typed-answer",
+      "hint": "Changing when an audit question holds a release? Test a typed text besides both choices, on the low tier too: a text without a choice closes the card, and the sweep then opens another that may follow other rules.",
+      "paths": [
+        "build-service/audit.py"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "evidence": [
+        "request:c2af1544 (broker install sent back by the audit, task audit-needs-verdict)",
+        "job:c15b43ad"
+      ],
+      "approved_by": "Broker restart fixes",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
