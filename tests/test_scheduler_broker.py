@@ -1394,6 +1394,16 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertGreater(result["ownership"]["generation"],before["generation"])
         self.write(item,"README.md","fixed unpublished correction\n")
 
+    def test_continuing_a_failed_release_claims_its_issues_again_and_a_finished_one_does_not(self):
+        """The `begin` issue event goes out once more only when the attempts may have lapsed unreleased."""
+        item,_,_,_=self.failed_generation("failed-issues");item["issue_events"]=["begin"]
+        self.action(item["task_id"],"continue")
+        self.assertEqual(item["issue_events"],["begun"])
+        item=self.begin("finished-issues");self.write(item,"README.md","published\n");self.publish(item)
+        item["issue_events"]=["begin"]
+        self.action(item["task_id"],"continue")
+        self.assertEqual(item["status"],"open");self.assertEqual(item["issue_events"],["begin"])
+
     def test_failed_continuation_recovers_after_filesystem_switch(self):
         """An interrupted failed-draft correction reuses the original generation switch."""
         item,job,blob,baseline=self.failed_generation("failed-switch")
