@@ -116,7 +116,7 @@ one with a refused value. A page only places its fields.
 Text of several lines is `createTextArea` (`config-controls.js`), in a setting row `createLongTextRow`: plain text that grows
 with what is typed, then scrolls. `defaultText`, what applies while it is empty, stands in it in grey. At its bottom right it counts its characters, and the
 limit when it has one (`maxLength`; with `bytes` both are in bytes, for a limit the server checks that way), as a `createRollingNumber` (`web/components/rolling-number`): each digit that changes rolls up as the count
-grows and down as it shrinks, and with reduced motion it is there at once. A screen reader hears the count on entering the field. Under the count, in the box's corner, is the handle that sets its height. Give
+grows and down as it shrinks, and with reduced motion it is there at once. A screen reader hears the count on entering the field. Beside the count, on the same line in the box's corner, is the handle that sets its height. Give
 every field its setting's real limit; one without a limit shows only how long its text is. The rich text editor, with its
 formatting buttons, is for the administrator's Ability Configuration and for texts that are only read.
 

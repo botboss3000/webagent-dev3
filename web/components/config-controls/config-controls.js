@@ -118,7 +118,7 @@ export function createTextArea({label = '', value = '', placeholder = '', defaul
   element.append(text, count, said);
   // The box around the text is the field too: a press beside the text goes to it.
   element.addEventListener('mousedown', event => { if (event.target === input) return; event.preventDefault(); if (!grip.contains(event.target)) input.focus(); });
-  // The browser's own resize corner belongs to the text, so it would stand above the count. This one is the box's: a drag
+  // The browser's own resize corner belongs to the text, so it would stand above the count's line. This one is the box's: a drag
   // sets the height of the text, between its least and its most, and from then on it keeps that height.
   const grip = node('div', 'ctl-area-grip');
   grip.innerHTML = '<svg viewBox="0 0 12 12" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M1.5 10.5l9-9M6.5 10.5l4-4"/></svg>';

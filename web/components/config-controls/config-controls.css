@@ -50,10 +50,10 @@ div:is(.cfr-row, .ac-config-row) { --field-bg: var(--panel-well, var(--bg-tint))
 .ctl-area.is-default > .ctl-area-text > textarea { max-height: none; }
 .ctl-area.is-sized:not(.is-default) > .ctl-area-text { grid-template-rows: minmax(0, 1fr); }
 .ctl-area.is-sized:not(.is-default) > .ctl-area-text > textarea.ac-input { height: 100%; min-height: 0; max-height: none; }
-.ctl-area-count { display: flex; justify-content: flex-end; gap: .4em; padding: 0 12px 18px; color: var(--fg-3); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; }
+.ctl-area-count { display: flex; justify-content: flex-end; gap: .4em; padding: 0 24px 6px 12px; color: var(--fg-3); font-size: 11px; line-height: 1.4; font-variant-numeric: tabular-nums; }
 .ctl-area-count.is-over { color: var(--danger); }
-/* The resize corner, under the count. What takes the finger is larger than what shows: it reaches over the count, which takes no presses. */
-.ctl-area-grip { position: absolute; right: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: flex-end; box-sizing: border-box; width: 44px; height: 32px; padding: 4px; color: var(--fg-3); cursor: ns-resize; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }
+/* The resize corner, beside the count on its line. What takes the finger is larger than what shows: it reaches over the count, which takes no presses. */
+.ctl-area-grip { position: absolute; right: 0; bottom: 0; display: flex; align-items: flex-end; justify-content: flex-end; box-sizing: border-box; width: 44px; height: 32px; padding: 0 6px 8px; color: var(--fg-3); cursor: ns-resize; touch-action: none; user-select: none; -webkit-tap-highlight-color: transparent; }
 .ctl-area-grip:is(:hover, :active) { color: var(--fg-1); }
 
 /* The list a dropdown opens is web/components/select-list. */

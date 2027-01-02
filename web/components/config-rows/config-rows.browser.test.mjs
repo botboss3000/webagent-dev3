@@ -119,7 +119,7 @@ try{
    row.setValue('line\n'.repeat(7));out.push(high());row.setValue('line\n'.repeat(60));out.push(high());row.setValue('');row.setDefaultText('default\n'.repeat(60));out.push(high(),box.scrollHeight>box.clientHeight,area.value);host.remove();return out;
   });
   assert.equal(tall[0],80);assert.ok(tall[1]>100&&tall[1]<200,'it grows: '+tall);assert.deepEqual(tall.slice(2),[200,200,true,'']);
-  // The corner under the count sets its height, between its least and its most; typing then leaves that height.
+  // The corner beside the count sets its height, between its least and its most; typing then leaves that height.
   await page.evaluate(()=>{const host=document.createElement('div');host.id='pull';document.body.prepend(host);window.pulled=rowsModule.createLongTextRow(rowsModule.createConfigList(host),{title:'Pull',value:'short',maxLength:900,minHeight:80,maxHeight:200});});
   const grip=page.locator('#pull .ctl-area-grip'),high=()=>page.locator('#pull .ctl-area-text').evaluate(box=>Math.round(box.getBoundingClientRect().height));
   const pull=async by=>{const box=await grip.boundingBox(),x=box.x+box.width-8,y=box.y+box.height-8;await page.mouse.move(x,y);await page.mouse.down();await page.mouse.move(x,y+by,{steps:4});await page.mouse.up();return high();};
