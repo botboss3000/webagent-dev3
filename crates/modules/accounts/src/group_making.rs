@@ -2,7 +2,7 @@
 //!
 //! The file is made by `webagent_accounts_host::group_making`.
 use crate::groups::AccountsId;
-use anyhow::{bail, ensure, Result};
+use anyhow::{ensure, Result};
 use sha2::{Digest, Sha256};
 use sqlx::SqlitePool;
 
@@ -42,23 +42,40 @@ pub async fn row(app: &SqlitePool, id: &AccountsId) -> Result<Option<GroupRow>> 
     }))
 }
 
+/// The owner has as many groups as one owner can have (`client_accounts.groups_per_owner`).
+#[derive(Debug)]
+pub struct TooManyGroups;
+impl std::fmt::Display for TooManyGroups {
+    fn fmt(&self, to: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        to.write_str(
+            "The owner of this agent has as many separate groups of accounts as one owner can have. \
+             An administrator can raise the limit",
+        )
+    }
+}
+impl std::error::Error for TooManyGroups {}
+
 /// Before the file of `id` is made: says so, with the ID the file gets, unless an earlier try did.
+/// `most` is how many groups `owner` can have. It is counted in the statement that adds the row,
+/// so two requests at once cannot both take the last place.
 ///
 /// # Errors
-/// The group belongs to somebody else or is being deleted.
-pub async fn begin(app: &SqlitePool, id: &AccountsId, owner: &str) -> Result<GroupRow> {
+/// [`TooManyGroups`], or the group belongs to somebody else or is being deleted.
+pub async fn begin(app: &SqlitePool, id: &AccountsId, owner: &str, most: u32) -> Result<GroupRow> {
     ensure!(!id.is_app(), "The app's own accounts are not made here");
     sqlx::query(
         "INSERT OR IGNORE INTO account_groups(accounts_id,owner_id,file_id,state,created_at)
-        VALUES(?,?,?,'making',unixepoch())",
+        SELECT ?1,?2,?3,'making',unixepoch()
+        WHERE (SELECT COUNT(*) FROM account_groups WHERE owner_id=?2)<?4",
     )
     .bind(id.as_str())
     .bind(owner)
     .bind(uuid::Uuid::new_v4().simple().to_string())
+    .bind(most)
     .execute(app)
     .await?;
     let Some(row) = row(app, id).await? else {
-        bail!("The group of accounts {} was not kept", id.as_str());
+        return Err(TooManyGroups.into());
     };
     ensure!(
         row.owner_id == owner,

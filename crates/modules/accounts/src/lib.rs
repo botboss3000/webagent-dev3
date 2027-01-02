@@ -19,6 +19,7 @@ pub mod guest_retention;
 mod repository;
 mod sessions;
 mod sign_in_changes;
+pub mod suspension;
 #[cfg(test)]
 mod tests;
 mod webauthn;

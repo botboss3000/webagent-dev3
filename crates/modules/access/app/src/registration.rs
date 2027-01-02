@@ -1,6 +1,8 @@
 //! Thin registration adapters; Access continues to own the shared policy writer and page decisions.
 use crate::account_management::AccountsHost;
-use crate::sign_in_group::{leave_other_group, signed_in_elsewhere, signs_in, Asked, Try};
+use crate::sign_in_group::{
+    leave_other_group, list_at_agent, new_sign_in, signed_in_elsewhere, signs_in, Asked, Try,
+};
 use crate::*;
 pub use access::configuration::{page_allowed, validate_configuration, validate_pages};
 use webagent_access_host_storage::AccessRepositoryStore;
@@ -52,8 +54,9 @@ pub async fn register(
         webagent_accounts::AdmissionContext { now: now(), client },
     )
     .await?;
-    if signs_in(&answer) {
+    if let Some(token) = new_sign_in(&answer) {
         leave_other_group(&app, &accounts, &headers).await;
+        list_at_agent(&app, &accounts, &body, &token).await;
     }
     Ok(answer)
 }

@@ -134,6 +134,9 @@ pub async fn finished(app: &SqlitePool) -> Result<Vec<(AccountsId, String)>> {
 pub struct ClientAccounts {
     /// Accounts that can be created in one client's group in 24 hours, from all addresses.
     pub new_accounts_per_group_per_day: u32,
+    /// Groups one owner can have. Every one that was ever made counts, whatever became of its
+    /// agent, so making and deleting agents does not get round it.
+    pub groups_per_owner: u32,
     /// Whether agents can be given accounts of their own. Switched off, agents that have them
     /// keep them and go on working; no further one gets any.
     pub enabled: bool,
@@ -142,6 +145,7 @@ impl Default for ClientAccounts {
     fn default() -> Self {
         Self {
             new_accounts_per_group_per_day: 200,
+            groups_per_owner: 20,
             enabled: false,
         }
     }
@@ -156,6 +160,9 @@ impl ClientAccounts {
             .map_err(|error| anyhow::anyhow!("Invalid client_accounts policy: {error}"))?;
         if !(1..=100_000).contains(&limits.new_accounts_per_group_per_day) {
             bail!("client_accounts.new_accounts_per_group_per_day must be 1..=100000");
+        }
+        if !(1..=10_000).contains(&limits.groups_per_owner) {
+            bail!("client_accounts.groups_per_owner must be 1..=10000");
         }
         Ok(limits)
     }
@@ -500,12 +507,15 @@ mod tests {
         let read = |value| ClientAccounts::from_policy(&json!({"client_accounts": value}));
         let usual = ClientAccounts::from_policy(&json!({})).unwrap();
         assert_eq!(usual.new_accounts_per_group_per_day, 200);
+        assert_eq!(usual.groups_per_owner, 20);
         let own = read(json!({"new_accounts_per_group_per_day": 7})).unwrap();
         assert_eq!(own.new_accounts_per_group_per_day, 7);
         // Off until somebody switches it on.
         assert!(!usual.enabled && read(json!({"enabled": true})).unwrap().enabled);
         for wrong in [
             json!({"new_accounts_per_group_per_day": 0}),
+            json!({"groups_per_owner": 0}),
+            json!({"groups_per_owner": 10_001}),
             json!({"new_accounts_per_group_per_day": 100_001}),
             json!({"new_accounts": 5}),
             json!(5),

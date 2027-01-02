@@ -2,13 +2,14 @@ import { el, request, button, openAccountManager } from './support.js';
 import { confirmDialog } from '../../../components/confirm-dialog/confirm-dialog.js';
 import { guestLogSection } from './guest-log.js';
 import { usersBilling } from './billing.js';
+import { clientPeopleSection } from './client-people.js';
 const askAppoint=account=>confirmDialog({title:'Appoint '+account.username+' as an App Administrator?',text:'App Administrators can change every account and setting of this app.',approveLabel:'Appoint'});
 export async function mountUsers(host){
   const status=el('p','members-loading','Loading users…');status.setAttribute('role','status');host.replaceChildren(status);
   try{
     const [data,tiers,me]=await Promise.all([request('/admin/access/accounts'),request('/admin/access/tiers'),fetch('/api/v3/auth/me').then(r=>r.json())]);
     const billing=await usersBilling(data,tiers.order);
-    host.replaceChildren();host.append(button('Refresh',()=>mountUsers(host)),status,el('p','members-empty','Restrict stops an account from using the app and also stops its agents from serving anyone else, until it is authorized again.'),guestLogSection());status.textContent='';
+    host.replaceChildren();host.append(button('Refresh',()=>mountUsers(host)),status,el('p','members-empty','Restrict stops an account from using the app and also stops its agents from serving anyone else, until it is authorized again.'),guestLogSection(),clientPeopleSection());status.textContent='';
     for(const [title,filter] of [['Admins',a=>a.role==='administrator'],['Users',a=>a.role==='user'],['Anonymous',a=>a.role==='guest']]){
       const section=el('section','members-section');section.append(el('div','members-policy-title',title));
       const rows=data.accounts.filter(filter);if(!rows.length){section.append(el('p','members-empty','No '+title.toLowerCase()+' yet.'));host.append(section);continue;}

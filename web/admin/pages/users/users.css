@@ -214,3 +214,11 @@ body.light-mode .members-policy-opt {
 .members-billing-done { margin: 0 0 10px; font-size: 12px; color: var(--fg-1); }
 
 .members-unreadable { overflow-wrap: anywhere; user-select: text; }
+
+/* People of clients' agents: a search and one row per person, the button under the text on a phone. */
+.client-people-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 8px 12px; margin: 8px 0; }
+.client-people-field { display: flex; flex-direction: column; gap: 4px; flex: 1 1 180px; font-size: 12px; color: var(--fg-2); }
+.client-people-status:empty { display: none; }
+.client-person { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
+.client-person-text { flex: 1 1 200px; min-width: 0; }
+.client-person-id { overflow-wrap: anywhere; user-select: text; }

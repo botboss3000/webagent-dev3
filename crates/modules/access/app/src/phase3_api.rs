@@ -612,6 +612,11 @@ pub fn router() -> Router<App> {
             get(account_management::accounts).post(account_management::create_account),
         )
         .route("/accounts/{id}", axum::routing::put(change_account))
+        .route("/client-accounts", get(crate::client_people::find))
+        .route(
+            "/client-accounts/{id}",
+            axum::routing::put(crate::client_people::change),
+        )
         .route("/guest-creations", get(account_management::guest_creations))
         .route(
             "/accounts/{id}/catalog-models",

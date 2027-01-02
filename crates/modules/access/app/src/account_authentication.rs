@@ -1,6 +1,6 @@
 //! Thin HTTP adapters preserve the existing host State extractor and authenticated identity.
 use crate::account_management::AccountsHost;
-use crate::sign_in_group::{leave_other_group, signs_in, Asked, Try};
+use crate::sign_in_group::{leave_other_group, list_at_agent, new_sign_in, signs_in, Asked, Try};
 use crate::*;
 use axum::{extract::Path, response::IntoResponse, Extension, Json};
 use webagent_accounts::Admission;
@@ -35,8 +35,9 @@ pub async fn login(
     } else if status == StatusCode::TOO_MANY_REQUESTS {
         webagent_notifications_host_storage::alert(&app.store.app_pool, "login_blocked");
     }
-    if result.as_ref().is_ok_and(signs_in) {
+    if let Some(token) = result.as_ref().ok().and_then(new_sign_in) {
         leave_other_group(&app, &accounts, &headers).await;
+        list_at_agent(&app, &accounts, &body, &token).await;
     }
     result
 }
@@ -570,8 +571,9 @@ pub async fn passkey_login_finish(
         }
         _ => {}
     }
-    if result.as_ref().is_ok_and(signs_in) {
+    if let Some(token) = result.as_ref().ok().and_then(new_sign_in) {
         leave_other_group(&app, &accounts, &headers).await;
+        list_at_agent(&app, &accounts, &body, &token).await;
     }
     result
 }

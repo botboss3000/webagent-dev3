@@ -2914,6 +2914,7 @@ dependencies = [
  "webagent-accounts-host",
  "webagent-app-runs",
  "webagent-app-state",
+ "webagent-boundary",
  "webagent-configuration",
  "webagent-engine",
  "webagent-files",

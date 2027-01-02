@@ -60,7 +60,8 @@ loads need it. The card gives the code for Node, PHP and Python; passes made by 
 
 Every request, and every open view while it lasts, compares the credential with the connection: on, the same `epoch`, the key
 still there. So switching off, removing the key, blocking the person under Members & Access or closing the chat page to them
-ends it at the next request, and so does suspending their account, which no page can do yet. These people have an account: taking visitors away from the agent (Registered)
+ends it at the next request, and so does suspending their account (an administrator, by the website's ID for them:
+[account-databases.md](account-databases.md), "Suspending somebody in a client's accounts"). These people have an account: taking visitors away from the agent (Registered)
 does not end their access. Switching on again brings nothing back. `signOut()` ends the credential of the tab it is called in, and the
 same website's other tabs in that browser end theirs when they notice. Somebody removed on
 the website itself loses access within the hour, when no new pass comes.

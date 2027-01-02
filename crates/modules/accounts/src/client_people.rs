@@ -45,7 +45,7 @@ const NAME: &str = "Website visitor";
 
 impl<C: RecordCodec> Repository<'_, C> {
     /// The value a person is found by. The client's ID counts exactly as given.
-    async fn subject_lookup(&self, connection: &str, subject: &str) -> Result<Vec<u8>> {
+    pub(crate) async fn subject_lookup(&self, connection: &str, subject: &str) -> Result<Vec<u8>> {
         let key = self.address_lookup_key().await?;
         // Neither a connection's ID nor an accepted subject holds a zero byte.
         let text = format!("client person\0pass\0{connection}\0{subject}");

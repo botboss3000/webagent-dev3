@@ -62,6 +62,7 @@ GET /api/v3/admin/access/agents/{id}/status
 GET /api/v3/admin/access/agents/{id}/tool-callers
 GET /api/v3/admin/access/agents/{id}/tool-permissions
 GET /api/v3/admin/access/audit
+GET /api/v3/admin/access/client-accounts
 GET /api/v3/admin/access/guest-creations
 GET /api/v3/admin/access/memberships/{user_id}/{agent_id}
 GET /api/v3/admin/access/page-policy
@@ -478,6 +479,7 @@ PUT /api/v3/admin/access/agents/{id}/ability-permissions
 PUT /api/v3/admin/access/agents/{id}/status
 PUT /api/v3/admin/access/agents/{id}/tool-callers
 PUT /api/v3/admin/access/agents/{id}/tool-permissions
+PUT /api/v3/admin/access/client-accounts/{id}
 PUT /api/v3/admin/access/memberships/{user_id}/{agent_id}
 PUT /api/v3/admin/access/page-policy
 PUT /api/v3/admin/access/registration

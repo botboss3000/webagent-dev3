@@ -20,6 +20,8 @@ const MOVED_ADMIN: &[&str] = &[
     "/api/v3/admin/access/page-policy",
     "/api/v3/admin/access/accounts",
     "/api/v3/admin/access/accounts/{id}",
+    "/api/v3/admin/access/client-accounts",
+    "/api/v3/admin/access/client-accounts/{id}",
     "/api/v3/admin/access/guest-creations",
     "/api/v3/admin/access/accounts/{id}/catalog-models",
     "/api/v3/admin/access/accounts/{id}/profile",

@@ -215,7 +215,8 @@ pub(crate) const ACCOUNT_EVENTS: &str =
 /// The others, in the application database.
 pub(crate) const OTHER_EVENTS: &str = "'agent_membership_changed','agent_status_changed',\
     'agent_tool_permissions_changed','agent_tool_callers_changed',\
-    'agent_ability_permissions_changed','outside_connection_created','outside_connection_ended'";
+    'agent_ability_permissions_changed','outside_connection_created','outside_connection_ended',\
+    'client_person_changed'";
 
 /// The agent's own record names the same owner as the directory.
 fn owner_agrees(agent: &str, owner: &str, metadata: &Value) -> Result<()> {
@@ -273,6 +274,11 @@ impl<C: RecordCodec> Repository<'_, C> {
             })
             .collect()
     }
+    /// Notes in the app's own history what an administrator did to somebody in a client's accounts.
+    /// IDs only: the full entry is in the client's own file.
+    pub async fn note_client_person(&self, entry: &Value) -> Result<()> {
+        self.event("", "client_person_changed", entry).await
+    }
     /// Gives the events of [`Self::access_audit`] their time (`events.at`, Unix milliseconds) in
     /// both databases. A trigger sets it, so no writer has to know the column.
     pub(crate) async fn keep_audit_times(&self) -> Result<()> {
@@ -297,8 +303,22 @@ impl<C: RecordCodec> Repository<'_, C> {
             } else {
                 "events_time_other"
             };
+            // One made before a kind was added would leave that kind without a time.
+            let same: bool = sqlx::query_scalar(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master
+                WHERE type='trigger' AND name=? AND instr(sql,?)>0)",
+            )
+            .bind(name)
+            .bind(format!("IN ({kinds})"))
+            .fetch_one(&mut *tx)
+            .await?;
+            if same {
+                tx.commit().await?;
+                continue;
+            }
             sqlx::raw_sql(&format!(
-                "CREATE TRIGGER IF NOT EXISTS {name} AFTER INSERT ON events
+                "DROP TRIGGER IF EXISTS {name};
+                CREATE TRIGGER {name} AFTER INSERT ON events
                 WHEN NEW.session_id='' AND NEW.kind IN ({kinds}) BEGIN
                 UPDATE events SET at=CAST((julianday('now')-2440587.5)*86400000 AS INTEGER)
                 WHERE seq=NEW.seq; END;"

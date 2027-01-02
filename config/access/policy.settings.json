@@ -808,6 +808,27 @@
       ]
     },
     {
+      "id": "access.client_accounts.groups_per_owner",
+      "description": "Most separate groups of accounts one person's agents can have. Groups of deleted agents count too, so making agents anew does not get round it. Lowering it takes no group away.",
+      "type": "integer",
+      "pointer": "/client_accounts/groups_per_owner",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let an owner give 50 agents their own accounts",
+        "how many agents with separate accounts can one owner have"
+      ],
+      "areas": [
+        "accounts",
+        "agents",
+        "limits"
+      ],
+      "min": 1,
+      "max": 10000,
+      "bounds": "validator"
+    },
+    {
       "id": "access.client_accounts.new_accounts_per_group_per_day",
       "description": "Most new accounts one client's agents with accounts of their own can take per day. Each client is counted separately and apart from the app's own sign-ups.",
       "type": "integer",

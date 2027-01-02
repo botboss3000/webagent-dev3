@@ -21,7 +21,7 @@ pub struct Asked<'a> {
 /// A page of somebody not signed in often has only the name: who is not let in by the agent is not
 /// told that it exists. `None`: there is no such agent, which is answered as if none was named, so
 /// that it reads like an agent with the app's accounts.
-async fn named_agent(app: &App, agent: &str) -> Result<Option<(String, AccountsId)>> {
+pub(crate) async fn named_agent(app: &App, agent: &str) -> Result<Option<(String, AccountsId)>> {
     if !access::valid_agent_id(agent) {
         return Ok(None);
     }
@@ -144,6 +144,42 @@ pub async fn signed_in_elsewhere(
 /// borrowed across a wait in a handler.
 pub fn signs_in(answer: &Response) -> bool {
     answer.status().is_success() && answer.headers().contains_key("set-cookie")
+}
+
+/// The sign-in `answer` gives this browser; `None` when it gives none. Read before waiting for
+/// anything, as [`signs_in`].
+pub fn new_sign_in(answer: &Response) -> Option<String> {
+    if !answer.status().is_success() {
+        return None;
+    }
+    let cookies = answer.headers().get_all("set-cookie").iter();
+    let mut cookies = cookies.filter_map(|cookie| cookie.to_str().ok());
+    let token = cookies.find_map(|cookie| cookie.strip_prefix("v3_session="))?;
+    Some(token.split(';').next().unwrap_or_default().to_owned())
+}
+
+/// Puts a person of a client who signed in with `token` at the agent named in `body` on its People
+/// list, as the first chat would: its owner can look up by name only people of the app, so until
+/// then could neither see nor block them. Gives no access, and leaves an entry that is there, a
+/// block too, as it is. A failure ends no sign-in; the first chat tries again.
+pub async fn list_at_agent(app: &App, accounts: &GroupAccounts<'_>, body: &Value, token: &str) {
+    let Some(agent) = body["agent"].as_str().filter(|_| !accounts.id().is_app()) else {
+        return;
+    };
+    let listed = async {
+        let repository = accounts.repository();
+        let found = repository.inspect_session(token, now()).await?;
+        if let Some(user) = found
+            .as_ref()
+            .and_then(|one| one.account_state()["user_id"].as_str())
+        {
+            app.store.record_agent_visit(user, agent).await?;
+        }
+        anyhow::Ok(())
+    };
+    if let Err(error) = listed.await {
+        tracing::warn!(%error, agent, "Somebody who signed in is not on the agent's People list yet");
+    }
 }
 
 /// After a sign-in in `accounts` worked: ends the one this browser had in another group, since its

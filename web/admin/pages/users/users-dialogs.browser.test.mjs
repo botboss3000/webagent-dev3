@@ -14,12 +14,14 @@ const TIERS={revision:3,order:['administrator','plus','pro','free','anonymous'],
 const ANSWERS={'/api/v3/auth/me':{user_id:'admin',is_admin:true,csrf_token:'fixture'},'/api/v3/admin/access/tiers':TIERS,'/api/v3/admin/access/registration':{access_mode:'admin_approval',revision:1},'/api/v3/abilities':{abilities:[]},
  '/api/v3/admin/access/accounts':{accounts:[{user_id:'ann',username:'ann',role:'user',tier_id:'free',status:'active',access_revision:2,profile:{unreadable:true},session_count:null,message_count:null},{user_id:'bob',username:'bob',role:'administrator',tier_id:'administrator',status:'active',access_revision:4}],unreadable:[LOST]},
  '/api/v3/admin/modules':{modules:[{id:'automation',label:'Automation',installed:true,available:true}]}};
-let sent=[];
+let sent=[],asked=[];
+const PEOPLE=[{user_id:'user-'+'ab'.repeat(32),username:'carla',display_name:'Carla Client',role:'user',status:'active',access_revision:5},{user_id:'user-'+'cd'.repeat(32),username:'user-'+'cd'.repeat(32),role:'guest',status:'suspended',access_revision:3},{user_id:'user-'+'ef'.repeat(32),username:'wanda',role:'user',status:'pending',access_revision:1}];
 const server=http.createServer(async(req,res)=>{
  try{
   const u=new URL(req.url,'http://localhost').pathname;
   if(u==='/'){res.setHeader('content-type','text/html');res.end('<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1">'+CSS.map(c=>`<link rel="stylesheet" href="/web/${c}">`).join('')+'<body><main id="host"></main></body>');return;}
   if(u.startsWith('/api/')){
+   if(u==='/api/v3/admin/access/client-accounts'){const q=new URL(req.url,'http://localhost').searchParams;asked.push(q.toString());res.setHeader('content-type','application/json');res.end(JSON.stringify(!q.toString()?{groups:1}:{people:PEOPLE,more:false}));return;}
    if(req.method!=='GET'){let body='';for await(const part of req)body+=part;sent.push([u.slice(7),body?JSON.parse(body):null,req.method]);}
    res.setHeader('content-type','application/json');res.end(JSON.stringify(ANSWERS[u]||{}));return;
   }
@@ -63,6 +65,31 @@ try{
   const bob=page.getByRole('row').filter({hasText:'bob'});
   assert.equal((await asks(()=>bob.getByRole('button',{name:'Remove admin'}).click(),'End the App Administrator appointment of bob?','Remove admin'))[1].tier_id,'free');
   assert.deepEqual(await asks(()=>bob.getByRole('button',{name:'Remove passkeys & authenticator'}).click(),'Remove every passkey and the authenticator app of bob?','Remove'),['/admin/access/accounts/bob/second-factors',null,'DELETE']);
+  // Somebody in a client's accounts: found by the agent, suspended after the question, restored again.
+  const part=page.locator('details.client-people'),carla=part.locator('.client-person',{hasText:'Carla Client'});
+  asked=[];await part.locator('summary').click();
+  await part.getByRole('button',{name:'Find'}).click();
+  assert.match(await part.getByRole('status').textContent(),/Type an agent/);
+  await part.getByLabel('Agent',{exact:true}).fill('shop');await part.getByLabel('Username starts with').fill('car');
+  await part.getByRole('button',{name:'Find'}).click();await carla.waitFor();
+  assert.deepEqual(asked,['','agent=shop&search=car']);
+  assert.equal(await part.locator('.client-person').nth(2).getByRole('button').count(),0,'somebody waiting for approval has no button');
+  ANSWERS['/api/v3/admin/access/client-accounts/'+PEOPLE[0].user_id]={person:{user_id:PEOPLE[0].user_id,status:'suspended',access_revision:6}};
+  const sentNow=await asks(()=>carla.getByRole('button',{name:'Suspend Carla Client'}).click(),'Suspend Carla Client?','Suspend');
+  assert.deepEqual(sentNow,['/admin/access/client-accounts/'+PEOPLE[0].user_id,{expected_revision:5,suspended:true},'PUT']);
+  await carla.getByRole('button',{name:'Restore Carla Client'}).waitFor();
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'the people of a client fit the screen');
+  if(process.env.SHOTS){await part.scrollIntoViewIfNeeded();await page.screenshot({path:`${process.env.SHOTS}/client-people-${width}.png`});}
+  ANSWERS['/api/v3/admin/access/client-accounts/'+PEOPLE[0].user_id]={person:{user_id:PEOPLE[0].user_id,status:'active',access_revision:7}};
+  await carla.getByRole('button',{name:'Restore Carla Client'}).click();await dialog.getByRole('button',{name:'Restore'}).click();await gone();
+  await carla.getByRole('button',{name:'Suspend Carla Client'}).waitFor();
+  assert.deepEqual(sent.at(-1)[1],{expected_revision:6,suspended:false});
+  await part.getByLabel('Or their ID on the client’s website').fill('Customer 57');
+  assert.equal(await part.getByLabel('Username starts with').inputValue(),'');
+  await part.getByRole('button',{name:'Find'}).click();await carla.waitFor();
+  assert.equal(asked.at(-1),'agent=shop&website_id=Customer+57');
+  await part.getByLabel('Or a person’s ID here').fill('user-1');
+  for(const label of ['Agent','Or their ID on the client’s website'])assert.equal(await part.getByLabel(label,{exact:true}).inputValue(),'');
   await page.evaluate(async()=>{const {mountModules}=await import('/web/admin/pages/modules/modules-page.js');await mountModules(document.querySelector('#host'));});
   assert.equal((await asks(()=>page.getByRole('button',{name:'Uninstall'}).click(),'Uninstall Automation?','Uninstall'))[1].action,'uninstall');
   sent.length=1;

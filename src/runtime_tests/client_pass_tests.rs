@@ -596,6 +596,69 @@ async fn what_a_pass_opened_ends_with_the_connection_the_key_and_the_account() {
     assert_eq!(after.len(), own);
 }
 
+/// Everybody of the website has a made-up username, so an administrator finds them by the ID the
+/// website knows them by (docs/account-databases.md).
+#[tokio::test]
+async fn an_administrator_finds_one_of_many_by_the_websites_id_and_suspends_them() {
+    let (site, key) = Site::on().await;
+    let mut entered = Vec::new();
+    for n in 0..60 {
+        let claims = json!({"sub":format!("customer {n}"),"name":"Same Name"});
+        entered.push(site.enter(&pass(&key, claims)).await);
+    }
+    let users: Vec<String> = entered.iter().map(Answer::user).collect();
+    let admin = |method: axum::http::Method, rest: String, body: Option<Value>| {
+        let (app, owner) = (site.app.clone(), site.owner.clone());
+        async move {
+            let path = format!("/api/v3/admin/access/client-accounts{rest}");
+            ability_request(&app, method, &path, body, Some(&owner), Some("fixture")).await
+        }
+    };
+    let find = |id: &str| {
+        admin(
+            axum::http::Method::GET,
+            format!("?agent={AGENT}&website_id={id}"),
+            None,
+        )
+    };
+    let (_, all) = admin(axum::http::Method::GET, format!("?agent={AGENT}"), None).await;
+    assert_eq!(all["people"].as_array().unwrap().len(), 50);
+    assert_eq!(all["more"], true);
+    // Exactly: no part of the ID and no other spelling.
+    for id in ["customer", "Customer%2057", "customer%2057%20", ""] {
+        let (status, body) = find(id).await;
+        assert_eq!(
+            (status, &body["people"]),
+            (StatusCode::OK, &json!([])),
+            "{id}"
+        );
+    }
+    let (_, found) = find("customer%2057").await;
+    assert_eq!(found["people"].as_array().unwrap().len(), 1);
+    let person = &found["people"][0];
+    assert_eq!(person["user_id"], users[57]);
+
+    let body = json!({"expected_revision":person["access_revision"],"suspended":true});
+    let (status, body) = admin(
+        axum::http::Method::PUT,
+        format!("/{}", users[57]),
+        Some(body),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(!site.listens(&entered[57].text("token")).await);
+    let again = pass(&key, json!({"sub":"customer 57","name":"Same Name"}));
+    assert_eq!(site.enter(&again).await.status, StatusCode::FORBIDDEN);
+    assert_eq!(site.people().await, 60, "nobody new was made for them");
+    assert!(site.listens(&entered[56].text("token")).await);
+    // Also found, to be restored, while the sign-in from the website is off.
+    site.switch(false).await;
+    assert_eq!(
+        find("customer%2057").await.1["people"][0]["status"],
+        "suspended"
+    );
+}
+
 #[tokio::test]
 async fn a_guest_of_this_website_keeps_the_chats_and_a_stranger_is_left_alone() {
     let (site, key) = Site::on().await;

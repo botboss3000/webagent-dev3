@@ -98,6 +98,10 @@ their own files (`client_accounts.rs`). A group that cannot be opened is an erro
 `revision` in the same statement: kept answers about access are tied to it. A guest is made in the agent's
 group; signing in, mail and clean-up per group: [accounts-sign-in.md](accounts-sign-in.md). A run's comparison counters (`revision_shadow.rs`) have no value for a client account, which counts as changed.
 
+**The People list.** Somebody who signs up, or signs in with a password or a passkey, at an agent with a client's accounts is on its People list at once
+(`list_at_agent` in `sign_in_group.rs`). The owner can add only people of the app by name, so without it nobody could be blocked before their
+first chat, which lists everybody else. A sign-in with a second step is listed with the first chat. The entry gives no access and changes no block.
+
 ## How an agent gets its own accounts
 
 The card "Accounts" on an agent's page Members & Access shows who would keep the agent, by name, and how many people and
@@ -109,6 +113,9 @@ guests would lose it; then the button asks once more. Behind it are `GET` and `P
 - **One group per owner and agent.** Its ID is worked out from the two (`id_for`), so a repeat after a stop finds the same group and no
   second one. The steps are the row `making`, the file, then `in_use`; a stop after any of them is finished by the next try. A file in that
   place that is not the group's own is refused and stays as it is.
+- **How many:** `client_accounts.groups_per_owner` (20) groups for one owner, administrators too. Every group counts that was ever made, also an
+  empty one and one whose agent is deleted, so making agents anew does not get round it. It is counted in the statement that adds the
+  group. Over it the answer is 409. A group that exists is found as before, and lowering the limit takes none away.
 - **The change** is one statement in the agent's record, and raises its `revision`. It is refused (409) when the agent changed since the
   page showed it. The numbers on the page are those of that moment: a new member or guest does not raise the revision. From then on the table above decides. Nobody's account is moved: the same people sign up with the agent anew.
 - **What ends:** access of everybody the table no longer lets in, with their chats there, open pages (within 3 seconds), places in
@@ -120,6 +127,20 @@ guests would lose it; then the button asks once more. Behind it are `GET` and `P
   deletes them yet. This has to be settled before `client_accounts.enabled` is first switched on.
 
 Anybody who knows or guesses an agent's name can see whether it has accounts of its own ([accounts-sign-in.md](accounts-sign-in.md)).
+
+## Suspending somebody in a client's accounts
+
+An administrator finds the person on the page Users, "People of clients' agents", by the agent and the start of a username (at most 50), by the agent and
+the ID the client's own website has for them (exactly; their username here is made up), or by their ID here, and suspends or restores them. Behind it are `GET /api/v3/admin/access/client-accounts` and `PUT …/client-accounts/{id}`
+(`crates/modules/access/app/src/client_people.rs`, the writing in `crates/modules/accounts/src/suspension.rs`): administrators only, never from a widget or an agent's browser.
+
+- **It counts for every agent that uses the same accounts.** The agent's owner can only block somebody from that one agent (Members & Access).
+- **What ends:** every sign-in for good, open pages (within 3 seconds), waiting work at once, and work in progress at its next step. Signing in is refused.
+- **Restoring** lets them sign in again. No old sign-in comes back, so a guest, who has no password, comes back only as a new guest.
+- **Only active to suspended and back.** Somebody waiting for approval is not let in this way. Level and role stay.
+- A person of the app's own accounts is refused here; the lists of the page change those. A page that is out of date is refused (409).
+- The change and its entry in the account history are one transaction in the client's own file. Right after it the administrators' history
+  (`GET /api/v3/admin/access/audit`) gets one too, with IDs only (`client_person_changed`). If that one cannot be written, the log says so and the change counts all the same.
 
 ## Older accounts
 

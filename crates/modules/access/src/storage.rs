@@ -953,6 +953,35 @@ pub(crate) mod integration_tests {
         }
     }
 
+    #[tokio::test]
+    async fn a_kind_of_event_added_later_gets_its_time_too() {
+        let f = Fixture::new().await;
+        let repo = f.repo();
+        sqlx::raw_sql(
+            "DROP TRIGGER events_time_other;
+            CREATE TRIGGER events_time_other AFTER INSERT ON events
+            WHEN NEW.session_id='' AND NEW.kind IN ('agent_status_changed') BEGIN
+            UPDATE events SET at=1 WHERE seq=NEW.seq; END;",
+        )
+        .execute(&f.app)
+        .await
+        .unwrap();
+        for _ in 0..2 {
+            repo.keep_audit_times().await.unwrap();
+        }
+        repo.note_client_person(&json!({"user_id":"ana"}))
+            .await
+            .unwrap();
+        let at: Option<i64> =
+            sqlx::query_scalar("SELECT at FROM events WHERE kind='client_person_changed'")
+                .fetch_one(&f.app)
+                .await
+                .unwrap();
+        assert!(at.is_some_and(|at| at > 1));
+        let list = repo.access_audit(1).await.unwrap();
+        assert_eq!(list[0]["detail"]["user_id"], "ana");
+    }
+
     /// The audit list reads each kind from the database that holds it.
     #[test]
     fn the_audit_list_agrees_with_the_one_list_of_account_events() {

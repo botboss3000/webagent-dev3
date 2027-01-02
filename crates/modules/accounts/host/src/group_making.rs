@@ -7,28 +7,29 @@ use webagent_accounts::group_making as rows;
 use webagent_accounts::groups::AccountsId;
 use webagent_host_core::StoreCore;
 
-/// The group for `agent` of `owner`, made if it is not there yet. No agent uses it before the
+/// The group for `agent` of `owner`, made if it is not there yet and `owner` has fewer than `most`. No agent uses it before the
 /// caller links it, so a stop leaves at most an empty group, which the next try goes on with.
 ///
 /// # Errors
-/// A file is there that is not this group's own empty one. It stays as it is.
-pub async fn make(store: &StoreCore, owner: &str, agent: &str) -> Result<AccountsId> {
+/// `webagent_accounts::group_making::TooManyGroups`; or a file is there that is not this group's own empty one. It stays as it is.
+pub async fn make(store: &StoreCore, owner: &str, agent: &str, most: u32) -> Result<AccountsId> {
     let (store, owner, agent) = (store.clone(), owner.to_owned(), agent.to_owned());
     let runtime = Handle::current();
     // On a thread for blocking work: this waits for a file lock and for the disk. There the future
     // also never changes threads, which the compiler cannot prove safe here (rust-lang/rust#100013).
-    tokio::task::spawn_blocking(move || runtime.block_on(make_now(&store, &owner, &agent))).await?
+    tokio::task::spawn_blocking(move || runtime.block_on(make_now(&store, &owner, &agent, most)))
+        .await?
 }
-async fn make_now(store: &StoreCore, owner: &str, agent: &str) -> Result<AccountsId> {
+async fn make_now(store: &StoreCore, owner: &str, agent: &str, most: u32) -> Result<AccountsId> {
     let id = rows::id_for(owner, agent)?;
-    let row = rows::begin(&store.app_pool, &id, owner).await?;
+    let row = rows::begin(&store.app_pool, &id, owner, most).await?;
     if row.state == "in_use" {
         return Ok(id);
     }
     // One program and one request at a time makes a file.
     let _lock = place::starting(&store.root).await?;
     // Another request may have finished it meanwhile.
-    let row = rows::begin(&store.app_pool, &id, owner).await?;
+    let row = rows::begin(&store.app_pool, &id, owner, most).await?;
     if row.state == "in_use" {
         return Ok(id);
     }

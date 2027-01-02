@@ -59,9 +59,12 @@ async fn read_accounts(app: &App, agent: &str) -> anyhow::Result<AgentAccounts> 
     agent.accounts().await
 }
 
+fn settings(app: &App) -> anyhow::Result<ClientAccounts> {
+    ClientAccounts::from_policy(&app.store.read_access_policy()?)
+}
 /// New groups may be made and linked. Switching it off leaves every group in use as it is.
 fn switched_on(app: &App) -> anyhow::Result<bool> {
-    Ok(ClientAccounts::from_policy(&app.store.read_access_policy()?)?.enabled)
+    Ok(settings(app)?.enabled)
 }
 
 /// Who of the agent's people keeps it with accounts of its own, by the rule that decides it
@@ -161,7 +164,13 @@ async fn change_now(app: App, identity: Value, id: String, body: AccountsChange)
         }
         if body.accounts == "own" {
             // Before the gate: making a file takes time, and nobody uses it yet.
-            webagent_accounts_host::group_making::make(&app.store, &owner, id).await?;
+            let most = settings(app)?.groups_per_owner;
+            webagent_accounts_host::group_making::make(&app.store, &owner, id, most)
+                .await
+                .map_err(|error| match error.downcast::<groups::TooManyGroups>() {
+                    Ok(full) => crate::conflict(&full.to_string()),
+                    Err(error) => error.into(),
+                })?;
         }
     }
     // Opened before the gate, which everybody waits for, and kept open until the change is made.

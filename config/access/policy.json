@@ -1,6 +1,7 @@
 {
   "client_accounts": {
     "enabled": false,
+    "groups_per_owner": 20,
     "new_accounts_per_group_per_day": 200
   },
   "ledger": {

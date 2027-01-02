@@ -6,6 +6,7 @@ pub mod account_management;
 // The Plan panel's billing routes: Unix server builds only (absent from Core, Windows, Android).
 #[cfg(all(unix, feature = "server-bins"))]
 pub mod billing;
+pub mod client_people;
 pub mod guest_archive;
 pub mod guest_rules;
 pub mod message_counts;

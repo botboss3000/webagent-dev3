@@ -383,3 +383,36 @@ async fn the_setting_and_the_owner_are_asked_again_under_the_gate() {
         assert_eq!(used(app, id).await, "app_accounts");
     }
 }
+
+#[tokio::test]
+async fn an_owner_gets_no_more_groups_by_deleting_and_making_agents() {
+    let a = Agent::new().await;
+    let app = &a.app;
+    let mut policy = app.store.read_access_policy().unwrap();
+    policy["client_accounts"] = json!({"enabled":true,"groups_per_owner":1});
+    app.store.write_access_policy(&policy).unwrap();
+    let (status, body) = give(app, &a.id, &a.owner, "own").await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    // The agent goes, its group and its place stay.
+    let agent = format!("/api/v3/models/agents/{}", a.id);
+    for (method, path) in [("POST", format!("{agent}/remove")), ("DELETE", agent)] {
+        let revision = look(app, &a.id, &a.owner).await["revision"].clone();
+        let gone = json!({"expected_revision":revision});
+        let (status, body) = call(app, method, &path, &a.owner, gone).await;
+        assert!(status.is_success(), "{method} {status} {body}");
+    }
+    let body = json!({"client_request_id":"second-agent","name":"Second agent"});
+    let (_, made) = call(app, "POST", "/api/v3/models/agents", &a.owner, body).await;
+    let second = made["id"].as_str().unwrap();
+    let (status, body) = give(app, second, &a.owner, "own").await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert!(body.to_string().contains("as one owner can have"), "{body}");
+    assert_eq!(used(app, second).await, "app_accounts");
+    let id = id_for(&a.olga, second).unwrap();
+    assert!(!app
+        .store
+        .root
+        .join("user_accounts")
+        .join(id.as_str())
+        .exists());
+}

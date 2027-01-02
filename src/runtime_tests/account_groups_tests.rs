@@ -7,14 +7,14 @@ use webagent_accounts_host::group_accounts::GroupAccounts;
 use webagent_accounts_host::groups::AccountsId;
 use webagent_accounts_host::place;
 
-const CLIENT: &str = "client-agent";
+pub(super) const CLIENT: &str = "client-agent";
 /// What the made-up people type, different in each group.
 const APP_WORDS: &str = concat!("words of ", "the app");
 const CLIENT_WORDS: &str = concat!("words of ", "the client");
-const SITE: &str = "https://shop.example.test";
+pub(super) const SITE: &str = "https://shop.example.test";
 
 /// An open app with an agent for visitors and members that uses a client's accounts.
-async fn with_client() -> (TempDir, App, AccountsId) {
+pub(super) async fn with_client() -> (TempDir, App, AccountsId) {
     let (root, app) = fixture().await;
     app.store.set_registration_policy("open").unwrap();
     let store = &app.store;
@@ -34,11 +34,11 @@ async fn with_client() -> (TempDir, App, AccountsId) {
     (root, app, group)
 }
 
-struct Answer {
-    status: StatusCode,
+pub(super) struct Answer {
+    pub status: StatusCode,
     /// The value of the sign-in cookie it set.
-    cookie: Option<String>,
-    body: Value,
+    pub cookie: Option<String>,
+    pub body: Value,
 }
 
 async fn call(app: &App, method: &str, uri: &str, cookie: &str, body: Value) -> Answer {
@@ -67,10 +67,10 @@ async fn call(app: &App, method: &str, uri: &str, cookie: &str, body: Value) -> 
         body: serde_json::from_slice(&bytes.unwrap()).unwrap_or(Value::Null),
     }
 }
-async fn post(app: &App, path: &str, cookie: &str, body: Value) -> Answer {
+pub(super) async fn post(app: &App, path: &str, cookie: &str, body: Value) -> Answer {
     call(app, "POST", &format!("/api/v3{path}"), cookie, body).await
 }
-async fn me(app: &App, cookie: &str) -> Answer {
+pub(super) async fn me(app: &App, cookie: &str) -> Answer {
     call(app, "GET", "/api/v3/auth/me", cookie, Value::Null).await
 }
 async fn people(app: &App, group: &AccountsId) -> usize {
