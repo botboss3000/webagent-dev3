@@ -1939,6 +1939,24 @@
       "approved_by": "App issues and docs",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "page-keeps-request-token",
+      "hint": "Writing from a page? After signing in again the page isn't loaded anew, so a CSRF token kept in a variable goes stale. Write through web/shell/api.js, read /auth/me before each write, or listen for v3-csrf-changed.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/admin/pages/*/*.js",
+        "web/pages/*/*.js",
+        "web/pages/agent/*/*.js"
+      ],
+      "evidence": [
+        "job:eaed7c03 (sent back: lessons.js, designer-ask.js)"
+      ],
+      "approved_by": "Sign in again notice",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
