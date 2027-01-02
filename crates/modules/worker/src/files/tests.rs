@@ -314,7 +314,7 @@ fn shutoff_stops_every_call() {
     let fixture = fixture();
     std::fs::write(fixture.roots.control.join("shutoff"), "1").expect("shutoff");
     let result = fixture.call("file_list", json!({"path":"."}));
-    assert_eq!(result["output"], "execution disabled");
+    assert_eq!(result["output"], crate::PAUSED);
     // Its own kind: not the agent's mistake (Auto-plus never counts it).
     assert_eq!(result["error_kind"], "execution_disabled");
     assert!(result.get("implementation_version").is_none());

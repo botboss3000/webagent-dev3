@@ -42,6 +42,7 @@ with a one-line `warning` instead of refused.
   you, and moves you onto published source when it releases or ends. Your release waits for its release.
 - Asked for several versions of something on screen, begin one task per version, each with the same
   `alternative_of` ("chat header") and its own `version` ("A", "B"). An administrator with the live preview on
-  sees one at a time and switches between them. When the user has chosen, keep that task and `abandon` the others.
+  sees one at a time and switches between them. When the user has chosen, keep that task and abandon the others
+  (`build_work` with `action` `abandon`).
 - A Cargo.toml edit may add only crates already in Cargo.lock.
 - When you name another session's task, link it as `[<session name>](/app?session_id=<id>)`.

@@ -1,6 +1,6 @@
 {
   "name": "build_edit",
-  "description": "Begin and manage broker work: begin a task, review it, reserve paths, rebase, take over, recover, suspend, post notes and set UI waivers.",
+  "description": "Begin and manage broker work: begin a task, review it, reserve paths, rebase, take over, recover, suspend, post notes and set UI waivers. To abandon, check, finish, reopen or cancel, use build_work.",
   "effect": "write",
   "record": "summary",
   "retention": {

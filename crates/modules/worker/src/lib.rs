@@ -41,6 +41,9 @@ pub fn argument_names(tool: &str) -> Option<Vec<&'static str>> {
         .or_else(|| browser::rules::arguments(tool))
 }
 
+/// What a call answers while the shutoff switch is on, as during a release.
+pub(crate) const PAUSED: &str = "Tools are switched off right now, mostly for a moment while an update goes live, so this call did nothing. Call it again in about a minute; if it stays so, tell the user.";
+
 /// Longest request line accepted.
 const REQUEST_LIMIT: u64 = 2 * 1024 * 1024;
 /// A caller has this long to send its request line.
@@ -751,7 +754,7 @@ async fn protocol(roots: &files::Roots, output: Value) -> Value {
     match admitted {
         Ok(Ok(true)) => json!({"status":"success","output":output}),
         Ok(Ok(false)) => {
-            json!({"status":"failed","error_kind":"execution_disabled","output":"execution disabled"})
+            json!({"status":"failed","error_kind":"execution_disabled","output":PAUSED})
         }
         Ok(Err(error)) => json!({"status":"failed","output":error.to_string()}),
         Err(_) => json!({"status":"failed","output":"Protocol admission failed"}),
@@ -1190,7 +1193,7 @@ mod tests {
         let disabled = call(&fixture.socket, request).await;
         assert_eq!(
             disabled["result"],
-            json!({"status":"failed","error_kind":"execution_disabled","output":"execution disabled"})
+            json!({"status":"failed","error_kind":"execution_disabled","output":PAUSED})
         );
     }
 
