@@ -40,6 +40,11 @@ Cargo output. A check that raced edits is stale. Finish only when development
 deployment is authorized; it queues one tested release. Inspect and resume the
 same durable job after interruptions; never duplicate an uncertain deployment.
 
+Whoever fixes an issue tracker entry closes it; that is never the user's job. Once the
+fix is live, check the behaviour yourself, then resolve the entry with the commit and a
+note of what you checked (skill `issue_manage`, "Close what you fixed"). Leave it
+`unverified`, and say what is missing, only when you cannot check it.
+
 Runtime containers are `webagent-dev-v3` (API), `webagent-dev-v3-loop` (agent
 loop), `webagent-dev-v3-worker` (tool worker) and `webagent-dev-v3-browser`;
 preserve their separation and stopped rollback snapshots.
