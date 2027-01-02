@@ -5226,9 +5226,9 @@ class WorkerContainerTests(unittest.TestCase):
         self.assertEqual((status["status"],status["restored"]),("failed",True))
         self.assertIn(("rename",W+"-pre-build-"+"j"*36,W),calls)
         self.assertEqual(fixtures.host.capacity_role("/"+W),"worker")
-    def taken_back(self,lost=False,external=True,sick=False):
+    def taken_back(self,lost=False,external=True,sick=False,all_sick=False):
         """A release moves the worker onto its image and is then taken back; `lost`: the earlier worker
-        cannot be started, `sick`: it starts and never gets healthy."""
+        cannot be started, `sick`: it starts and never gets healthy, `all_sick`: nor does a new one."""
         H=fixtures.host;W,job_id=H.WORKER,"j"*36;old,new="sha256:"+"1"*64,"sha256:"+"2"*64;live={"image":new,"external":True}
         boxes={W:{"Id":"old","Image":old,"State":{"Status":"running","Running":True}}}
         with tempfile.TemporaryDirectory() as folder:
@@ -5248,8 +5248,11 @@ class WorkerContainerTests(unittest.TestCase):
                 def start(r,name):
                     if lost and live["image"]==old and boxes[name]["Id"]=="old":raise RuntimeError("fixture start failure")
                     state(name,"running")
-                def healthy(r,name,image):return boxes[name]["State"]["Running"] and boxes[name]["Image"]==image and not(sick and boxes[name]["Id"]=="old")
+                def healthy(r,name,image):return boxes[name]["State"]["Running"] and boxes[name]["Image"]==image and not(sick and boxes[name]["Id"]=="old")and not(all_sick and live["image"]==old)
                 def command(r,argv,**kwargs):return ""
+                def remove(r,name):
+                    if boxes[name]["State"]["Running"]:raise RuntimeError("cannot remove a running container")
+                    del boxes[name]
             job={"job_id":job_id,"reason":"a late test failed","status":"running"}
             def back(job):live.update(image=old,external=external);return {"restored_release_id":"before"}
             broker=types.SimpleNamespace(runner=Runner(),_save=lambda job:None,lock=threading.RLock(),
@@ -5270,6 +5273,12 @@ class WorkerContainerTests(unittest.TestCase):
                 job,boxes,W=self.taken_back(**{fault:True})
                 self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("made 1","running"))
                 self.assertEqual((job["worker_sync"]["status"],job["automatic_rollback"]["status"]),("completed","restored"))
+    def test_the_earlier_worker_starts_again_when_a_new_one_fails_too(self):
+        job,boxes,W=self.taken_back(all_sick=True)
+        self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("old","running"))
+        self.assertEqual((job["worker_sync"]["status"],job["worker_sync"]["restored"]),("failed",True))
+        # The release's own worker stays for a look at it; the second new one is gone.
+        self.assertEqual({name:box["Id"]for name,box in boxes.items()},{W:"old",W+"-failed-build-"+"j"*36:"made 2"})
     def test_an_automatic_restore_brings_the_worker_back_before_the_browser(self):
         # A browser that does not get healthy takes up to 90 s; the worker must not wait for it.
         for back,order in ((True,["worker","browser"]),(False,["worker","new worker","browser"])):

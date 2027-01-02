@@ -26857,13 +26857,18 @@ class Broker:
                     runner.remove(line.strip())
         except Exception as error:
             reason = scrub(str(error), runner.secrets)[:300]
-            restored = False
+            restored, failed = False, WORKER + "-failed-build-" + job_id
             try:
+                new = WORKER if started else candidate
                 if started:
                     runner.stop(WORKER, 15)
-                    runner.rename(WORKER, WORKER + "-failed-build-" + job_id)
-                elif runner.inspect_recovery(candidate) is not None:
-                    runner.rename(candidate, WORKER + "-failed-build-" + job_id)
+                if started or runner.inspect_recovery(candidate) is not None:
+                    # After _restore_worker the release's own worker has that name; this second one then goes, or the
+                    # earlier worker would not get its name back (#1070).
+                    if runner.inspect_recovery(failed) is None:
+                        runner.rename(new, failed)
+                    else:
+                        runner.remove(new)
                 if moved:
                     runner.rename(backup, WORKER)
                     runner.start(WORKER)
