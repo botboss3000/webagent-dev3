@@ -1998,6 +1998,32 @@
       "approved_by": "Chat Designer redesign",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "test-store-needs-account",
+      "hint": "A test that opens a person's store with for_user needs the account first, or it ends with \"Account not found\": insert a user_accounts row (see moved_tests/session.rs) or call create_user_account. A session to delete needs metadata_revision.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "src/storage/*tests*",
+        "src/storage/moved_tests/*.rs"
+      ],
+      "tests": [
+        "session_moved_tests"
+      ],
+      "errors": [
+        "Account not found"
+      ],
+      "evidence": [
+        "job:0ad2d2c5",
+        "job:c1902d57"
+      ],
+      "state": "active",
+      "approved_by": "Browser handover build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
