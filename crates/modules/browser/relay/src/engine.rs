@@ -26,19 +26,19 @@ struct File {
 const FILES: [File; 8] = [
     File {
         name: "tinybrowser.core.wasm",
-        from: "@tinybrowser/wasm@0.0.28/dist/wasm/tinybrowser.core.wasm",
-        size: 17_648_285,
-        sha256: "598a2be387c5e8968281ec730517fcf3f3a766fc5da03c679faa4c67603ffb32",
+        from: "@tinybrowser/wasm@0.0.29/dist/wasm/tinybrowser.core.wasm",
+        size: 19_291_913,
+        sha256: "09a2b78a76ac576b48ebcdffffa1dc8b9bae75b15dad348c5ea66876a2f31d0f",
     },
     File {
         name: "tinybrowser.core2.wasm",
-        from: "@tinybrowser/wasm@0.0.28/dist/wasm/tinybrowser.core2.wasm",
+        from: "@tinybrowser/wasm@0.0.29/dist/wasm/tinybrowser.core2.wasm",
         size: 904,
         sha256: "834fcc61c7ede807a7c9dd662cde92e830b0329414bc475060e46e25b56079a7",
     },
     File {
         name: "tinybrowser.core3.wasm",
-        from: "@tinybrowser/wasm@0.0.28/dist/wasm/tinybrowser.core3.wasm",
+        from: "@tinybrowser/wasm@0.0.29/dist/wasm/tinybrowser.core3.wasm",
         size: 678,
         sha256: "a9b9a3c242fc22e42cdcf2e95bc5705d7e66460773b21429dfdbf929f8444df0",
     },

@@ -10,4 +10,4 @@ License texts: [LICENSE](LICENSE) (MIT for our code) and [NOTICE](NOTICE) (third
 - [QuickJS](https://bellard.org/quickjs/) (Fabrice Bellard & Charlie Gordon) → [QuickJS-NG](https://github.com/quickjs-ng/quickjs) (Saúl Ibarra Corretgé, Ben Noordhuis & contributors) → [rquickjs](https://github.com/DelSkayn/rquickjs) (DelSkayn) → [project forks](https://github.com/tinybrowser-dev/rquickjs)
 - [Obscura](https://github.com/h4ckf0r0day/obscura)
 - [Kitesurf](https://developers.cloudflare.com/browser-run/kitesurf/)
-- [Blitz](https://github.com/DioxusLabs/blitz) / [DioxusLabs](https://github.com/DioxusLabs) (parse/style/layout/paint owner: `blitz-dom`/`blitz-html`/`blitz-paint`/`blitz-traits` + `anyrender`)
+- [Blitz](https://github.com/DioxusLabs/blitz) / [DioxusLabs](https://github.com/DioxusLabs) (origin of parts of our `dom`, `style`, `layout`, and `paint` crates, plus `anyrender`)

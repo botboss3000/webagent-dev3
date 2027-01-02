@@ -1,6 +1,6 @@
 # tinybrowser
 
-The JavaScript half of [`@tinybrowser/wasm`](https://www.npmjs.com/package/@tinybrowser/wasm) 0.0.28
+The JavaScript half of [`@tinybrowser/wasm`](https://www.npmjs.com/package/@tinybrowser/wasm) 0.0.29
 (MIT; `LICENSE`, `NOTICE` and `CREDITS.md` are the package's own), the engine of the browser on an
 agent's Browser page (`docs/browser-page.md`). The WebAssembly half and the fonts are too large for this
 folder: the server fetches the same version (`crates/modules/browser/relay/src/engine.rs`).

@@ -12,9 +12,41 @@ links). MPL-2.0 requires offering Corresponding Source for those covered
 files; the crates.io / GitHub links below are that offer for unmodified
 dependencies.
 
+## MIT OR Apache-2.0 (in-tree Blitz-derived code)
+
+Parts of `crates/dom`, `crates/style`, `crates/layout`, and `crates/paint`
+originate from Blitz (https://github.com/DioxusLabs/blitz) and are
+dual-licensed under MIT OR Apache-2.0. `crates/layout/src/stylo_taffy` and
+the `stylo-taffy` code in `crates/style` are additionally licensed under
+MPL-2.0.
+
+## Apache-2.0 / MIT (Vello, Kitesurf, Rune-derived rendering code)
+
+- `third_party/vello` (`vello_common`, `vello_cpu`, `glifo`) is built from
+  https://github.com/tinybrowser-dev/vello, a fork of Linebender Vello
+  (https://github.com/linebender/vello, Apache-2.0 OR MIT), carrying patches
+  for `backdrop-filter`, `ColorMatrix`, shared gradient LUTs, bounded row
+  bands, and fine-kernel optimizations from Cloudflare Kitesurf
+  (https://github.com/cloudflare/kitesurf, Copyright (c) 2026 Cloudflare, Inc.,
+  Apache-2.0).
+- `crates/paint/src/svg.rs` is derived from `anyrender_svg` (Linebender /
+  Vello Authors, Apache-2.0 OR MIT).
+- `crates/jpeg/src/rows.rs` (restart-interval JPEG MCU row caching and reuse)
+  is derived from Cloudflare Kitesurf (https://github.com/cloudflare/kitesurf,
+  Apache-2.0).
+- Tile-based dirty tracking, scroll pixel blitting, and parked worker pool in
+  `crates/paint/src/raster/` follow the design of Rune's CPU renderer
+  (https://github.com/anomalyco/rune, MIT).
+
 ## MPL-2.0
 
-Stylo and related CSS crates (Mozilla Public License 2.0):
+In-tree files under MPL-2.0:
+
+- crates/style/assets/default.css — user-agent stylesheet derived from
+  Mozilla Gecko / Blitz (Mozilla Public License 2.0)
+
+Stylo and related CSS crates (Mozilla Public License 2.0). Stylo and selectors
+are built from https://github.com/tinybrowser-dev/stylo, a modified copy:
 
 - stylo — https://crates.io/crates/stylo
 - stylo_atoms — https://crates.io/crates/stylo_atoms
@@ -51,6 +83,14 @@ generated via icu4x-datagen.
 License: https://www.unicode.org/license.txt
 Crates index: https://crates.io/crates/icu_provider
 
+## Independent JPEG Group License
+
+This software is based in part on the work of the Independent JPEG Group.
+
+The `jpeg-encoder` crate (https://crates.io/crates/jpeg-encoder) is licensed
+under (MIT OR Apache-2.0) AND IJG. Its forward DCT is ported from code that is
+copyright (C) 1991-2020, Thomas G. Lane, Guido Vollbeding.
+
 ## Public Suffix List
 
 crates/cookies/src/public_suffix_list.dat — snapshot from
@@ -64,7 +104,10 @@ list).
 
 Static Linux and Android builds enabled with the `vendored-tls` feature statically link OpenSSL via `openssl-src` (https://crates.io/crates/openssl-src). OpenSSL 3.x is licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).
 
-## SIL Open Font License 1.1 (built-in fallback font)
+## SIL Open Font License 1.1 (built-in fonts)
+
+crates/layout/assets/moz-bullet-font.otf ("Mozilla Bullet", Mats Palmgren /
+Mozilla) is distributed under the SIL Open Font License, Version 1.1.
 
 crates/renderer/assets/fallback-sans.woff2 ("TinyBrowser Sans") is a Basic Latin
 subset derived from Liberation Sans Regular 2.1.5
