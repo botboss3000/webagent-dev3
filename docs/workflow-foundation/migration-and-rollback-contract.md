@@ -43,8 +43,9 @@ foreign rows, or malformed encrypted records rather than silently choosing one
 copy. When one agent is the cause, the start error names its ID and the reason.
 The legacy row of an agent that was deleted stays too. The deletion writes the agent's ID to `agent_deletions` in
 `app.db`, and the start passes over the legacy rows of those agents only.
-The record goes when the ID is registered again. The rows passed over still count in the digest. A version from
-before 2027 does not know the record: once such an agent was deleted, that version refuses to start.
+The record goes when the ID is registered again. The rows passed over still count in the digest. A version
+whose code does not create `agent_deletions` does not know the record: once such an agent was deleted, that
+version refuses to start.
 This migration never opens or copies user session databases.
 
 ## An agent stopped by the safety check

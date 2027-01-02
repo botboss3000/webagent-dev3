@@ -33,7 +33,9 @@ for each side. A missing installation key is never replaced while this file exis
 **Index.** For the app's own accounts `account_index` is written after an account is made and cleared after it is deleted,
 each in its own transaction. Every start adds missing entries. Every access check
 finds the person's group through it: no entry means an app account, and a wrong entry refuses that person, because
-their record must also be in that group's file.
+their record must also be in that group's file. If the entry of one of the app's own accounts
+names another group, the next start of the app fails as well, because adding the missing entry conflicts with it;
+correct or delete that row first.
 
 ## A new installation
 
