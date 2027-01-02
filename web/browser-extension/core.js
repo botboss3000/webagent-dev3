@@ -20,7 +20,7 @@ const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.22.0';
+const VERSION = '0.23.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -49,7 +49,7 @@ const APP_HOSTS = chrome.runtime.getManifest().content_scripts.flatMap(script =>
 const drafts = draftTabs(session, chrome.declarativeNetRequest);
 // Whether the call under way may have changed something (#810, guard.js effectTracker).
 const effects = effectTracker();
-// `kind` names the cause in one word (KINDS in guard.js); the text may quote a website.
+// `kind` names the cause in one word (TROUBLES in crates/modules/browser/src/own.rs); the text may quote a website.
 const failure = (message, kind = 'refused', started = false) => Object.assign(new Error(message), {started, kind});
 // A failure on its way through keeps what it says of its cause and effect.
 const passOn = error => failure(String(error.message || error), error.kind || 'failed', error.started === true);

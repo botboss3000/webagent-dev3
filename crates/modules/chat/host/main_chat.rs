@@ -896,6 +896,12 @@ mod tests {
                 .unwrap();
             assert!(list.is_some(), "{request}");
         }
+        for document in webagent_access::browser_choice::chat_documents(&parent) {
+            app.store
+                .put(&document, &json!({"of":parent}))
+                .await
+                .unwrap();
+        }
         let at = revision(parent.clone()).await;
         assert!(crate::delete_session_api(
             webagent_app_state::State(app.clone()),
@@ -904,6 +910,10 @@ mod tests {
         )
         .await
         .is_ok());
+        for document in webagent_access::browser_choice::chat_documents(&parent) {
+            let left = app.store.get(&document).await.unwrap();
+            assert!(left.is_none(), "{document}");
+        }
         for sid in [parent.as_str(), child.as_str()] {
             let marker = store.get(&format!("session:{sid}")).await.unwrap().unwrap();
             assert_eq!(marker["status"], "deleted", "{sid}");

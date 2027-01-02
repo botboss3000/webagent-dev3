@@ -429,7 +429,7 @@ export function goneText(id, gone, named) {
 }
 
 // The cause in a refusal of tabRefusal, as one word of failure() in core.js.
-export const refusalKind = refusal => /^This tab is not one/.test(refusal) ? 'no_tab'
+export const refusalKind = refusal => /^This tab is not one/.test(refusal) ? 'no_tab' : /^The user has not agreed/.test(refusal) ? 'not_agreed'
   : /has no address yet/.test(refusal) ? 'not_started' : 'site';
 
 // What a page that a click, typing or key in an agent tab opened in a new tab becomes (A2):

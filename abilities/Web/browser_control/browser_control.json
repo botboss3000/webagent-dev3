@@ -3,7 +3,7 @@
   "kind": "ability",
   "icon": "app-window",
   "color": "#7aa2f7",
-  "description": "Look at and act on web pages in a private server browser or, when the agent's owner chooses Own or Both, in the person's own browser through the browser extension, or, with Browser page, in a browser inside the app on the person's device: read rendered text, click and type with approval; on the server browser and in the browser inside the app attach screenshots; on the server browser also measure, sample colours, time pages, check screen sizes and dark mode, and stay signed in to sites the user saved a sign-in for.",
+  "description": "Look at and act on web pages in a private server browser or, when the agent's owner chooses Own, Both or My browser, then server, in the person's own browser through the browser extension, or, with Browser page, in a browser inside the app on the person's device: read rendered text, click and type with approval; on the server browser and in the browser inside the app attach screenshots; on the server browser also measure, sample colours, time pages, check screen sizes and dark mode, and stay signed in to sites the user saved a sign-in for.",
   "skill_summary": "Server browser, the person's own browser or the one inside the app (agent's Browser setting; browser_status says which): read and act on pages everywhere; screenshots on the server browser and the one inside the app; sign-ins, measuring and development tools on the server browser only.",
   "order": 2,
   "placeholder": false,
@@ -33,6 +33,10 @@
             "label": "Both, agent picks"
           },
           {
+            "value": "own_server",
+            "label": "My browser, then server"
+          },
+          {
             "value": "page",
             "label": "Browser page"
           },
@@ -41,7 +45,7 @@
             "label": "Browser page, then server"
           }
         ],
-        "hint": "Which browser the agent works in. Browser page, then server: when the person closes the app, the agent goes on in the server browser."
+        "hint": "Which browser the agent works in. The choices with \"then server\" go on in the server browser when the person closes their own browser, or the app."
       },
       {
         "key": "app_wait_minutes",
@@ -85,7 +89,8 @@
           "browser": [
             "server",
             "own",
-            "both"
+            "both",
+            "own_server"
           ]
         }
       },
@@ -100,7 +105,8 @@
           "browser": [
             "server",
             "own",
-            "both"
+            "both",
+            "own_server"
           ]
         }
       },

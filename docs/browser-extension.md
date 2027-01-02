@@ -53,7 +53,7 @@ docs/roadmap/browser-control-merge.md).
 `read`, `scroll`, `close` (and `screenshot` during a draft check) and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
 0.10.0 (`own::SHARED_MIN`): the queued call is marked `shared` and `rules::offered_to` gives it only to an
 extension that new, also after `forget` returns it to the queue, so an older linked browser never takes it. Everything else is refused before it is queued, with the reason; nothing falls back to
-the server browser. A switch away from the own browser withdraws an action the extension has not taken yet (under
+the server browser, except that under My browser, then server a run goes on there once this browser is gone ([browser-page-away.md](browser-page-away.md)). A switch away from the own browser withdraws an action the extension has not taken yet (under
 the same gate as `ack`); one it took reports its result. Since broker task `browser-extension-removal` this is the
 only way an agent reaches the extension: the Browser Extension ability and its `browser_extension_status` and
 `browser_extension_action` tools are gone (see docs/roadmap/browser-control-merge.md, part 2b). Linked devices,

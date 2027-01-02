@@ -2467,7 +2467,7 @@ async fn browser_status(
     }
     let record = app.store.get(&key).await?.unwrap_or(Value::Null);
     let record = match choice::away_run(&record) {
-        Some(_) if !choice::may_move(&visibility) => Value::Null,
+        Some(_) if choice::home(&visibility).is_none() => Value::Null,
         _ => record,
     };
     let devices = device_list(&app.store, host.actor()).await?;
@@ -2491,6 +2491,10 @@ async fn browser_status(
         ("ready", String::new())
     };
     let in_use = choice::effective(&visibility);
+    // It may go on in the server browser, which only a call it waited for starts.
+    if own_browser == "offline" && choice::home(&visibility) == Some(in_use) {
+        next_step = "The person's own browser is not open. Make your browser_read call anyway: it waits for that browser, and its result says how you go on. Do not end your turn before that.".into();
+    }
     let mut output = json!({"setting":setting,
         "browser":choice::label(in_use),
         "chosen_by":record["set_by"],"reason":record["reason"],"own_browser":own_browser});
@@ -2510,8 +2514,13 @@ async fn browser_status(
         }
     } else if in_use == choice::Browser::Server {
         output["sites"] = json!("browser_read allowed_sites lists the server browser's sites");
-        if setting == choice::PAGE_SERVER {
-            next_step = "The person closed the app, so this run goes on in the server browser until it ends or they bring it back.".into();
+        let gone = match choice::home(&visibility) {
+            Some(choice::Browser::Own) => Some("The person's own browser is gone"),
+            Some(_) => Some("The person closed the app"),
+            None => None,
+        };
+        if let Some(gone) = gone {
+            next_step = format!("{gone}, so this run goes on in the server browser until it ends or they bring it back.");
         }
     }
     if !next_step.is_empty() {
@@ -2540,10 +2549,13 @@ async fn decided_browser(
     };
     let visibility = crate::session_agent_abilities(app, call.sid).await?;
     let now = choice::effective(&visibility);
-    if choice::may_move(&visibility) {
+    if let Some(home) = choice::home(&visibility) {
         let record = &visibility[choice::VISIBILITY_KEY];
         // The server browser is only for the run that went there, never for another one of the chat.
-        if now == choice::Browser::Server && !choice::went(record, call.run_id) {
+        // Nor for the other calls of the step that moved, which were written for the browser it left.
+        if now == choice::Browser::Server
+            && (!choice::went(record, call.run_id) || choice::moved_in(record, &run["model_turn"]))
+        {
             return Ok(Err(choice::CHANGED_REFUSAL));
         }
         if choice::came_back(record, call.run_id) {
@@ -2558,8 +2570,10 @@ async fn decided_browser(
                     let mut told = record.clone();
                     told["heard"] = step.clone();
                     app.store.put(&key, &told).await?;
+                    // It waits for that browser again instead of leaving at once.
+                    forget_missed(app, call.sid).await?;
                 }
-                return Ok(Err(choice::BACK));
+                return Ok(Err(choice::back_text(home)));
             }
         }
     }
@@ -2569,6 +2583,19 @@ async fn decided_browser(
         Some(browser) if browser != now => Err(choice::CHANGED_REFUSAL),
         Some(browser) => Ok(browser),
     })
+}
+
+/// Forgets that a run of the chat `sid` waited in vain ([`rules::page::still_away`]).
+async fn forget_missed(app: &App, sid: &str) -> Result<()> {
+    app.store
+        .update(&rules::page::chat(sid), |chat| {
+            let mut chat = chat;
+            if let Some(fields) = chat.as_mut().and_then(Value::as_object_mut) {
+                fields.remove("missed");
+            }
+            (chat, ())
+        })
+        .await
 }
 
 /// The browser the chat uses now: the agent's setting and, under `both`, the chat's record.
@@ -2621,6 +2648,14 @@ async fn extension_action(
     let chat_key = rules::page::chat(call.sid);
     let linked = |d: &&Value| new_enough(d) && d["outdated"] != true;
     let away = !online && !outdated && devices.iter().any(|d| linked(&d));
+    let ids = |devices: &[Value]| -> Vec<String> {
+        devices
+            .iter()
+            .filter(linked)
+            .filter_map(|d| d["id"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let before = ids(&devices);
     let there = |d: &Value| d["online"] == true || away;
     // A browser that reads `blocked_sites` lets a parent of a blocked host open; an older one that
     // takes the call still gets the merged never-list (`offer`).
@@ -2635,10 +2670,15 @@ async fn extension_action(
             .map(|d| d["last_seen"].as_u64());
         let seen = json!({"seen":last.max().flatten()});
         if rules::page::still_away(&chat, &seen, call.run_id) {
+            if let Ok(Some(went)) =
+                leave_own(app, call, &user, &agent, minutes, &before, &before).await
+            {
+                return Ok(went);
+            }
             return Ok(app_closed(&rules::own::away(None)));
         }
     } else if !online {
-        // Never the server browser instead: the person sets up or opens their own.
+        // Never the server browser instead, whatever the setting: the person sets up or opens their own.
         let (kind, output) = if outdated {
             ("extension_too_old", format!("The person's {} browser extension is too old for this; ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again). Nothing was done.", webagent_configuration::brand::name(), install_url()))
         } else if devices.is_empty() {
@@ -2813,15 +2853,35 @@ async fn extension_action(
                 let missed = json!({"run":call.run_id,"until":doc["until"]});
                 // The chat's record never decides how the call itself ended.
                 let _ = note_page_chat(app, &chat_key, "missed", missed).await;
+                if draft.is_none() {
+                    let after = ids(&back);
+                    let went = leave_own(app, call, &user, &agent, minutes, &before, &after).await;
+                    if let Ok(Some(went)) = went {
+                        return Ok(went);
+                    }
+                }
                 return Ok(app_closed(&rules::own::away(Some(minutes))));
             }
         }
         result["no_effect"] = json!(true);
+    } else if draft.is_none()
+        && doc["device"].is_string()
+        && access::browser_choice::own_may_move(&visibility)
+    {
+        // Addresses of the person's own browser are kept only where a move may need them.
+        if result["status"] == "success" {
+            let _ = note_address(app, &chat_key, &user, &result["output"]).await;
+        }
+        let last = rules::own::answered(call.run_id, &doc);
+        let _ = note_page_chat(app, &chat_key, "own_last", last).await;
     }
     if result["status"] == "success" && draft.is_none() {
         let first = note_page_chat(app, &chat_key, "told", json!(now())).await;
         if first.unwrap_or(false) {
-            result["keep_open_note"] = json!(rules::own::keep_open(minutes));
+            let own = access::browser_choice::Browser::Own;
+            let goes_on = moves(app, call, &user, &agent, own, &visibility).await;
+            let goes_on = goes_on.unwrap_or(false);
+            result["keep_open_note"] = json!(rules::own::keep_open(minutes, goes_on));
         }
     }
     if !whole && result["status"] == "success" {
@@ -3063,7 +3123,8 @@ async fn page_action(
         let seen = app.store.get(&rules::page::seen(&user, &agent)).await?;
         if rules::page::still_away(&chat, &seen.unwrap_or(Value::Null), call.run_id) {
             if draft.is_none() {
-                if let Ok(Some(went)) = go_on(app, call, &user, &agent, minutes).await {
+                let page = access::browser_choice::Browser::Page;
+                if let Ok(Some(went)) = go_on(app, call, &user, &agent, page, minutes).await {
                     return Ok(went);
                 }
             }
@@ -3095,7 +3156,8 @@ async fn page_action(
             // The chat's record never decides how the call itself ended.
             let _ = note_page_chat(app, &chat_key, "missed", missed).await;
             if draft.is_none() {
-                if let Ok(Some(went)) = go_on(app, call, &user, &agent, minutes).await {
+                let page = access::browser_choice::Browser::Page;
+                if let Ok(Some(went)) = go_on(app, call, &user, &agent, page, minutes).await {
                     return Ok(went);
                 }
             }
@@ -3107,7 +3169,8 @@ async fn page_action(
         let _ = note_address(app, &chat_key, &user, &result["output"]).await;
         let first = note_page_chat(app, &chat_key, "told", json!(now())).await;
         if first.unwrap_or(false) {
-            let goes_on = moves(app, call, &user, &agent, &visibility).await;
+            let page = access::browser_choice::Browser::Page;
+            let goes_on = moves(app, call, &user, &agent, page, &visibility).await;
             let goes_on = goes_on.unwrap_or(false);
             result["keep_open_note"] = json!(rules::page::keep_open(minutes, goes_on));
         }
@@ -3157,43 +3220,75 @@ async fn note_address(app: &App, key: &str, user: &str, output: &Value) -> Resul
     Ok(())
 }
 
-/// Lets the call's run go on in the server browser now that the app stayed closed, and says so in
-/// the call's result; `None` where it may not ([`moves`], by the settings as they are now).
-async fn go_on(
+/// [`go_on`] from the person's own browser, unless they took it back ([`rules::own::gone`]): the
+/// linked browsers' ids as the wait began and now.
+async fn leave_own(
     app: &App,
     call: tools::native::Call<'_>,
     user: &str,
     agent: &str,
     minutes: u64,
+    before: &[String],
+    after: &[String],
+) -> Result<Option<Value>> {
+    let chat = app.store.get(&rules::page::chat(call.sid)).await?;
+    let last = chat.map_or(Value::Null, |mut chat| chat["own_last"].take());
+    let before: Vec<&str> = before.iter().map(String::as_str).collect();
+    let after: Vec<&str> = after.iter().map(String::as_str).collect();
+    if !rules::own::gone(&last, call.run_id, &before, &after) {
+        // The run's next call, which no longer sees what was unlinked, does not leave either.
+        let taken = json!({"run":call.run_id,"taken":true});
+        note_page_chat(app, &rules::page::chat(call.sid), "own_last", taken).await?;
+        return Ok(None);
+    }
+    let own = access::browser_choice::Browser::Own;
+    go_on(app, call, user, agent, own, minutes).await
+}
+
+/// Lets the call's run go on in the server browser now that `from`, the app's browser or the
+/// person's own, stayed away, and says so in the call's result; `None` where it may not ([`moves`], by the settings as they are now).
+async fn go_on(
+    app: &App,
+    call: tools::native::Call<'_>,
+    user: &str,
+    agent: &str,
+    from: access::browser_choice::Browser,
+    minutes: u64,
 ) -> Result<Option<Value>> {
     use access::browser_choice as choice;
     let visibility = crate::session_agent_abilities(app, call.sid).await?;
-    if !moves(app, call, user, agent, &visibility).await? {
+    if !moves(app, call, user, agent, from, &visibility).await? {
         return Ok(None);
     }
     let chat = app.store.get(&rules::page::chat(call.sid)).await?;
     let tabs = chat.map_or(Value::Null, |mut chat| chat["tabs"].take());
     let key = format!("{}{}", choice::CHAT_RECORD, call.sid);
-    app.store
-        .put(&key, &choice::away_record(call.run_id, now()))
-        .await?;
+    let run = app.store.get(&crate::key("run", call.run_id)).await?;
+    let mut went = choice::away_record(call.run_id, now());
+    went["step"] = run.map_or(Value::Null, |mut run| run["model_turn"].take());
+    app.store.put(&key, &went).await?;
+    let output = if from == choice::Browser::Own {
+        rules::own::moved(minutes, &tabs, user)
+    } else {
+        rules::page::moved(minutes, &tabs, user)
+    };
     Ok(Some(
-        json!({"status":"failed","no_effect":true,"moved_to":"server",
-        "output":rules::page::moved(minutes, &tabs, user),
+        json!({"status":"failed","no_effect":true,"moved_to":"server","output":output,
         "source_kind":"untrusted_browser_observation"}),
     ))
 }
 
-/// Whether the call's run goes on in the server browser now that the app stayed closed: the agent's
+/// Whether the call's run goes on in the server browser when `from` stays away: the agent's
 /// setting says so, the person has an account and may use that browser with this agent.
 async fn moves(
     app: &App,
     call: tools::native::Call<'_>,
     user: &str,
     agent: &str,
+    from: access::browser_choice::Browser,
     visibility: &Value,
 ) -> Result<bool> {
-    if !access::browser_choice::may_move(visibility) {
+    if access::browser_choice::home(visibility) != Some(from) {
         return Ok(false);
     }
     let caller = app.store.live_access(user, agent).await?;
@@ -3966,6 +4061,197 @@ mod tests {
             note.contains("own browser") && note.contains("3 minutes"),
             "{note}"
         );
+        assert!(note.contains("you stop there"), "{note}");
+        let kept = app.store.get(&rules::page::chat(&sid)).await.unwrap();
+        assert!(kept.unwrap()["tabs"].is_null(), "no address without a move");
+    }
+
+    /// "My browser, then server": the run, and only it, goes on in the server browser when the
+    /// person's own browser stays away, hears the addresses, and can be brought back.
+    #[tokio::test]
+    async fn a_run_goes_on_when_the_persons_own_browser_is_gone() {
+        use crate::runtime_tests::set_tool_permission;
+        use access::browser_choice::{self as choice, Browser};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        crate::runtime_tests::enable_ability(&app, "browser_control").await;
+        let sid = crate::runtime_tests::conversation(&app).await;
+        let store = app.store.for_agent("shared_default").await.unwrap();
+        let mut settings = store.agent_abilities_for("shared_default").await.unwrap();
+        let revision = settings["revision"].as_u64().unwrap();
+        settings["settings"][rules::SERVER_ABILITY] =
+            json!({"browser":choice::OWN_SERVER,"allow_sites":"shop.example"});
+        store
+            .save_agent_abilities(&settings, revision)
+            .await
+            .unwrap();
+        let act = |run_id: &'static str, pending_id: &'static str, draft: Option<&'static str>| {
+            let (app, sid) = (app.clone(), sid.clone());
+            async move {
+                let call = tools::native::Call {
+                    sid: &sid,
+                    run_id,
+                    generation: "",
+                    pending_id,
+                };
+                let read = json!({"action":"read"});
+                extension_action(&app, call, &read, draft, CancellationToken::new())
+                    .await
+                    .unwrap()
+            }
+        };
+        let run = crate::runtime_tests::queued(&app, &sid).await;
+        let run: &'static str = Box::leak(run.into_boxed_str());
+        // Without a linked browser the person sets one up: no move.
+        let none = act(run, "a", None).await;
+        assert_eq!(none["error_kind"], "extension_not_linked");
+        assert!(none["moved_to"].is_null());
+        let (_, identity) = sign_in(&app).await;
+        let mut device = linked_device(&app, &identity).await;
+        device.insert(VERSION_HEADER, "0.19.0".parse().unwrap());
+        queue_read(&app, 1).await;
+        let _ = next(State(app.clone()), device.clone()).await.unwrap();
+        let prefix = format!("{CALLS}admin:");
+        for call in app.store.list(&prefix).await.unwrap() {
+            let key = format!("{prefix}{}", call["id"].as_str().unwrap());
+            app.store.delete(&key).await.unwrap();
+        }
+        let seen = |at: u64| {
+            let app = app.clone();
+            async move {
+                let devices = format!("{DEVICES}admin:");
+                let mut device = app.store.list(&devices).await.unwrap().remove(0);
+                device["last_seen"] = json!(at);
+                let key = format!("{devices}{}", device["id"].as_str().unwrap());
+                app.store.put(&key, &device).await.unwrap();
+            }
+        };
+        let closed_at = now() - 600;
+        // Ends the wait of the one call in line.
+        let over = || {
+            let (app, prefix) = (app.clone(), prefix.clone());
+            async move {
+                loop {
+                    let calls = app.store.list(&prefix).await.unwrap();
+                    if let Some(mut call) = calls.into_iter().find(|c| c["state"] == "pending") {
+                        call["until"] = json!(now() - 1);
+                        let key = format!("{prefix}{}", call["id"].as_str().unwrap());
+                        app.store.put(&key, &call).await.unwrap();
+                        return;
+                    }
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                }
+            }
+        };
+        // The browser works: the agent says what happens when it is closed, and the address is kept.
+        let takes = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            let offered = next(State(app.clone()), device.clone()).await.unwrap().0;
+            let id = offered["call"]["id"].clone();
+            let taken = ack(State(app.clone()), device.clone(), Json(json!({"id":id}))).await;
+            assert!(taken.is_ok());
+            let output = json!({"tab":1,"url":"https://shop.example/cart","text":"Hello"});
+            let done = json!({"id":id,"output":output});
+            let _ = result(State(app.clone()), device.clone(), Json(done))
+                .await
+                .unwrap();
+        };
+        let (works, ()) = tokio::join!(act(run, "b", None), takes);
+        let note = works["keep_open_note"].as_str().unwrap();
+        assert!(note.contains("you go on in the server's browser"), "{note}");
+        // An open browser that does not take the call is not gone.
+        seen(now() + 30).await;
+        let (refused, ()) = tokio::join!(act(run, "c", None), over());
+        assert_eq!(refused["error_kind"], "browser_not_open");
+        assert!(refused["moved_to"].is_null());
+        // Who may not use the server browser does not go there.
+        seen(closed_at).await;
+        set_tool_permission(&app, "browser_read", access::Permission::Off).await;
+        let (stays, ()) = tokio::join!(act("other", "d", None), over());
+        assert!(stays["app_closed"] == true && stays["moved_to"].is_null());
+        set_tool_permission(&app, "browser_read", access::Permission::Auto).await;
+        // A draft check never moves.
+        let check = act(run, "e", Some("a-task")).await;
+        assert!(check["moved_to"].is_null() && check["no_effect"] == true);
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Own);
+        let (went, ()) = tokio::join!(act(run, "f", None), over());
+        assert_eq!(went["moved_to"], "server", "{went}");
+        assert!(went["no_effect"] == true && went["app_closed"].is_null());
+        let text = went["output"].as_str().unwrap();
+        assert!(
+            text.contains("own browser") && text.contains("https://shop.example/cart"),
+            "{text}"
+        );
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Server);
+        let decided = |run_id: &'static str| {
+            let (app, sid) = (app.clone(), sid.clone());
+            async move {
+                let call = tools::native::Call {
+                    sid: &sid,
+                    run_id,
+                    generation: "",
+                    pending_id: "none",
+                };
+                decided_browser(&app, call).await.unwrap()
+            }
+        };
+        assert_eq!(decided(run).await, Ok(Browser::Server));
+        assert!(decided("other").await.is_err(), "only the run that went");
+        // The other calls of the step that moved were written for the person's browser.
+        let place = format!("{}{sid}", choice::CHAT_RECORD);
+        let mut step = app.store.get(&key("run", run)).await.unwrap().unwrap();
+        step["model_turn"] = json!(7);
+        app.store.put(&key("run", run), &step).await.unwrap();
+        let mut same = app.store.get(&place).await.unwrap().unwrap();
+        same["step"] = json!(7);
+        app.store.put(&place, &same).await.unwrap();
+        assert_eq!(decided(run).await, Err(choice::CHANGED_REFUSAL));
+        step["model_turn"] = json!(8);
+        app.store.put(&key("run", run), &step).await.unwrap();
+        assert_eq!(decided(run).await, Ok(Browser::Server));
+        // Brought back, it hears so and waits for the person's browser again before it leaves.
+        let back = choice::back_record(run, Browser::Own, 1);
+        app.store.put(&place, &back).await.unwrap();
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Own);
+        assert_eq!(decided(run).await, Err(choice::OWN_BACK));
+        let (again, ()) = tokio::join!(act(run, "g", None), over());
+        assert_eq!(again["moved_to"], "server", "after another wait");
+        // Unlinked while the call waits, with an older browser still linked: the person took it back,
+        // so nothing moves.
+        let devices = format!("{DEVICES}admin:");
+        let mut old = app.store.list(&devices).await.unwrap().remove(0);
+        let used = format!("{devices}{}", old["id"].as_str().unwrap());
+        old["id"] = json!("old-browser");
+        app.store
+            .put(&format!("{devices}old-browser"), &old)
+            .await
+            .unwrap();
+        app.store.put(&place, &back).await.unwrap();
+        assert_eq!(decided(run).await, Err(choice::OWN_BACK));
+        let unlinked = async {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            app.store.delete(&used).await.unwrap();
+            over().await;
+        };
+        let (left, ()) = tokio::join!(act(run, "h", None), unlinked);
+        assert!(
+            left["moved_to"].is_null() && left["no_effect"] == true,
+            "{left}"
+        );
+        let next = act(run, "i", None).await;
+        assert!(next["moved_to"].is_null(), "nor does the next call: {next}");
+        app.store
+            .put(&place, &choice::away_record(run, 1))
+            .await
+            .unwrap();
+        // Gone with the run: the next one starts in the person's browser.
+        let mut ended = app.store.get(&key("run", run)).await.unwrap().unwrap();
+        ended["status"] = json!("completed");
+        app.store.put(&key("run", run), &ended).await.unwrap();
+        assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Own);
+        // What the chat kept of its browsers is known to what deletes a chat.
+        let kept = rules::page::chat(&sid);
+        assert!(choice::chat_documents(&sid).contains(&kept));
+        assert!(app.store.get(&kept).await.unwrap().is_some());
     }
 
     #[tokio::test]
@@ -4559,7 +4845,7 @@ mod tests {
         assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Server);
         // Brought back by the person: every call of its next step hears so, later ones don't.
         let place = format!("{}{sid}", access::browser_choice::CHAT_RECORD);
-        let back = access::browser_choice::back_record(run, 1);
+        let back = access::browser_choice::back_record(run, Browser::Page, 1);
         app.store.put(&place, &back).await.unwrap();
         assert_eq!(chat_browser(&app, &sid).await.unwrap(), Browser::Page);
         assert!(decided("another").await.is_err());

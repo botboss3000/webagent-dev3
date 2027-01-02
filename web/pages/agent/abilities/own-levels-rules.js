@@ -11,7 +11,7 @@ const MODES = [['allow', 'Allow'], ['require_approval', 'Ask first'], ['off', 'O
 
 /** Whether the Browser setting lets the agent use the person's own browser. */
 export function usesOwn(setting) {
-  return setting === 'own' || setting === 'both';
+  return ['own', 'both', 'own_server'].includes(setting);
 }
 
 /** The modes a row offers: sign-in is Off only until the own browser can sign in. */

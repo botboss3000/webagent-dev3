@@ -1,6 +1,6 @@
 //! Browser Control in the browser inside the app, on the person's own device
 //! (docs/browser-page.md): the action a tool call becomes there, the websites it may use, and
-//! which of the person's open app pages takes it. Only the setting `page_server` lets a run go on in the
+//! which of the person's open app pages takes it. Only the setting `page_server` lets its run go on in the
 //! server browser when the app stays closed (docs/browser-page-away.md).
 
 use crate::{own, own_sites, site_allowed, OwnSites, OFFLINE_SECS};
@@ -189,10 +189,9 @@ pub fn note_address(chat: &mut Value, user: &str, output: &Value) -> bool {
     true
 }
 
-/// What the agent hears when its run for `user` goes on in the server browser, `tabs` as
-/// [`note_address`] kept them: only that person's own, since others in the chat have theirs.
-pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
-    let minutes = if waited == 1 { "minute" } else { "minutes" };
+/// What was open when a run for `user` moved, `tabs` as [`note_address`] kept them: only that
+/// person's own, since others in the chat have theirs.
+pub(crate) fn last_open(tabs: &Value, user: &str) -> String {
     let open: Vec<&str> = tabs
         .as_array()
         .into_iter()
@@ -201,11 +200,17 @@ pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
         .filter(|tab| tab["user"] == user)
         .filter_map(|tab| tab["url"].as_str())
         .collect();
-    let open = if open.is_empty() {
+    if open.is_empty() {
         "No page was open.".to_owned()
     } else {
         format!("Last open there, newest first: {}", open.join(" , "))
-    };
+    }
+}
+
+/// What the agent hears when its run for `user` goes on in the server browser ([`last_open`]).
+pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
+    let minutes = if waited == 1 { "minute" } else { "minutes" };
+    let open = last_open(tabs, user);
     format!("The person closed the app, and no page of it answered for {waited} {minutes}, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before. What was typed into forms is not carried over, nor is a sign-in the person did not save; a saved sign-in, also one they saved in the app's browser, is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it; `app_signed_in` is about this app only. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked. Tell the person in one sentence that you go on in the server's browser because the app was closed. {open}")
 }
 

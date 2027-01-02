@@ -249,15 +249,49 @@ pub fn away(waited: Option<u64>) -> String {
     format!("The browser you use is the person's own, with the extension, and it did not answer{waited}: they closed it, their computer sleeps or the connection is lost. Nothing was done. Do not call the browser again now. First finish what needs no browser. Then end your turn: say what is done, what is left, that they should open their browser (Chrome or Firefox) again, and that you go on when they press Continue or send a message.")
 }
 
-/// What the agent is asked with the first result of a chat in the person's own browser.
+/// What the agent hears when its run for `user` goes on in the server browser because the person's
+/// own browser stayed away; `tabs` as in [`crate::page::moved`].
 #[must_use]
-pub fn keep_open(minutes: u64) -> String {
+pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
+    let minutes = if waited == 1 { "minute" } else { "minutes" };
+    let open = crate::page::last_open(tabs, user);
+    format!("The person's own browser did not answer for {waited} {minutes}: they closed it, their computer sleeps or the connection is lost, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before, and target elements with selector. What was typed into forms is not carried over, nor is a sign-in of their own browser: only one they saved for this app is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it and do not try to go round it; `app_signed_in` is about this app only. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked; if you cannot see it there, do not repeat it and say so. Tell the person in one sentence that you go on in the server's browser because theirs is not open. {open}")
+}
+
+/// Notes which browser answered the last call of `run`, and whether the person had taken it over
+/// then ([`gone`]). `call` is the call's record: it says so also when what the call did is unknown.
+#[must_use]
+pub fn answered(run: &str, call: &Value) -> Value {
+    json!({"run":run,"device":call["device"],"taken":call["kind"] == "extension_taken_over"})
+}
+
+/// Whether the browser `run` works in is away, so that the run may go on elsewhere. `before` and
+/// `after` are the ids of the linked browsers when the wait began and now: one unlinked meanwhile
+/// was taken back by the person, and so was the one that [`answered`] `last` when it is not linked
+/// any more or the person had taken it over.
+#[must_use]
+pub fn gone(last: &Value, run: &str, before: &[&str], after: &[&str]) -> bool {
+    let of_run = last["run"] == run;
+    let taken_back =
+        of_run && (last["taken"] == true || !after.iter().any(|device| last["device"] == **device));
+    !before.is_empty() && !taken_back && before.iter().all(|device| after.contains(device))
+}
+
+/// What the agent is asked with the first result of a chat in the person's own browser; `goes_on`
+/// when it may move to the server.
+#[must_use]
+pub fn keep_open(minutes: u64, goes_on: bool) -> String {
     let wait = if minutes == 1 {
         "a minute".to_owned()
     } else {
         format!("{minutes} minutes")
     };
-    format!("Tell the person now, once in this chat, in one short sentence of your own beside your next step: you work in their own browser, so they should keep it open until you are done; if it is closed for more than {wait}, you stop there. Do not wait for an answer.")
+    let then = if goes_on {
+        "you go on in the server's browser, where what was typed is missing, and so are sign-ins they did not save for this app"
+    } else {
+        "you stop there"
+    };
+    format!("Tell the person now, once in this chat, in one short sentence of your own beside your next step: you work in their own browser, so they should keep it open until you are done; if it is closed for more than {wait}, {then}. Do not wait for an answer.")
 }
 
 #[cfg(test)]
@@ -296,6 +330,23 @@ mod tests {
             }
         }
         assert!(used > 20, "{used}");
+    }
+
+    #[test]
+    fn a_browser_the_person_took_back_is_not_gone() {
+        let none = Value::Null;
+        assert!(gone(&none, "r", &["x"], &["x"]));
+        assert!(!gone(&none, "r", &[], &[]), "none linked");
+        assert!(!gone(&none, "r", &["x", "old"], &["old"]), "unlinked");
+        let worked = answered("r", &json!({"device":"x"}));
+        assert!(gone(&worked, "r", &["x", "old"], &["x", "old"]));
+        assert!(!gone(&worked, "r", &["old"], &["old"]), "unlinked before");
+        assert!(gone(&worked, "next", &["old"], &["old"]), "another run");
+        let taken = answered(
+            "r",
+            &json!({"device":"x","started":true,"kind":"extension_taken_over"}),
+        );
+        assert!(!gone(&taken, "r", &["x"], &["x"]), "taken over");
     }
 
     #[test]

@@ -11,7 +11,13 @@ import { addStyles, pictureBox } from './pictures.js';
 import { cardPlace, cardTab, liveRun, runOfTab, siteOf, tabsOfChat } from './place.js';
 import { openStage } from './stage.js';
 
-const MOVED = 'The app was closed, so the agent goes on in the server\'s browser.';
+/** What the line says of a run that went on in the server browser, by the browser it left. */
+const MOVED = {
+  page: 'The app was closed, so the agent goes on in the server\'s browser.',
+  own: 'The browser with the extension was closed, so the agent goes on in the server\'s browser.',
+};
+/** How often a chat on screen asks whether its run left the person's own browser, which can close while this page stays. */
+const ASK_MS = 10_000;
 const ELSEWHERE = 'Not open here. It may be open in another window or on another device.';
 
 /**
@@ -28,8 +34,11 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   let doing = '';
   let stage = null;
   let drawn = '';
-  /** The run that went on in the server browser because the app was closed. */
+  /** The run that went on in the server browser because the browser it worked in, `home`, was closed. */
   let moved = '';
+  let home = 'page';
+  let asks = 0;
+  let asking = 0;
   let shown = null;
   /** When the person last sent a message here: that hands a tab back, also one of a browser that does not run now. */
   let sent = 0;
@@ -47,7 +56,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     requestTouchVibration(event);
     back.disabled = true;
     try {
-      if (isMoved()) { await surface.chatClient.browser(chat, { browser: 'page' }); moved = ''; paint(); } else await (await import('../../pages/agent/browser/page.js')).handBack(agentId, userId, held().id);
+      if (isMoved()) { await surface.chatClient.browser(chat, { browser: home }); asking++; moved = ''; paint(); void askMoved().catch(warn); } else await (await import('../../pages/agent/browser/page.js')).handBack(agentId, userId, held().id);
     } catch (error) { says.textContent = error.message; }
     back.disabled = false;
   });
@@ -74,7 +83,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
 
   function what() {
     const tab = cardTab(tabs, chat);
-    if (isMoved()) return { site: MOVED, run: moved };
+    if (isMoved()) return { site: MOVED[home], run: moved };
     if (doing) {
       const run = liveRun(runs) || (tab && runOfTab(tab, runs));
       return run ? { site: siteOf(tab?.url) || 'Browser', text: doing, picture: tab?.picture, run, tab: tab?.id, busy: true } : null;
@@ -86,14 +95,29 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
 
   const isMoved = () => moved !== '' && liveRun(runs) === moved;
 
-  /** Asks whether the run at work went on in the server browser: that happens only while no page of the app is there. */
+  /**
+   * Asks whether the run at work went on in the server browser. From the app's own browser that happens only while no
+   * page of the app is there; from the person's own browser also while this page is, so then it asks again.
+   */
   async function askMoved() {
+    clearTimeout(asks);
+    if (!surface.isConnected || surface.dataset.session !== chat) { destroy(); return; }
     const run = liveRun(runs);
     if (!run || ended || !surface.chatClient?.controls) return;
-    const { browser } = await surface.chatClient.controls(chat);
-    if (ended) return;
-    moved = browser?.chosen_by === 'away' ? run : '';
-    paint();
+    const turn = ++asking;
+    // Also when this answer never comes.
+    let again = true;
+    try {
+      const { browser, browser_home: left } = await surface.chatClient.controls(chat);
+      if (ended || turn !== asking) return;
+      home = left === 'own' ? 'own' : 'page';
+      again = home === 'own';
+      moved = browser?.chosen_by === 'away' ? run : '';
+      paint();
+    } finally {
+      // Once a run has another one after it, or the page is hidden, the next start or look asks anew.
+      if (!ended && turn === asking && again && !document.hidden) asks = setTimeout(() => void askMoved().catch(warn), ASK_MS);
+    }
   }
   const onBack = () => { if (!document.hidden) void askMoved().catch(warn); };
 
@@ -124,7 +148,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
     // A website's chat may not change which browser the agent uses.
     back.hidden = away && Boolean(door().website);
     back.textContent = away ? 'Bring it back' : 'Hand back';
-    if (away) says.textContent = MOVED;
+    if (away) says.textContent = MOVED[home];
     else if (tab) says.textContent = controlText(overlayLook(tab.look).name, tab.control.line);
     // Moving it drops the focus, so it moves only when it stands elsewhere.
     if (card.parentElement !== list || card.nextElementSibling !== next) {
@@ -173,6 +197,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   function destroy() {
     if (ended) return;
     ended = true;
+    clearTimeout(asks);
     document.removeEventListener('agent-browser:tabs', onTabs);
     document.removeEventListener('agent-browser:doing', onDoing);
     document.removeEventListener('agent-browser:sign-in', onSignIn);

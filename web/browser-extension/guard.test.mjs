@@ -160,7 +160,7 @@ test('the extension names its version and asks before linking to another account
   const source = readFileSync(new URL('./core.js', import.meta.url), 'utf8');
   for (const browser of ['chrome', 'firefox']) {
     const manifest = JSON.parse(readFileSync(new URL(`./manifest.${browser}.json`, import.meta.url), 'utf8'));
-    assert.equal(manifest.version, '0.22.0', browser);
+    assert.equal(manifest.version, '0.23.0', browser);
     // The version the server is told is this code's own, equal to both manifests (0.17.0).
     assert.equal(source.match(/const VERSION = '([^']+)';/)[1], manifest.version, browser);
   }
@@ -907,4 +907,5 @@ test('the agent hears why a tab is gone, and every refusal of a tab has a cause 
   assert.equal(word('read', tab('https://example.com/', {groupId: 8})), 'no_tab');
   assert.equal(word('read', tab('')), 'not_started');
   assert.equal(word('read', tab('https://other.test/')), 'site');
+  assert.equal(word('read', tab('https://example.com/'), {consent: []}), 'not_agreed');
 });

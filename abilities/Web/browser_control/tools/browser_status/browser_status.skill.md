@@ -3,8 +3,8 @@
 Which browser this chat's browser tools (browser_read, browser_input, browser_sign_in, browser_test,
 browser_record) drive.
 
-- `status`: the agent's `browser` setting (`server`, `own`, `both`, `page` or `page_server`), this chat's browser
-  (`server`, `own` or `unknown`), who chose it (`person`, `agent`, or `away`: the app was closed) and their reason, and whether
+- `status`: the agent's `browser` setting (`server`, `own`, `both`, `page`, `page_server` or `own_server`), this chat's browser
+  (`server`, `own` or `unknown`), who chose it (`person`, `agent`, or `away`: the app or their own browser was closed) and their reason, and whether
   the person's own browser is ready (`own_browser`: `ready`, `not_linked`, `offline`, `outdated`)
   with the next step to tell them. While the chat uses the own browser, `sites` lists its
   `allowed` hosts, the `refused` ones with each `reason` (the app's own address, private hosts),
@@ -19,6 +19,7 @@ browser_record) drive.
   you end your turn and ask the person.
   It takes the same calls as the own browser, below, and never chooses another browser instead.
 - `page_server` is `page` until the person closes the app; then the run goes on in the server browser until it ends or they bring it back.
+  `own_server` is the same for the person's own browser: `own` until that browser is closed or out of reach.
 - `use` with `browser` and `reason`: choose this chat's browser. Only under the `both` setting, and
   only until the person chooses it themselves in the chat; then it is refused until they pick
   "let the agent choose". The person sees your reason.

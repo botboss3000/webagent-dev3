@@ -17,5 +17,5 @@ test('a choice saves own_<tool>, the default removes it, and the policy passed i
 });
 
 test('the rows show only under Own or Both', () => {
-  assert.deepEqual(['server', 'own', 'both', undefined].map(usesOwn), [false, true, true, false]);
+  assert.deepEqual(['server', 'own', 'both', 'own_server', 'page_server', undefined].map(usesOwn), [false, true, true, true, false, false]);
 });
