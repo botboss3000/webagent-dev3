@@ -32,11 +32,13 @@ try {
         return { from, way, rest: shift(), text: field.element.querySelector('.ctl-area-count').innerText.replace(/\s+/g, '') };
       };
       const box = field.element.getBoundingClientRect(), count = field.element.querySelector('.ctl-area-count').getBoundingClientRect();
-      return { grown: await type('x'.repeat(10)), shrunk: await type('x'.repeat(8)), corner: [box.right - count.right, box.bottom - count.bottom] };
+      return { grown: await type('x'.repeat(10)), shrunk: await type('x'.repeat(8)), corner: [box.right - count.right, box.bottom - count.bottom],
+        under: field.element.querySelector('.ctl-area-grip svg').getBoundingClientRect().top - count.top - count.height + parseFloat(getComputedStyle(field.element.querySelector('.ctl-area-count')).paddingBottom) };
     });
     assert.equal(seen.grown.text, '10/500'); assert.equal(seen.shrunk.text, '8/500');
     assert.ok(seen.grown.rest.concat(seen.shrunk.rest).every((y) => y === 0), 'at rest: ' + JSON.stringify(seen));
     assert.ok(seen.corner.every((gap) => gap >= 0 && gap < 16), 'the count is at the bottom right: ' + seen.corner);
+    assert.ok(seen.under >= 0, 'the resize corner is under the count: ' + seen.under);
     if (reducedMotion === 'reduce') { assert.ok(seen.grown.way.every((y) => y === 0)); continue; }
     assert.ok(seen.grown.way.at(-1) < seen.grown.from.at(-1), 'it rolls up as the count grows');
     assert.ok(seen.shrunk.way.at(-1) > seen.shrunk.from.at(-1), 'and down as it shrinks');

@@ -54,7 +54,7 @@ earlier, later, Remove and "Add a button"; the launcher one choice per corner. A
 adding one that sits in the header, the message box or Chat options to another of them moves it there.
 The save pill always holds the member level: Operators is the full arrangement; at a lower level Content only hides or
 shows what the level above has, and the sample shows what that level sees. The look is the same for every level.
-**Start with controls preset** above the sample picks a setup (Everything, Standard or Minimal, the title of `simple`);
+**Controls** above the sample picks a setup (Everything, Standard or Minimal, the title of `simple`);
 over the agent's own arrangement it asks first, then clears that and its levels. Choosing a chat style keeps them (an
 agent whose header and message box still sit as a chat style, or the app, laid them out gets the new style's layout:
 `pickStyle` in `arrangement.js`).

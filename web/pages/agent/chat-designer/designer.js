@@ -578,14 +578,14 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   };
   // A drop-down of the parts: picking one brings it into view, lights it and opens its options,
   // as a press on it in the sample would.
-  const partLabel = (part, sub) => PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
+  const partLabel = (part, sub) => (sub && part.endsWith('control') ? PARTS[part].title.replace(/ Button$/, '') + ': ' + titleOf(sub) : PARTS[part].title);
   const pickerStack = node('div', 'grid grid-one'), pickerCard = node('section', 'card cd-pickers');
   pickerStack.append(pickerCard);
   toolbar.append(pickerStack);
-  const pickers = createConfigList(pickerCard, {label: 'Template, controls and component'});
+  const pickers = createConfigList(pickerCard, {label: 'Template, controls and component', beside: true});
   // The whole-chat templates (the ones Identity → Profile offers): one pick replaces the draft.
   const templateChoices = () => [{id: 'default', name: `${brand.name} default`, overlay: {}}, ...chatTemplates];
-  const templatePicker = createSelectRow(pickers, {title: 'Start with template'}).control;
+  const templatePicker = createSelectRow(pickers, {title: 'Template'}).control;
   templatePicker.classList.add('cd-template-select');
   templatePicker.addEventListener('change', () => {
     const template = templateChoices().find(item => item.id === templatePicker.value);
@@ -597,7 +597,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     changed();
   });
   // The ready-made control setups: which controls there are and who has them.
-  const presetRow = createSelectRow(pickers, {title: 'Start with controls preset'});
+  const presetRow = createSelectRow(pickers, {title: 'Controls'});
   const presetPicker = presetRow.control;
   presetPicker.classList.add('cd-preset-select');
   presetRow.row.hidden = true;
@@ -615,7 +615,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     memory.clear();
     changed();
   });
-  const partRow = createSelectRow(pickers, {title: 'Select a component',
+  const partRow = createSelectRow(pickers, {title: 'Component',
     options: [['', 'Whole chat'], ...PART_LIST.map(([part, sub]) => [part + '|' + sub, partLabel(part, sub)])]});
   const partPicker = partRow.control;
   partPicker.classList.add('cd-part-select');

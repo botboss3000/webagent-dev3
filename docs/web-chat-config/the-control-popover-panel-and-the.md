@@ -76,7 +76,7 @@ shown to the agent's managers) edits the agent's `chat-config/web` overlay by po
 the chat instead of reading rows. It shows the real sample chat (`mountSample`, with the draft's
 files and no Preview label) at Desktop, Phone or Widget size. The sample sits on the page with no
 card, frame or corners of its own, so every corner and edge in view is the design's; at Widget
-size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name under **Select a component** above it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), shows that part's
+size the window takes `chat-widget.json`'s radius and the launcher sits under it. Pressing any part of the sample, or picking its name under **Component** above it (which brings the part into view and lights it, as a press would; the widget's window and launcher switch to the Widget layout first; the progress note, which the idle sample does not show, lights the message box), shows that part's
 options and opens a message box by the click. Pressing the part again, pressing away from the chat, or Escape lets it go. Nothing in the sample reacts to the press.
 Every change redraws the sample at once, before Save.
 
@@ -90,12 +90,12 @@ draft the same way, and otherwise shows that the AI designer is not available ye
   both (the conversation open beside the page), as the sheet. With nothing picked it is the whole chat's, headed **Chat
   configurations**: the `appearance.theme` keys every part inherits (Everywhere), then the chat card's own options with its
   templates. With a part picked it is that part's.
-- **Start with template** (above the sample): the app's default (no template: an empty overlay)
+- **Template** (above the sample): the app's default (no template: an empty overlay)
   and every template in `web/pages/new-agent/templates/` (the same list as the Create agent page,
   docs/agent-chat-templates.md). Picking one replaces the whole draft with that template's
   overlay and redraws the sample; Save then sends the change from the saved overlay as one merge
   patch. The row names the template the draft
-  matches, or "<template> (changed)" once a part is edited. **Start with controls preset** below it is described
+  matches, or "<template> (changed)" once a part is edited. **Controls** below it is described
   under Controls per member level.
 - **Session shelf** and **Chat options** (beside the layouts, on the same row on every screen; on a phone each name takes two lines) draw those open over the sample
   (`designer-screens.js`, from the chat's own parts with sample content; the list's second row stands

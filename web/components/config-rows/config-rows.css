@@ -85,6 +85,11 @@ body.light-mode .cfr-row.cfr-no-hover:hover { background: transparent; }
     flex: 1 1 100%; order: 1; justify-content: flex-end; margin-top: 6px;
   }
   .list-row.cfr-row.cfr-brief:not(.cfr-stacked) > .list-control.list-control { margin-top: 0; }
+  /* A list of short titles (createConfigList `beside`) keeps each dropdown on its title's line, a little narrower. */
+  .cfr-beside > .list-row.cfr-row { flex-wrap: nowrap; }
+  .cfr-beside > .list-row.cfr-row > .list-text { flex: 1 0 auto; min-width: 0; }
+  .cfr-beside > .list-row.cfr-row:not(.cfr-stacked) > .list-control:has(> .ctl-select) { flex: 0 1 208px; order: 0; margin-top: 0; }
+  .cfr-beside > .list-row.cfr-row:not(.cfr-stacked) > .list-control > .ctl-select { width: 100%; }
 }
 .cfr-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* A row of fields for a list (createListRow, createAddressRow): a field each with its remove button, which the empty

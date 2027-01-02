@@ -115,12 +115,12 @@ one with a refused value. A page only places its fields.
 Text of several lines is `createTextArea` (`config-controls.js`), in a setting row `createLongTextRow`: plain text that grows
 with what is typed, then scrolls. `defaultText`, what applies while it is empty, stands in it in grey. At its bottom right it counts its characters, and the
 limit when it has one (`maxLength`; with `bytes` both are in bytes, for a limit the server checks that way), as a `createRollingNumber` (`web/components/rolling-number`): each digit that changes rolls up as the count
-grows and down as it shrinks, and with reduced motion it is there at once. A screen reader hears the count on entering the field. Give
+grows and down as it shrinks, and with reduced motion it is there at once. A screen reader hears the count on entering the field. Under the count, in the box's corner, is the handle that sets its height. Give
 every field its setting's real limit; one without a limit shows only how long its text is. The rich text editor, with its
 formatting buttons, is for the administrator's Ability Configuration and for texts that are only read.
 
 In a setting row a dropdown's words, with the list it opens, end at the right. There a dropdown or text field is 260px wide and a number or short text (`createTextRow`
-`short`) 120px; in a list narrower than 500px the field drops under its title. A switch is grey when off,
+`short`) 120px; in a list narrower than 500px the field drops under its title, unless the list is made `beside` (short titles only), which keeps each dropdown on its title's line, 208px wide. A switch is grey when off,
 green when on and flat grey when it cannot be changed; a button with `role="switch"` and `aria-checked`
 wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list
 are one piece), the file editor and its panels, the sign-in screen, first setup and the landing page. Test: `web/components/config-controls/fields.browser.test.mjs`.

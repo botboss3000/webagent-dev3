@@ -68,6 +68,10 @@ try{
   const shelf=page.locator('.save-pill.has-changes:not([hidden])');
   const pop=page.locator('.cd-pop');
   const parts=page.locator('.cd-part-select');
+  // On a phone each of the three names and its dropdown share one line, and the longest name is not cut.
+  const was=page.viewportSize();await page.setViewportSize({width:360,height:800});
+  const pickers=await page.evaluate(()=>[...document.querySelectorAll('.cd-pickers .list-row:not([hidden])')].map(row=>{const name=row.querySelector('.list-title').getBoundingClientRect(),pick=row.querySelector('select').getBoundingClientRect();return [row.querySelector('.list-title').textContent,name.top<pick.bottom&&pick.top<name.bottom&&name.right<=pick.left,Math.round(pick.width)];}));
+  assert.deepEqual(pickers,[['Template',true,208],['Controls',true,208],['Component',true,208]]);await page.setViewportSize(was);
   // Nothing picked: the options stay, showing the whole chat's.
   const shut=()=>until(async()=>await parts.inputValue()===''&&await pop.getAttribute('data-part')==='frame','nothing is picked');
   // A phone's sheet starts closed, and closes with every pick: its handle opens it.
@@ -145,7 +149,7 @@ try{
 
   // The parts drop-down sits over the sample; a pick lights the part and opens its options.
   assert.ok(await page.evaluate(()=>document.querySelector('.cd-part-select').getBoundingClientRect().bottom<=document.querySelector('.cd-canvas').getBoundingClientRect().top+1),'the parts drop-down is above the sample');
-  await openPart('Message Box Button: Send');
+  await openPart('Message Box: Send');
   assert.equal(await pop.getAttribute('data-part'),'composer-control');
   await idle();
   const litNow=()=>page.evaluate(()=>{const c=document.querySelector('.cd-clip');const o=document.querySelector('.cd-outline.is-picked').getBoundingClientRect();

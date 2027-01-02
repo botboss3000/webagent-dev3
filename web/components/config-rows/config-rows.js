@@ -28,8 +28,8 @@ const node = (tag, className = '', text = '') => {
 
 /** The bordered list a group of rows lives in (its dividers inset from the edges, config-rows.css);
  *  plain places the rows directly on the caller's stage. */
-export function createConfigList(host, {label = '', plain = false} = {}) {
-  const list = node('div', plain ? 'cfr-stage' : 'list cfr-list');
+export function createConfigList(host, {label = '', plain = false, beside = false} = {}) {
+  const list = node('div', (plain ? 'cfr-stage' : 'list cfr-list') + (beside ? ' cfr-beside' : ''));
   if (label) list.setAttribute('aria-label', label);
   host.append(list);
   return list;
