@@ -1957,6 +1957,27 @@
       "approved_by": "Sign in again notice",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "account-table-added",
+      "hint": "New table in the account files? Also list it in TABLES in the tests of account_rows.rs and raise its length. The operator commands refuse a file that lacks a table of its version (description()), so don't test them on an older file.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/accounts/src/account_database.rs",
+        "crates/modules/accounts/src/client_connections.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:4293ab08-01b8-48fb-8e57-69780238d001",
+        "job:2308da49-9efb-4fac-b53a-f36dd54fe659"
+      ],
+      "state": "active",
+      "approved_by": "Website pass: rules",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
