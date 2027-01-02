@@ -1639,6 +1639,27 @@
       "approved_by": "Turns between broker installs",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "browser-retry-stays-down",
+      "hint": "Making the page ask the server again after an error? Test also that it stays down past the last try: no answer is not \"the run was stopped\". The agent must hear that nothing was done, or what was already done.",
+      "paths": [
+        "web/pages/agent/browser/agent-link.js",
+        "web/browser-extension/core.js"
+      ],
+      "evidence": [
+        "job:c3ab43e7-dba3-43b7-b696-99d4f058dd0a",
+        "job:28a8b7c5-ab65-422c-893b-86d3594e4524"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser handover build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
