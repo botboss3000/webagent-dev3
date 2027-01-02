@@ -1821,6 +1821,25 @@
       "approved_by": "Browser sign-ins to vault",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "worker-result-for-store",
+      "hint": "Cleaning or changing what the server browser returns? site_login and site_cookies go to the person's store, not the agent: leave them as they are. Check both save_login and a visit that signs in again.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/worker/src/browser/service.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:a3e2c937-272f-40a6-8364-d8b46d777880"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
