@@ -1599,6 +1599,24 @@
       "approved_by": "App notification system design",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "broker-regex-on-draft-files",
+      "hint": "A regular expression the broker runs on draft files can freeze it for everybody. Give each character one reading (after \\\\. use [^\\\\], not .) and test it with 5,000 escapes in one text.",
+      "paths": [
+        "build-service/executor.py",
+        "build-service/host.py"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "evidence": [
+        "request:116a1741 (broker install sent back by the audit, task check-named-tests)",
+        "job:af645371"
+      ],
+      "approved_by": "Broker restart fixes",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }
