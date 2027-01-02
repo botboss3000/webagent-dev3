@@ -5,7 +5,8 @@
 use anyhow::{bail, ensure};
 use serde_json::Value;
 
-const MAX_ACTIVE: usize = 60;
+/// The same number as in `build-service/lessons.py`.
+const MAX_ACTIVE: usize = 200;
 const MAX_HINT: usize = 240;
 const MAX_PATH: usize = 240;
 const MAX_PATTERN: usize = 300;
@@ -425,7 +426,7 @@ mod tests {
 
     #[test]
     fn refuses_too_many_active_lessons_and_accepts_retired_reason() {
-        let many: Vec<Value> = (0..61)
+        let many: Vec<Value> = (0..=MAX_ACTIVE)
             .map(|i| {
                 let mut item = lesson();
                 item["id"] = json!(format!("lesson-{i}"));
@@ -433,6 +434,7 @@ mod tests {
             })
             .collect();
         assert!(validate(&json!({"lessons": many})).is_err());
+        validate(&json!({"lessons": many[..MAX_ACTIVE]})).unwrap();
         let mut retired = lesson();
         retired["state"] = json!("retired");
         retired["retired_reason"] = json!("This path no longer exists");

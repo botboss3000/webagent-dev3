@@ -45,7 +45,7 @@ The settings file `config/system/build-lessons.json` has `enabled` (boolean), `l
 | `tests` | optional; up to 64 test-name substrings (a test name is equal only if it contains the text) |
 | `errors` | optional; up to 64 error-line substrings |
 | `evidence` | optional; up to 50 short task or audit references |
-| `state` | `active` (default) or `retired`; at most 60 active lessons |
+| `state` | `active` (default) or `retired`; at most 200 active lessons (a reply stays small, see "Moments, order and limits") |
 | `retired_reason` | required for retired lessons (3–500 characters); refused on active lessons |
 | `approved_by`, `approved_at`, `review_after` | optional; approved_by names the user or the session that added it, approved_at and review_after use `YYYY-MM-DD` |
 
