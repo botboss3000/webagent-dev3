@@ -58,7 +58,7 @@ export const WATCH_SECRETS = `(() => {
 /**
  * The parts of the page of `entry` to cover in a picture, in its own pixels: frames of websites the agent may not see
  * (`allowed(frame)` is false), each with the whole frame around it. Throws when the page holds a secret that is
- * filled in, or something cannot be found out. `isSecret(node)` says whether a node of the page's tree, in any frame,
+ * filled in, or something cannot be found out. `isSecret(node, nodes)` says whether a node of the page's tree, in any frame,
  * is a field for a secret, as a read does (agent.js); `entry.revealed`, whether a password field became an
  * ordinary one in any frame (the engine does not say in which).
  */
@@ -83,7 +83,7 @@ export function toCover(entry, { allowed, isSecret }) {
     if (held !== false) throw refuse(held ? SECRET : UNASKED);
   }
   const { nodes, truncated } = tab.getFullAXTree(TREE);
-  if (nodes.some((node) => node.value && shown.includes(node.handle.frame) && isSecret(node))) throw refuse(SECRET);
+  if (nodes.some((node) => node.value && shown.includes(node.handle.frame) && isSecret(node, nodes))) throw refuse(SECRET);
   if (truncated) throw refuse(UNASKED);
   const boxes = [];
   for (const { handle, children } of nodes) {

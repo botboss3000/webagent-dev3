@@ -6,7 +6,7 @@ import {dialogAnswer} from './guard.js';
 import {settleLoad} from './settle.js';
 
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
-const FILES = ['probe.js', 'describe.js', 'testing.js', 'page.js', 'overlay.js'];
+const FILES = ['secret.js', 'probe.js', 'describe.js', 'testing.js', 'page.js', 'overlay.js'];
 // Every script runs at once (injectImmediately), also in a page still loading: Firefox otherwise
 // holds it until the document is idle, so a read during loading would not answer at all.
 // dialogs.js goes only where the core allows changing the page's own world (pageWorld: a site

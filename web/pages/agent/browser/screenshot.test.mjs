@@ -13,7 +13,7 @@ function page(frames, { secrets = [], values = {}, asks = true, truncated = fals
   nodes.push(...Object.entries(values).map(([node, value]) => ({ handle: at(0, node), children: [], value })));
   const tab = {
     frames: () => [{ id: 0n, parent: undefined }, ...Object.entries(frames).map(([id, { parent = 0 }]) => ({ id: BigInt(id), parent: BigInt(parent) }))],
-    evaluate: (_, { frame }) => asks && JSON.stringify((frame === 0n ? more.secret : frames[frame].secret) ? [{ type: 'password', autocomplete: '', hint: '' }] : []),
+    evaluate: (_, { frame }) => asks && JSON.stringify((frame === 0n ? more.secret : frames[frame].secret) ? [[{ type: 'password', autocomplete: '', names: [] }], []] : [[], []]),
     getFullAXTree: () => ({ nodes, truncated }),
     nodeState: () => ({ tagName: tag }),
     nodeBox: (handle) => nodes.find((node) => node.handle === handle).place,

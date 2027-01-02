@@ -83,9 +83,6 @@
   // While the picture is taken the agent's own bar, pointer and outline are hidden.
   const hideOwn = on => root.querySelectorAll('.cursor,.outline,.bar,.ripple').forEach(el => el.classList.toggle('shot', on));
   let masked = null, maskTimer = null;
-  // Fields whose text is never captured: passwords, one-time codes, card details (any element).
-  const SECRET = 'input[type=password i],[autocomplete~="current-password" i],[autocomplete~="new-password" i],'
-    + '[autocomplete~="one-time-code" i],[autocomplete*="cc-" i]';
   const related = (a, b) => a === b || a.endsWith('.' + b);
   // `allowed`: {sites, blocked} where sites are the entries this agent may use and was agreed to.
   const mayShow = (where, allowed) => {
@@ -144,7 +141,8 @@
         const shadow = el.nodeType === 1 ? shadowOf(el) : null;
         if (shadow) scan(shadow, x, y, top, depth + 1);
         const frame = /^(IFRAME|FRAME|OBJECT|EMBED)$/.test(el.tagName);
-        const secret = !frame && el.matches?.(SECRET);
+        // Passwords, one-time codes, PINs and cards: their text is never captured (secret.js).
+        const secret = !frame && window.__webagentSecret.of(el);
         if (!frame && !secret) continue;
         const rect = el.getBoundingClientRect();
         if (top && inTopLayer(el)) refused = 'part of the page that must be hidden is shown above everything else';

@@ -19,7 +19,7 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
   const tree = (control) => ({ handle: control.handle, role: control.role, name: control.name ?? '', value: control.value, properties: [], children: [] });
   const tab = {
     url: () => page.url, title: () => page.title, isDisposed: () => false, frames: () => [{ id: 1n, url: page.url }],
-    evaluate: () => JSON.stringify(all.filter(({ value, attributes }) => value && attributes.type === 'password').map(() => ({ type: 'password', autocomplete: '', hint: '' }))),
+    evaluate: () => JSON.stringify([all.filter(({ value, attributes }) => value && attributes.type === 'password').map(() => ({ type: 'password', autocomplete: '', names: [] })), []]),
     getFullAXTree: ({ root }) => {
       if (root) return { nodes: at(root).shown ? [{ role: 'StaticText', name: at(root).shown }] : [] };
       const top = { handle: handle(1), role: 'RootWebArea', name: '', properties: [], children: all.map((control) => control.handle) };
@@ -259,7 +259,7 @@ test('stepping in while the pointer moves stops the press, while typing it stops
 test('a scroll that leaves the page where it was says so', async () => {
   const { act, entry, page } = made([{ role: 'button', name: 'Next' }]);
   let at = 0;
-  entry.tab.evaluate = (code) => (code.includes('scrollY') ? String(at) : '[]');
+  entry.tab.evaluate = (code) => (code.includes('scrollY') ? String(at) : '[[],[]]');
   page.onSend = (tag) => { if (tag === 'wheel') at += 600; };
   const moved = (await act({ action: 'scroll', dy: 600 })).output;
   assert.deepEqual([moved.scroll_y, moved.not_moved], [600, undefined]);
@@ -268,7 +268,7 @@ test('a scroll that leaves the page where it was says so', async () => {
   assert.equal(stays.scroll_y, 600);
   assert.match(stays.not_moved, /list or panel/);
   let asked = 0; // too busy to answer before the scroll: it is scrolled all the same
-  entry.tab.evaluate = (code) => { if (code.includes('scrollY') && !asked++) throw new Error('timeout'); return code.includes('scrollY') ? '600' : '[]'; };
+  entry.tab.evaluate = (code) => { if (code.includes('scrollY') && !asked++) throw new Error('timeout'); return code.includes('scrollY') ? '600' : '[[],[]]'; };
   const busy = (await act({ action: 'scroll', dy: 600 })).output;
   assert.deepEqual([busy.scroll_y, busy.not_moved], [600, undefined]);
 });
@@ -439,6 +439,20 @@ test('what a read keeps from the agent is in no picture either, also without a r
     assert.match((await made([control]).act({ action: 'screenshot' })).error, /filled in/);
   }
   assert.equal((await made([{ role: 'textbox', name: 'City', tag: 'textarea', value: 'Paris' }]).act({ action: 'screenshot' })).output.image, 'aW1n');
+});
+
+test('a code field named only "code", and the boxes of a code, are secret; a sudoku is not', async () => {
+  const box = (more = {}) => ({ role: 'textbox', name: '', tag: 'input', attributes: { type: 'text', maxlength: '1', ...more } });
+  for (const controls of [[{ role: 'textbox', name: 'Enter the code we sent you', tag: 'input', attributes: {} }], [{ role: 'textbox', name: 'Value', tag: 'input', attributes: { name: 'token' } }], Array.from({ length: 6 }, () => box())]) {
+    const { act, page } = made(controls);
+    const read = await act({ action: 'read' });
+    assert.match(read.output.text, /secret field/);
+    assert.match((await act({ action: 'type', ref: 1, text: '1' })).error, /never typed/);
+    assert.deepEqual(page.sent, []);
+  }
+  for (const controls of [[{ role: 'textbox', name: 'Code', tag: 'textarea', attributes: { name: 'code' } }], [{ role: 'combobox', name: 'Code', tag: 'select', attributes: { name: 'code' } }], Array.from({ length: 81 }, () => box()), [box(), box(), box()]]) {
+    assert.doesNotMatch((await made(controls).act({ action: 'read' })).output.text, /secret field/);
+  }
 });
 
 test('a closed tab is named with its reason, and every failure with its kind', async () => {

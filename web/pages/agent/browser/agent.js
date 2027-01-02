@@ -5,7 +5,7 @@
 import { inUse } from './tabs.js';
 import { POINTED } from './control.js';
 import { toCover } from './screenshot.js';
-import { isSecret, reasonToAsk, said, siteName, siteProblem } from './agent-rules.js';
+import { isRow, isSecret, oneSign, reasonToAsk, said, siteName, siteProblem } from './agent-rules.js';
 
 const MAX_NODES = 6000;
 const MAX_LINES = 4000;
@@ -136,19 +136,38 @@ export function createAgent(host) {
   }
   const attributes = (tab, handle) => Object.fromEntries(tab.nodeAttributes(handle));
 
-  /** Whether a field holds a secret, also after its page turned it into an ordinary one. */
-  function secret(entry, handle, name = '') {
+  const treeOf = ({ tab }) => tab.getFullAXTree({ maxNodes: MAX_NODES, includeText: true, includeIgnored: false, includeFrames: true });
+  /** The nodes of a tree → its fields for one sign, in each frame; where there are too many for a code, in each form of the page. */
+  const signs = new WeakMap();
+  function inRow(entry, handle, nodes) {
+    if (!signs.has(nodes)) {
+      const counts = new Map();
+      for (const item of nodes) if (EDITORS.has(item.role) && oneSign(attributes(entry.tab, item.handle))) counts.set(item.handle.frame, (counts.get(item.handle.frame) ?? 0) + 1);
+      signs.set(nodes, counts);
+    }
+    const count = signs.get(nodes).get(handle.frame) ?? 0;
+    if (count <= 16 || handle.frame !== entry.main) return isRow(count);
+    const shown = new Set(nodes.map((item) => idOf(item.handle)));
+    return entry.tab.querySelectorAll('form').some((form) => {
+      const boxes = entry.tab.querySelectorAll('input', form).filter((box) => shown.has(idOf(box)) && oneSign(attributes(entry.tab, box)));
+      return isRow(boxes.length) && boxes.some((box) => sameNode(box, handle));
+    });
+  }
+  /** Whether a field holds a secret, also after its page turned it into an ordinary one. `nodes`: those of the page's tree, when at hand. */
+  function secret(entry, handle, name = '', nodes = null) {
     const id = idOf(handle);
     if (entry.secrets.has(id)) return true;
     const its = attributes(entry.tab, handle);
-    if (!isSecret({ type: (its.type || '').toLowerCase(), autocomplete: its.autocomplete || '', hint: [its.name, its.id, its.placeholder, name].filter(Boolean).join(' ') })) return false;
+    const names = [its.name, its.id, its.placeholder, name].filter(Boolean);
+    const line = entry.tab.nodeState(handle).tagName.toLowerCase() === 'input';
+    if (!isSecret({ type: (its.type || '').toLowerCase(), autocomplete: its.autocomplete || '', hint: names.join(' '), names: line ? names : [], boxed: line && oneSign(its) && inRow(entry, handle, nodes ?? treeOf(entry).nodes) })) return false;
     entry.secrets.add(id);
     return true;
   }
 
   /** The page as short lines; every control gets a number it keeps while the page stays. */
   function read(entry) {
-    const { nodes, root, truncated } = entry.tab.getFullAXTree({ maxNodes: MAX_NODES, includeText: true, includeIgnored: false, includeFrames: true });
+    const { nodes, root, truncated } = treeOf(entry);
     const byId = new Map(nodes.map((item) => [idOf(item.handle), item]));
     const numbers = new Map([...entry.refs].map(([ref, handle]) => [idOf(handle), ref]));
     const refs = new Map();
@@ -169,7 +188,7 @@ export function createAgent(host) {
         refs.set(ref, item.handle);
         // Filled in since the person typed the secret they were asked for: a pasted code fills every box at once.
         if (entry.before?.has(id) && entry.before.get(id) !== (item.value || '')) entry.secrets.add(id);
-        const hidden = EDITORS.has(item.role) && secret(entry, item.handle, name);
+        const hidden = EDITORS.has(item.role) && secret(entry, item.handle, name, nodes);
         const value = hidden ? ' (a secret field; only the person fills it in)' : item.value ? ` value="${item.value.slice(0, 120)}"` : '';
         const flags = item.properties.filter(({ name: flag, value: its }) => FLAGS.has(flag) && [true, 'true', 'mixed'].includes(its.val)).map((its) => its.name);
         say(depth, `[${ref}] ${item.role} "${name.slice(0, 160)}"${value}${flags.length ? ` (${flags.join(', ')})` : ''}`);
@@ -502,7 +521,7 @@ export function createAgent(host) {
         here(entry);
         return toCover(entry, {
           allowed: (frame) => frameAllowed(entry, frame),
-          isSecret: ({ role, handle, name }) => entry.secrets.has(idOf(handle)) || (EDITORS.has(role) && secret(entry, handle, name)),
+          isSecret: ({ role, handle, name }, nodes) => entry.secrets.has(idOf(handle)) || (EDITORS.has(role) && secret(entry, handle, name, nodes)),
         });
       });
       return { output: report(entry, { ...shot, ...(host.inFlight(entry) ? { still_loading: 'The page was still loading something; if a part is missing, take another picture in a moment.' } : {}) }) };

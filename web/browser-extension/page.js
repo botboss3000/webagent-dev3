@@ -55,12 +55,12 @@
   function name(el, kind) {
     const doc = el.ownerDocument;
     const labelledBy = clean(el.getAttribute('aria-labelledby')).split(' ').filter(Boolean)
-      .map(id => clean(doc.getElementById(id)?.textContent)).filter(Boolean).join(' ');
+      .map(id => clean(window.__webagentSecret.text(doc.getElementById(id)))).filter(Boolean).join(' ');
     if (labelledBy) return labelledBy;
     const aria = clean(el.getAttribute('aria-label'));
     if (aria) return aria;
     if (el.labels?.length) {
-      const label = clean([...el.labels].map(l => l.textContent).join(' '));
+      const label = clean([...el.labels].map(l => window.__webagentSecret.text(l)).join(' '));
       if (label) return label;
     }
     if (el.tagName === 'IMG' || (el.tagName === 'INPUT' && el.type === 'image')) return clean(el.alt || el.title);
@@ -70,7 +70,7 @@
     if (['textbox', 'searchbox', 'combobox', 'spinbutton', 'slider', 'listbox'].includes(kind)) {
       return clean(el.placeholder || el.title || el.getAttribute('aria-placeholder'));
     }
-    return clean(el.textContent).slice(0, 200) || clean(el.title);
+    return clean(window.__webagentSecret.text(el)).slice(0, 200) || clean(el.title);
   }
 
   function value(el, kind) {
@@ -79,7 +79,7 @@
     if (el.isContentEditable) return null;
     const text = el.value;
     if (text == null) return null;
-    return el.type === 'password' ? '•'.repeat(String(text).length) : String(text);
+    return String(text);
   }
 
   function state(el) {
@@ -121,6 +121,15 @@
         return;
       }
       if (node.nodeType !== Node.ELEMENT_NODE || SKIP.has(node.tagName) || hidden(node) || node === skip) return;
+      if (window.__webagentSecret.of(node)) {
+        // Whatever role its page gave it: nothing it holds follows, neither as text nor as options.
+        const its = role(node), kind = INTERACTIVE.has(its) ? its : 'textbox', label = name(node, 'textbox');
+        const ref = refOf(node), states = state(node);
+        const dots = node.tagName === 'INPUT' || node.tagName === 'TEXTAREA' ? '•'.repeat(node.value.length) : '•••';
+        names.push([ref, `${kind} "${label}"`]);
+        lines.push(`[${ref}] ${kind} "${label}"` + (dots ? ` value="${dots}"` : '') + (states.length ? ` (${states.join(', ')})` : ''));
+        return;
+      }
       if (leaves.has(node)) {
         const ref = refOf(node), label = window.__webagentProbe.clickableName(node);
         names.push([ref, `may be clickable "${label}"`]);
@@ -396,7 +405,7 @@
       selection.removeAllRanges();
       selection.addRange(range);
     }
-    return el.type === 'password';
+    return window.__webagentSecret.of(el);
   }
 
   // Typed text: the editing command where the control takes it (the page sees the same

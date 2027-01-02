@@ -63,3 +63,11 @@ test('fields for passwords, codes and cards are secret, others are not', () => {
     ...['otp_code', 'otpCode', 'userOtp', 'OTPInput', 'OTPcode', 'user_otp 6 digits', 'logInCode', 'loginCode', '1-time code', 'userPin', 'pin_code', 'PIN code', 'Enter the 6-digit code', 'userCVC', 'card_cvv', 'one-time', 'userpincode', '1-time PIN', 'onetimepin', 'totp', 'mfaCode', '2fa', 'auth_code', 'twoFactorCode', 'Digit 1 of 6', 'digit-1', 'cc_number', 'cc-csc', 'ccnum', 'cvn', 'user_pwd', 'passwd'].map((hint) => ({ hint }))]) assert.ok(secret(its), JSON.stringify(its));
   for (const its of [{}, { autocomplete: 'email' }, { hint: 'Comment' }, { hint: 'postcode' }, { hint: 'Discount code' }, { hint: 'zipCode' }, { hint: 'countryCode' }, { hint: 'shipping_address' }, { hint: 'hotpot' }, { hint: 'timezone timezone Time zone' }, { hint: 'time1 time1' }, { hint: 'Best phone time to call' }, { hint: 'cc-email' }, { hint: 'shippingCode' }, { hint: 'cc-recipients' }, { hint: 'spinner opinion' }, { type: 'search', hint: 'q' }]) assert.equal(secret(its), false, JSON.stringify(its));
 });
+
+test('a field that says only "code" or "token" is secret, one that says which code is not', () => {
+  const secret = (...names) => isSecret({ type: 'text', autocomplete: '', hint: names.join(' '), names });
+  for (const names of [['code'], ['token'], ['Code:'], ['codeInput'], ['txtCode'], ['f1', 'Enter the code we sent to your email'], ['Code *'], ['code1'], ['code', 'Value'], ['token', 'API token'], ['your-code'], ['Confirmation code'], ['accessCode'], ['recovery_code'], ['Access token'], ['Verify code']]) assert.ok(secret(...names), names.join());
+  for (const names of [['code', 'Discount code'], ['code', 'Zip code'], ['Code name'], ['source_code'], ['code', 'Country code'], ['phoneCode'], ['promoCode', 'Code'], ['encode'], ['barcode'], ['tokens'], ['Token name'], ['Search by code or name'], ['confirmation_email'], ['Access'], ['Company code'], ['Device name'], ['code', 'Booking confirmation: booking code'], ['Your name'], ['']]) assert.equal(secret(...names), false, names.join());
+  assert.equal(isSecret({ type: 'search', autocomplete: '', hint: 'code', names: ['code'] }), false);
+  assert.equal(isSecret({ type: 'text', autocomplete: 'postal-code', hint: 'code', names: ['code'] }), false);
+});
