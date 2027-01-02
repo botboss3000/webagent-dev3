@@ -1561,6 +1561,26 @@
       "approved_by": "Broker restart fixes",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "signin-random-sequences",
+      "hint": "What is held of a typed sign-in changes with every page look. Before a release run random sequences (retry, other name, show/hide password, code step, new address, one field for both) and count wrong offers; single cases missed four faults.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/pages/agent/browser/signin.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:976910c5",
+        "job:916c7b96"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }
