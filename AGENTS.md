@@ -45,6 +45,10 @@ fix is live, check the behaviour yourself, then resolve the entry with the commi
 note of what you checked (skill `issue_manage`, "Close what you fixed"). Leave it
 `unverified`, and say what is missing, only when you cannot check it.
 
+Branding: the product's name, web addresses and logos live only in `brand/`, because the
+name will change. Read them from there; never type them on a new line or put the name in a
+new identifier. See `docs/branding.md`.
+
 Runtime containers are `webagent-dev-v3` (API), `webagent-dev-v3-loop` (agent
 loop), `webagent-dev-v3-worker` (tool worker) and `webagent-dev-v3-browser`;
 preserve their separation and stopped rollback snapshots.
