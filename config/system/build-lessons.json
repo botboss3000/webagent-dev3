@@ -1757,6 +1757,27 @@
       "approved_by": "Browser sign-ins to vault",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "summary-failure-empty-answer",
+      "hint": "A summary model can fail by an error, an empty answer or one over the limit: handle and test all three. A mock must also answer the merge prompt (\"--- Part 1 of\"), and the test history must exceed the limit.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/engine/src/runtime/*compaction.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:964c1150",
+        "job:c187ca53",
+        "job:c04b5b07"
+      ],
+      "state": "active",
+      "approved_by": "Compaction fallback",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
