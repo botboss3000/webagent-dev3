@@ -5,7 +5,7 @@ import { createTinyBrowser, instantiate } from '../../../vendor/tinybrowser/engi
 import { createRelay, hostOf } from './relay.js';
 import { createAgent, sameNode } from './agent.js';
 import { createControl } from './control.js';
-import { addressOf, blank, handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
+import { addressOf, blank, CLOSED, createClosed, handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
 import { asksSecret, holdsSecret, shrink } from './picture.js';
 import { createPointing } from './pointing.js';
 import { photographed, REVEALED, WATCH_SECRETS } from './screenshot.js';
@@ -219,7 +219,7 @@ function stopped(problem, entry) {
   if (left?.from && !left.opening && blank(addressOf(left))) setTimeout(() => {
     if (!tabs.includes(left) || !blank(addressOf(left)) || left.navigating) return;
     const back = left === active && tabs.find((item) => item === left.from);
-    closeTab(left);
+    closeTab(left, CLOSED.refused());
     if (back) { active = back; touch(); }
   }, 0);
 }
@@ -235,14 +235,14 @@ function wake(entry) {
 /** Whether another tab fits, after closing the agent's longest unused one when there are too many. */
 function makeRoom() {
   if (tabs.length < MAX_TABS) return true;
-  const oldest = toClose(tabs, active, needed);
+  const oldest = toClose(tabs, active, (entry) => needed(entry) || agent.inUse(entry));
   if (!oldest) return false;
-  closeTab(oldest);
+  closeTab(oldest, CLOSED.room(MAX_TABS));
   return true;
 }
 
 function createTab(show) {
-  if (!makeRoom()) throw new Error(`Up to ${MAX_TABS} tabs can be open; close one first.`);
+  if (!makeRoom()) throw Object.assign(new Error(`Up to ${MAX_TABS} tabs can be open; close one first.`), { kind: 'page_tabs_full' });
   sleepUntil(MAX_AWAKE);
   return addTab(context.createTab(), show);
 }
@@ -252,7 +252,9 @@ function fit(tab) {
   tab.setDeviceScaleFactor(view.scale);
 }
 
-function closeTab(entry) {
+/** `why` (tabs.js CLOSED) goes to the tab's agent with its next result; none when the agent closes it itself. */
+function closeTab(entry, why = '') {
+  if (why) closedTabs.note(entry, why);
   signIns?.drop(entry);
   handDown(tabs, entry);
   tabs = tabs.filter((item) => item !== entry);
@@ -323,7 +325,7 @@ async function loop() {
     let busy = false;
     for (const entry of [...tabs]) {
       if (entry.asleep || entry.tab.isDisposed()) continue;
-      if (entry.tab.isClosed()) { closeTab(entry); continue; }
+      if (entry.tab.isClosed()) { closeTab(entry, CLOSED.page()); continue; }
       at('page');
       const did = step(entry);
       signIns?.step(entry);
@@ -332,7 +334,11 @@ async function loop() {
     }
     for (const opened of context.takeOpenedTabs()) {
       const from = tabs.find((item) => item.tab.id === opened.opener) ?? active;
-      if (!makeRoom()) { opened.tab.dispose(); continue; }
+      if (!makeRoom()) {
+        if (from.driver === 'agent') closedTabs.say(from.chat, `The page wanted to open another tab, which did not open: ${MAX_TABS} tabs are open already. Close one and try again.`);
+        opened.tab.dispose();
+        continue;
+      }
       sleepUntil(MAX_AWAKE);
       const entry = addTab(opened.tab, from === active);
       if (from.driver === 'agent') Object.assign(entry, { driver: 'agent', chat: from.chat, fresh: true });
@@ -567,8 +573,11 @@ const control = createControl({ tabs: () => tabs });
 /** Whether the person sees the browser now (overlay.js): then the agent's pointer takes its time. */
 let onScreen = false;
 
+/** The agent's tabs that closed without it. */
+const closedTabs = createClosed();
 const agent = createAgent({
   control,
+  closed: closedTabs,
   /** Shows what the agent does in the tab the person looks at: { caption, box, spot, ripple } (overlay.js). */
   shows: (entry, what) => { if (entry === active) post('act', { what }); },
   /** Gives the person `ms` to follow that, where they can see it. */
@@ -576,7 +585,7 @@ const agent = createAgent({
   watched: (entry) => onScreen && entry === active,
   tabs: () => tabs,
   newTab: () => createTab(false),
-  closeTab,
+  closeTab: (entry) => closeTab(entry),
   // Another chat working in the background does not take the picture away, nor does the agent from a person who has control.
   show: (entry) => { if ((!chatNow || chatNow === entry.chat) && !control.holds(active)) active = entry; touch(); },
   open: openPage,
@@ -696,7 +705,7 @@ const commands = {
     const entry = tabs.find((item) => item.id === id);
     if (!entry) return { ok: true };
     const shown = entry === active;
-    closeTab(entry);
+    closeTab(entry, CLOSED.person());
     return shown && active.kept ? wake(active) : { ok: true };
   },
   size: (size) => { view = size; for (const { tab } of tabs) fit(tab); touch(); },

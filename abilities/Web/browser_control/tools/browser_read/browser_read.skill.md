@@ -29,7 +29,7 @@ names the tool to use.
 
 | action | key arguments | returns |
 | --- | --- | --- |
-| navigate | url, signed_in, preview_task | url, ready, ready_ms, previewing, preview_left_out |
+| navigate | url, signed_in, preview_task | url, ready, ready_ms, site_login, previewing, preview_left_out |
 | read | selector, offset | text, page_errors, url, next_offset when truncated |
 | wait_for | condition, selector, text, timeout_ms, quiet_ms | met, elapsed_ms, since_last_action_ms |
 | delay | ms | waited_ms |
@@ -95,6 +95,9 @@ steps never run in a script.
   closed, and only your own conversation opens. It works in all three browsers; the server browser also needs the app's address
   on the allowed sites, and the person's own browser only looks (read, scroll, screenshot; no press or typing) in a tab of its own. After a new edit wait about 3 seconds and navigate again. Without it you always see
   the release, also when the user has the live preview on.
+- `app_signed_in` in a result of the server browser is only about this app: whether the browser is signed in to it. For another website
+  `site_login` says what became of a saved sign-in (`restored`, `signed_in_again`, `expired`); without it, the page's own text tells.
+- In the browser inside the app, `closed_tabs` in a result names tabs that closed without you, and why. Open the address again only if you still need it.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`
   in one step and browser calls in a later step, never together. Use its `test_agent_id` for agent pages, never a real agent.

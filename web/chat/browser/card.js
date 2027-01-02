@@ -101,6 +101,7 @@ export function mountChatBrowser({ surface, agentId, userId, chat, toPage }) {
   const held = () => tabsOfChat(tabs, chat).find((tab) => tab.control && tab.control.since > sent);
 
   function paint() {
+    if (ended) return;
     if (!surface.isConnected || surface.dataset.session !== chat) { destroy(); return; }
     shown = what();
     const next = shown ? cardPlace([...list.children], shown.run, runs) : undefined;

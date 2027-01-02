@@ -184,6 +184,19 @@ async function check(phone) {
   await card.locator('.chat-browser-show').waitFor();
   assert.deepEqual(await page.evaluate(() => window.brought), [['s', { browser: 'page' }]]);
   assert.equal(await bring.count(), 0);
+  // The chat is opened again while that request is under way: the old card stays gone when its answer comes.
+  await page.evaluate(() => {
+    const surface = document.getElementById('chat');
+    surface.chatClient = { controls: async () => ({ browser: { chosen_by: 'away' } }), browser: () => new Promise((done) => { window.answer = done; }) };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await bring.waitFor();
+  await press(bring);
+  await page.waitForFunction(() => window.answer);
+  await page.evaluate(() => { document.getElementById('chat').chatClient.controls = async () => ({ browser: null }); window.chat('s'); });
+  await card.locator('.chat-browser-show').waitFor();
+  await page.evaluate(async () => { window.answer(); await new Promise((done) => { setTimeout(done, 300); }); });
+  assert.equal(await card.count(), 1, 'one card');
   await page.evaluate(() => window.runs(['r1', 'completed'], ['r2', 'completed']));
 
   // The Chat options row: the pictures first, a press opens that tab in the chat.

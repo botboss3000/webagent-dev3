@@ -1311,7 +1311,7 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
         .await;
     assert_eq!(opened["status"], "success", "{opened}");
     assert_eq!(
-        pair(&opened["signed_in"], &opened["url"]),
+        pair(&opened["app_signed_in"], &opened["url"]),
         (json!(false), json!("https://example.com/"))
     );
     let guard = f.service.egress().await.expect("guard");
@@ -1390,7 +1390,7 @@ async fn signed_out_public_urls_site_policy_guard_and_tool_split() {
     // Signing in replaces the signed-out browser with one locked to the development origin.
     let signed = f.call(json!({"action":"navigate","url":"/app"})).await;
     assert_eq!(signed["status"], "success", "{signed}");
-    assert_eq!(signed["signed_in"], true);
+    assert_eq!(signed["app_signed_in"], true);
     let outside = f
         .call(json!({"action":"navigate","url":"https://example.com/"}))
         .await;
@@ -1751,10 +1751,11 @@ async fn saved_sign_in_is_kept_restored_and_signs_in_again() {
     assert!(driver.page().jar.is_empty());
     let restored = navigate("https://example.com/account", Some(&login)).await;
     assert_eq!(
-        pair(&restored["signed_in"], &restored["site_login"]),
-        (json!(true), json!("restored")),
+        pair(&restored["app_signed_in"], &restored["site_login"]),
+        (json!(false), json!("restored")),
         "{restored}"
     );
+    assert!(restored.get("signed_in").is_none(), "{restored}");
     assert_eq!(json!(driver.page().jar), login["cookies"]);
     // Signed out by the site: the saved steps sign in again, and the new cookies come back
     // for the API to keep.
@@ -1786,7 +1787,7 @@ async fn saved_sign_in_is_kept_restored_and_signs_in_again() {
     no_steps["steps"] = json!([]);
     let expired = navigate("https://example.com/", Some(&no_steps)).await;
     assert_eq!(
-        pair(&expired["signed_in"], &expired["site_login"]),
+        pair(&expired["app_signed_in"], &expired["site_login"]),
         (json!(false), json!("expired")),
         "{expired}"
     );
@@ -2450,7 +2451,7 @@ async fn each_preview_gets_a_fresh_browser_that_reaches_only_the_preview() {
     let opened = f.look(&first).await;
     assert_eq!(opened["status"], "success", "{opened}");
     assert_eq!(opened["url"], "/app?tab=agents");
-    assert_eq!(opened["signed_in"], false);
+    assert_eq!(opened["app_signed_in"], false);
     assert_eq!(opened["ready"], true);
     let text = opened.to_string();
     assert!(

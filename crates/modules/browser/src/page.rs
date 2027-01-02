@@ -27,6 +27,41 @@ pub fn seen(user: &str, agent: &str) -> String {
     format!("browser_page_seen:{user}:{agent}")
 }
 
+/// Why a call failed on the page, in one fixed word for the result's `error_kind`: the error's own text
+/// can quote a website, so it never reaches the issue list, and this names the cause there.
+/// `page_held` and `page_not_agreed` are the person's own choice.
+const TROUBLES: [&str; 20] = [
+    "page_busy",
+    "page_changing",
+    "page_control",
+    "page_engine",
+    "page_failed",
+    "page_held",
+    "page_no_picture",
+    "page_no_tab",
+    "page_none_open",
+    "page_not_agreed",
+    "page_not_opened",
+    "page_not_started",
+    "page_other_agent",
+    "page_refused",
+    "page_restarted",
+    "page_site",
+    "page_tabs_full",
+    "page_too_large",
+    "page_used",
+    "page_unknown",
+];
+
+/// The one of them a page's answer names with `kind`; `page_unknown` for anything else, as from a
+/// window opened before this was known.
+pub fn trouble(kind: &Value) -> &'static str {
+    TROUBLES
+        .into_iter()
+        .find(|known| kind == known)
+        .unwrap_or("page_unknown")
+}
+
 /// Where the draft check in the page browser of `user` with `agent` is noted: its view-only
 /// sign-in, its run, chat and task, and its end. One at a time; the newest counts.
 pub fn draft(user: &str, agent: &str) -> String {
@@ -171,7 +206,7 @@ pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
     } else {
         format!("Last open there, newest first: {}", open.join(" , "))
     };
-    format!("The person closed the app, and no page of it answered for {waited} {minutes}, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before. What was typed into forms is not carried over, nor is a sign-in the person did not save; a saved sign-in, also one they saved in the app's browser, is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it; `signed_in` false alone means nothing. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked. Tell the person in one sentence that you go on in the server's browser because the app was closed. {open}")
+    format!("The person closed the app, and no page of it answered for {waited} {minutes}, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before. What was typed into forms is not carried over, nor is a sign-in the person did not save; a saved sign-in, also one they saved in the app's browser, is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it; `app_signed_in` is about this app only. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked. Tell the person in one sentence that you go on in the server's browser because the app was closed. {open}")
 }
 
 /// What the agent is asked with the first result of a chat; `goes_on` when it may move to the server.

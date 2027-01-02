@@ -2,6 +2,7 @@
 // browser"): reading a page as numbered controls, and pressing and typing by those numbers. The
 // website rules hold here, at every action and before a page is left; agent-link.js brings the
 // calls and asks the person.
+import { inUse } from './tabs.js';
 import { POINTED } from './control.js';
 import { toCover } from './screenshot.js';
 import { isSecret, reasonToAsk, said, siteName, siteProblem } from './agent-rules.js';
@@ -28,7 +29,8 @@ const isText = (role) => /text$/i.test(role) && !CONTROLS.has(role);
 export const sameNode = (a, b) => a.node === b.node && a.frame === b.frame && a.documentGeneration === b.documentGeneration;
 const idOf = (handle) => `${handle.frame}:${handle.documentGeneration}:${handle.node}`;
 
-const refuse = (text) => new Error(text);
+/** `kind` names the cause where no text of a page may go: the app's issue list. The server knows the same ones (page.rs `TROUBLES`). */
+const refuse = (text, kind = 'page_refused') => Object.assign(new Error(text), { kind });
 /** How long the agent's pointer takes to get somewhere (browser.css), and a control is shown before it is pressed. */
 const MOVE_MS = 400;
 /** Typing goes in pieces, so the person can follow it and step in: at most this many, each of at least four characters. */
@@ -46,7 +48,7 @@ const ASKED_MS = 120_000;
  * `show(entry)`, `open(entry, url)`, `send(entry, tag, val)`, `answerYes(question)`,
  * `photograph(entry, covers)`, `inFlight(entry)`, `robotCheck(tab)`, `view()`, `personAt()`, when the person last pressed or
  * typed, `personProblem(url, entry)`, why they may not open an address in a tab, and `stopped(problem, entry)`, which tells them so.
- * `control` is control.js; `shows(entry, what)`, `pace(entry, ms)` and `watched(entry)` let the person follow what is done (overlay.js).
+ * `closed` is tabs.js `createClosed()`; `control` is control.js; `shows(entry, what)`, `pace(entry, ms)` and `watched(entry)` let the person follow what is done (overlay.js).
  */
 export function createAgent(host) {
   /** The rules of each chat: { sites, blocked, agreed, viewOnly }, from its newest call. */
@@ -198,7 +200,7 @@ export function createAgent(host) {
   // ── Finding a control again ──
   function find(entry, ref) {
     const handle = entry.refs.get(Number(ref));
-    if (!handle) throw refuse(`ref ${ref} is not on the page as last read; read again.`);
+    if (!handle) throw refuse(`ref ${ref} is not on the page as last read; read again.`, 'page_control');
     return handle;
   }
 
@@ -209,7 +211,7 @@ export function createAgent(host) {
     const hosts = [];
     for (let { frame } = handle; entry.frames.has(frame) && hosts.length < 8; { frame } = hosts.at(-1)) hosts.push(entry.frames.get(frame));
     const target = hosts.at(-1) ?? handle;
-    if (!tab.nodeState(handle).enabled) throw refuse(`Control ${ref} is switched off on the page.`);
+    if (!tab.nodeState(handle).enabled) throw refuse(`Control ${ref} is switched off on the page.`, 'page_control');
     for (const frame of [...hosts].reverse()) tab.scrollIntoView(frame);
     tab.scrollIntoView(handle);
     const shift = { x: 0, y: 0 };
@@ -249,7 +251,7 @@ export function createAgent(host) {
         return { x, y, box: { x: shift.x + left, y: shift.y + top, width: wide, height: tall } };
       }
     }
-    throw refuse(`Control ${ref} is hidden or covered by something else on the page.`);
+    throw refuse(`Control ${ref} is hidden or covered by something else on the page.`, 'page_control');
   }
 
   function formOf(entry, handle, id) {
@@ -409,10 +411,10 @@ export function createAgent(host) {
 
   /** Throws unless the agent may be on the page of `entry` right now. */
   function here(entry) {
-    if (entry.tab.isDisposed()) throw refuse('The tab was closed.');
+    if (entry.tab.isDisposed()) throw refuse('The tab was closed.', 'page_no_tab');
     const url = placeAt(entry);
     const problem = blank(url) ? null : problemAt(entry, url);
-    if (problem) throw refuse(`The tab is at a website the agent may not use. ${problem.text}`);
+    if (problem) throw refuse(`The tab is at a website the agent may not use. ${problem.text}`, 'page_site');
   }
 
   function about(entry) {
@@ -424,7 +426,7 @@ export function createAgent(host) {
 
   /** The result of an action, with what the person would have noticed besides. */
   function report(entry, extra = {}) {
-    if (entry.left) throw refuse(`The page wanted to leave for another website and was stopped. ${entry.left}`);
+    if (entry.left) throw refuse(`The page wanted to leave for another website and was stopped. ${entry.left}`, 'page_site');
     here(entry);
     const { dialogs, files } = entry;
     entry.dialogs = [];
@@ -462,10 +464,10 @@ export function createAgent(host) {
     if (problem?.reason === 'ask') {
       return { ask: { site: problem.site, title: `Let the agent use ${problem.site}?`, text: 'This includes its subdomains, and stays so on this device until you clear the browsing data.', yes: 'Allow', no: 'Don’t allow' } };
     }
-    if (problem) throw refuse(problem.text);
+    if (problem) throw refuse(problem.text, 'page_site');
     const site = siteName(url);
     const left = Math.ceil(((tired.get(site) ?? 0) - performance.now()) / 1000);
-    if (left > 0) throw refuse(`${site} asked for fewer requests. Wait ${left} seconds before opening it again.`);
+    if (left > 0) throw refuse(`${site} asked for fewer requests. Wait ${left} seconds before opening it again.`, 'page_not_opened');
     const unused = !entry && host.tabs().find((item) => !item.chat && !item.navigating && blank(placeAt(item)));
     const mine = entry || unused || host.newTab();
     take(call, mine);
@@ -474,10 +476,10 @@ export function createAgent(host) {
     const got = await host.open(mine, url);
     if (!mine.tab.isDisposed()) await settle(mine, 3000);
     if (got.status === 429) tired.set(site, performance.now() + WAIT_429);
-    if (got.problem) throw refuse(`${site} could not be opened (${got.problem}).`);
-    if (!got.ok && got.reason === 'navigation-failed' && !mine.left) throw refuse(`${site} could not be opened.`);
+    if (got.problem) throw refuse(`${site} could not be opened (${got.problem}).`, 'page_not_opened');
+    if (!got.ok && got.reason === 'navigation-failed' && !mine.left) throw refuse(`${site} could not be opened.`, 'page_not_opened');
     // The tab went back to the address it had; a download leaves it empty on purpose.
-    if (!got.ok && mine.kept && !mine.files.length && !mine.left) throw refuse(`${site} could not be opened.`);
+    if (!got.ok && mine.kept && !mine.files.length && !mine.left) throw refuse(`${site} could not be opened.`, 'page_not_opened');
     return { output: report(mine, { ...(got.status ? { status: got.status } : {}), ...(got.reason === 'timeout' ? { still_loading: 'The page was still loading; read it again in a moment.' } : {}) }) };
   }
 
@@ -519,7 +521,7 @@ export function createAgent(host) {
     },
     async click(entry, { ref }, yes) {
       const handle = find(entry, ref);
-      if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`);
+      if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`, 'page_site');
       const asks = () => {
         const now = describe(entry, handle);
         const why = reasonFor(entry, now);
@@ -537,7 +539,7 @@ export function createAgent(host) {
     },
     async type(entry, { ref, text = '', clear = true, submit = false }, yes) {
       const handle = find(entry, ref);
-      if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`);
+      if (!frameAllowed(entry, handle.frame)) throw refuse(`Control ${ref} is in a part of the page from a website that is not allowed.`, 'page_site');
       const it = describe(entry, handle);
       if (secret(entry, handle, it.name)) throw refuse('Passwords, codes and card numbers are never typed by the agent here. Call your_turn and say what the person should fill in here.');
       if (!it.field && !it.editor) throw refuse(`Control ${ref} is not a field to type in; use click.`);
@@ -575,7 +577,7 @@ export function createAgent(host) {
     async press(entry, { key: name, ref }, yes) {
       if (!Object.hasOwn(PRESSES, name)) throw refuse(`There is no key ${name}. Keys: ${Object.keys(PRESSES).join(', ')}.`);
       const handle = ref === undefined ? focused(entry) : find(entry, ref);
-      if (handle && !frameAllowed(entry, handle.frame)) throw refuse('The keyboard is in a part of the page from a website that is not allowed.');
+      if (handle && !frameAllowed(entry, handle.frame)) throw refuse('The keyboard is in a part of the page from a website that is not allowed.', 'page_site');
       const it = handle && describe(entry, handle);
       const typing = Boolean(it?.field || it?.editor);
       const why = name === 'Enter' || (name === 'Space' && !typing) ? reasonFor(entry, it, typing) : '';
@@ -608,13 +610,17 @@ export function createAgent(host) {
     const mine = mineOf(session);
     if (args.tab === undefined) return mine.includes(current.get(session)) ? current.get(session) : mine.toSorted((a, b) => (a.used ?? 0) - (b.used ?? 0)).at(-1);
     const entry = mine.find((item) => item.id === args.tab);
-    if (!entry) throw refuse(`This chat has no tab ${args.tab}; tabs lists the ones it has. It may have been closed to make room, or this call reached another window of the app; open the address again.`);
+    if (!entry) {
+      const why = host.closed.why(session, args.tab);
+      throw refuse(why ? `Tab ${args.tab} is gone: ${why}. Open the address again if you need it; tabs lists the ones that are open.`
+        : `This chat has no tab ${args.tab}; tabs lists the ones it has. This call may have reached another window of the app; open the address again.`, 'page_no_tab');
+    }
     return entry;
   }
 
   /** The agent cannot or may not do the next step: the person gets the tab, and is told what to do. */
   async function yourTurn(call, entry) {
-    if (!entry) throw refuse('This chat has no page open here yet; open the one the person should use first.');
+    if (!entry) throw refuse('This chat has no page open here yet; open the one the person should use first.', 'page_none_open');
     here(entry);
     take(call, entry);
     host.show(entry);
@@ -635,7 +641,7 @@ export function createAgent(host) {
     if (args.action === 'your_turn') return yourTurn(call, entry);
     if (entry) free(entry);
     if (args.action === 'navigate') return open(call, theirs ? null : entry);
-    if (!entry) throw refuse('This chat has no page open here yet; open one with navigate.');
+    if (!entry) throw refuse('This chat has no page open here yet; open one with navigate.', 'page_none_open');
     if (args.action === 'close') { if (theirs) here(entry); host.closeTab(entry); return { output: { closed: entry.id } }; }
     if (!Object.hasOwn(actions, args.action)) throw refuse(`${args.action} is not available in the browser inside the app.`);
     if (yes === 'question') {
@@ -643,7 +649,7 @@ export function createAgent(host) {
       entry.question = null;
       if (!question) throw refuse('The website no longer asks this.');
       // What would be repeated is the last press in the tab, and that may be the person's by now.
-      if (entry.unread || entry.lastPress !== entry.agentPress) throw refuse(USED);
+      if (entry.unread || entry.lastPress !== entry.agentPress) throw refuse(USED, 'page_used');
       take(call, entry);
       await host.answerYes({ tab: entry.id, ...question });
       touched = true;
@@ -652,7 +658,7 @@ export function createAgent(host) {
     if (entry.navigating) await settle(entry, 10_000);
     here(entry);
     free(entry);
-    if (entry.unread && ['click', 'type', 'press'].includes(args.action) && !(Number(args.ref) >= POINTED)) throw refuse(USED);
+    if (entry.unread && ['click', 'type', 'press'].includes(args.action) && !(Number(args.ref) >= POINTED)) throw refuse(USED, 'page_used');
     if (yes === undefined) entry.dialogs = [];
     take(call, entry);
     acting = entry;
@@ -661,11 +667,13 @@ export function createAgent(host) {
       const { problem } = await host.open(entry, entry.kept.url);
       if (!entry.tab.isDisposed()) await settle(entry, 3000);
       free(entry);
-      if (entry.kept) throw refuse(`${site} could not be opened again${problem ? ` (${problem})` : ''}, so nothing was done.`);
+      if (entry.kept) throw refuse(`${site} could not be opened again${problem ? ` (${problem})` : ''}, so nothing was done.`, 'page_not_opened');
     }
     return actions[args.action](entry, args, yes);
   }
 
+  /** Chat → the run its last call came from. */
+  const runs = new Map();
   let line = Promise.resolve();
   /**
    * Does one call of the agent: { output }, or { error, started }, or { ask } when the person must
@@ -676,13 +684,19 @@ export function createAgent(host) {
     rules.set(call.session, { sites: call.sites ?? [], blocked: call.blocked ?? [], agreed: call.ask_sites ? agreed ?? [] : null, viewOnly: call.view_only ?? '' });
     const turn = line.then(async () => {
       touched = false;
+      runs.set(call.session, call.run || '');
       host.control.called(call.session);
       host.control.heard(call.session, call.spoke);
-      try { return await act(call, yes); }
+      try {
+        const got = await act(call, yes);
+        const gone = got.output ? host.closed.tell(call.session) : [];
+        if (gone.length) got.output.closed_tabs = gone;
+        return got;
+      }
       catch (error) {
         // Nothing was done yet: the call can wait until the person gives the tab back (agent-link.js).
         if (error?.held && !touched) return { held: { tab: error.held.id, by: host.control.holder(error.held) || 'person' } };
-        return { error: error?.message || String(error), started: touched };
+        return { error: error?.message || String(error), started: touched, kind: error?.kind || 'page_engine' };
       }
       finally { acting = null; }
     });
@@ -714,7 +728,7 @@ export function createAgent(host) {
   const busy = (entry) => entry === acting || Date.now() - (entry.asked ?? 0) < ASKED_MS;
 
   return {
-    run, began, byPerson, mayVisit, offered, busy, sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
+    run, began, byPerson, mayVisit, offered, busy, inUse: (entry) => inUse(entry, runs, host.control.works), sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
     about, numberOf, isControl: (role) => CONTROLS.has(role), isEditor: (role) => EDITORS.has(role),
   };
 }

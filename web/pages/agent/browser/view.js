@@ -482,9 +482,9 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
   const ready = () => new Promise((done, fail) => {
     if (element.dataset.ready) { done(); return; }
     if (!again.hidden) start(); // it failed before; the agent's call is another try
-    const timer = setTimeout(() => fail(new Error('The browser did not start in time. Try again.')), START_MS);
+    const timer = setTimeout(() => fail(Object.assign(new Error('The browser did not start in time. Try again.'), { kind: 'page_not_started' })), START_MS);
     client.addEventListener('ready', () => { clearTimeout(timer); done(); }, { once: true });
-    client.addEventListener('failed', ({ detail }) => { clearTimeout(timer); fail(new Error(detail.text)); }, { once: true });
+    client.addEventListener('failed', ({ detail }) => { clearTimeout(timer); fail(Object.assign(new Error(detail.text), { kind: 'page_not_started' })); }, { once: true });
   });
   let working = 0;
   /** A question about a control stands: it stays pointed out until `answered`. */
@@ -511,10 +511,10 @@ export function createBrowserView({ id, agent, chat: firstChat = '' }) {
       // The worker ended under it. Opening or reading a page can be done again; of a press or text nobody knows how far it got.
       const acted = ['click', 'type', 'press'].includes(call.args.action);
       // The browser still runs: only this call went wrong.
-      if (error.restarted === undefined) throw Object.assign(new Error(`The browser could not do this: ${error.message}`), { started: acted });
+      if (error.restarted === undefined) throw Object.assign(new Error(`The browser could not do this: ${error.message}`), { started: acted, kind: 'page_engine' });
       const next = acted ? 'Nobody knows whether the website took it: open the page again and read it before you repeat anything.'
         : 'No page is open now: open the address again.';
-      throw Object.assign(new Error(`${error.restarted ? error.message : 'The browser was closed or cleared meanwhile.'} ${next}`), { started: acted });
+      throw Object.assign(new Error(`${error.restarted ? error.message : 'The browser was closed or cleared meanwhile.'} ${next}`), { started: acted, kind: 'page_restarted' });
     } finally {
       if (!--working) delete element.dataset.agent;
       if (!asking) overlay.done();

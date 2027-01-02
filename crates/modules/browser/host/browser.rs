@@ -2563,14 +2563,14 @@ async fn extension_action(
     });
     if !online {
         // Never the server browser instead: the person sets up or opens their own.
-        let output = if outdated {
-            format!("The person's {} browser extension is too old for this; ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again). Nothing was done.", webagent_configuration::brand::name(), install_url())
+        let (kind, output) = if outdated {
+            ("extension_too_old", format!("The person's {} browser extension is too old for this; ask them to download it again from {} and reload it in the browser's extensions page (chrome://extensions in Chrome; in Firefox, install it again). Nothing was done.", webagent_configuration::brand::name(), install_url()))
         } else if devices.is_empty() {
-            format!("The person has no {} browser extension linked. Give them {}: it explains installing it in Chrome or Firefox; it links to their account by itself while they are signed in. Nothing was done.", webagent_configuration::brand::name(), install_url())
+            ("extension_not_linked", format!("The person has no {} browser extension linked. Give them {}: it explains installing it in Chrome or Firefox; it links to their account by itself while they are signed in. Nothing was done.", webagent_configuration::brand::name(), install_url()))
         } else {
-            format!("The person's browser with the {} extension is not open; ask them to open it (Chrome or Firefox). Nothing was done.", webagent_configuration::brand::name())
+            ("extension_not_open", format!("The person's browser with the {} extension is not open; ask them to open it (Chrome or Firefox). Nothing was done.", webagent_configuration::brand::name()))
         };
-        return Ok(json!({"status":"failed","no_effect":true,"output":output}));
+        return Ok(json!({"status":"failed","error_kind":kind,"no_effect":true,"output":output}));
     }
     // PERSONAL-REACH: on another owner's agent the person's devices and the tabs their other
     // agents opened stay theirs: the shared tab list and close are not offered, and page actions reach only tabs this chat opened
@@ -2632,8 +2632,10 @@ async fn extension_action(
             .iter()
             .any(|d| d["online"] == true && checks_draft(d))
     {
-        return Ok(json!({"status":"failed","no_effect":true,
-            "output":format!("The person's {} browser extension is too old to check a draft; ask them to download it again from {} and reload it. Nothing was done.", webagent_configuration::brand::name(), install_url())}));
+        return Ok(
+            json!({"status":"failed","error_kind":"extension_too_old","no_effect":true,
+            "output":format!("The person's {} browser extension is too old to check a draft; ask them to download it again from {} and reload it. Nothing was done.", webagent_configuration::brand::name(), install_url())}),
+        );
     }
     if sites.is_empty() && draft.is_none() {
         return Ok(
@@ -2938,7 +2940,7 @@ async fn page_action(
     if args["action"] == "delay" {
         let ms = args["ms"].as_u64().unwrap_or(0);
         return Ok(tokio::select! {
-            () = cancel.cancelled() => json!({"status":"failed","output":"Browser action cancelled"}),
+            () = cancel.cancelled() => json!({"status":"failed","error_kind":"browser_cancelled","output":"Browser action cancelled"}),
             () = tokio::time::sleep(Duration::from_millis(ms)) => json!({"status":"success","output":{"waited_ms":ms}}),
         });
     }
@@ -3167,13 +3169,13 @@ async fn outcome(
         tokio::select! {
             _ = cancel.cancelled() => {
                 let untaken = withdraw(&app.store, key).await.unwrap_or(false);
-                return Ok((json!({"status":"failed","no_effect":untaken,"output":"Browser action cancelled"}), Value::Null));
+                return Ok((json!({"status":"failed","error_kind":"browser_cancelled","no_effect":untaken,"output":"Browser action cancelled"}), Value::Null));
             }
             _ = tokio::time::sleep(pause) => {}
         }
         let Some(doc) = app.store.get(key).await? else {
             return Ok((
-                json!({"status":"failed","output":"Browser action was dropped before it ran"}),
+                json!({"status":"failed","error_kind":"browser_dropped","output":"Browser action was dropped before it ran"}),
                 Value::Null,
             ));
         };
@@ -3200,10 +3202,10 @@ async fn outcome(
             let restarts = !app.ready.load(std::sync::atomic::Ordering::Acquire);
             if (restarts || at > until) && withdraw_unclaimed(&app.store, key).await? {
                 let result = if restarts {
-                    json!({"status":"failed","no_effect":true,
+                    json!({"status":"failed","error_kind":"app_restarting","no_effect":true,
                         "output":"The app restarts, so the browser did not take this call yet. Nothing was done: call it again."})
                 } else {
-                    json!({"status":"failed","output":unclaimed})
+                    json!({"status":"failed","error_kind":"browser_not_open","output":unclaimed})
                 };
                 return Ok((result, doc));
             }
@@ -3232,15 +3234,20 @@ async fn outcome(
                     "failed"
                 };
                 // The error text can quote the page, so it is labelled like a result.
-                json!({"status":status,"output":format!("Browser: {error}"),
-                    "source_kind":"untrusted_browser_observation"})
+                let mut failed = json!({"status":status,"output":format!("Browser: {error}"),
+                    "source_kind":"untrusted_browser_observation"});
+                // The page says in one fixed word why; an extension does not.
+                if status == "failed" && doc["kind"].is_string() {
+                    failed["error_kind"] = doc["kind"].clone();
+                }
+                failed
             }
             Some("pending" | "offered") if doc["until"].is_null() && rules::stale(&doc, at) => {
                 // Taken at this very moment: its result counts.
                 if !withdraw_unclaimed(&app.store, key).await? {
                     continue;
                 }
-                json!({"status":"failed","output":unclaimed,
+                json!({"status":"failed","error_kind":"browser_not_open","output":unclaimed,
                         "source_kind":"untrusted_browser_observation"})
             }
             Some("claimed") if rules::stale(&doc, at) => {
@@ -3964,7 +3971,20 @@ mod tests {
                 "not taken yet"
             );
             assert_eq!(ask("/ack", other.clone()).await.0, StatusCode::CONFLICT);
+            // The page has the call although the note beside it could not be written: an error would make it
+            // drop a call that no other page may do any more (issue 985).
+            sqlx::raw_sql(
+                "CREATE TRIGGER busy BEFORE INSERT ON docs WHEN NEW.key LIKE 'browser_page_seen:%'
+                 BEGIN SELECT RAISE(ABORT, 'database is locked'); END",
+            )
+            .execute(&app.store.pool)
+            .await
+            .unwrap();
             assert_eq!(ask("/ack", mine.clone()).await.0, StatusCode::OK);
+            sqlx::raw_sql("DROP TRIGGER busy")
+                .execute(&app.store.pool)
+                .await
+                .unwrap();
             // While it waits, the page hears of what the person writes meanwhile, and only of that.
             for (id, by, run) in [
                 ("m1", "admin", Value::Null),
@@ -4017,6 +4037,24 @@ mod tests {
         assert_eq!(result["source_kind"], "untrusted_browser_observation");
         // The same call again, after a restart of the loop, finds what was done.
         assert_eq!(act("p1", open).await["output"], result["output"]);
+
+        // A call that failed on the page names its cause in one fixed word, never in the page's own.
+        for (pending, kind, known) in [
+            ("k1", json!("page_no_tab"), "page_no_tab"),
+            ("k2", json!("shop.example is down"), "page_unknown"),
+        ] {
+            let person = async {
+                let call = ask("", page.clone()).await.1["call"].clone();
+                let mut mine = json!({"page":"page-1","id":call["id"]});
+                assert_eq!(ask("/ack", mine.clone()).await.0, StatusCode::OK);
+                mine["error"] = json!("No such tab at shop.example");
+                mine["kind"] = kind;
+                assert_eq!(ask("/result", mine).await.0, StatusCode::OK);
+            };
+            let (result, ()) = tokio::join!(act(pending, json!({"action":"read"})), person);
+            assert_eq!(result["status"], "failed", "{result}");
+            assert_eq!(result["error_kind"], known, "{result}");
+        }
 
         // A picture becomes a file of the reply, and only when it is one.
         let png = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";

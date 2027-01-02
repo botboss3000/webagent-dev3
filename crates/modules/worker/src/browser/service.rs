@@ -220,7 +220,7 @@ fn is_symlink(path: &Path) -> bool {
 fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
     if trusted.cookie.is_some() {
         let pages: Vec<&Map<String, Value>> = trusted.pages.app_pages.iter().collect();
-        return json!({"status":"success","signed_in":true,"app":origin,
+        return json!({"status":"success","app_signed_in":true,"app":origin,
             "app_pages":pages,"output":format!(
             "Signed in to the app at {origin}: open {origin}/app?tab=<page> for one of app_pages; the chat is tab=chat at screen_size phone")});
     }
@@ -233,7 +233,7 @@ fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
     let (any, allow): (Vec<String>, Vec<String>) =
         allow.into_iter().partition(|site| site == ANY_SITE);
     if !any.is_empty() {
-        return json!({"status":"success","signed_in":false,"unrestricted":true,"allowed":allow,"blocked":block,
+        return json!({"status":"success","app_signed_in":false,"unrestricted":true,"allowed":allow,"blocked":block,
             "output":"This agent may open any public website except the blocked ones; this app's own address only when it is in allowed"});
     }
     let output = if allow.is_empty() {
@@ -242,7 +242,7 @@ fn allowed_sites(trusted: &Trusted, origin: &str) -> Value {
     } else {
         format!("This agent may open: {}", allow.join(", "))
     };
-    json!({"status":"success","signed_in":false,"allowed":allow,"blocked":block,"output":output})
+    json!({"status":"success","app_signed_in":false,"allowed":allow,"blocked":block,"output":output})
 }
 
 /// Why a script does not open a preview.
@@ -1270,13 +1270,11 @@ impl Service {
         };
         let origin = &site.origin;
         if !signin(state).await? {
-            return Ok(json!({"signed_in":true,"site":origin,"site_login":"restored"}));
+            return Ok(json!({"site":origin,"site_login":"restored"}));
         }
         if site.steps.is_empty() {
-            return Ok(
-                json!({"signed_in":false,"site":origin,"site_login":"expired",
-                "next_step":"The saved sign-in expired and has no steps to sign in again: sign in step by step, then save_login"}),
-            );
+            return Ok(json!({"site":origin,"site_login":"expired",
+                "next_step":"The saved sign-in expired and has no steps to sign in again: sign in step by step, then save_login"}));
         }
         wd::get(state.driver(), &site.login_url).await?;
         for step in &site.steps {
@@ -1294,10 +1292,8 @@ impl Service {
                 errors: Self::page_errors(state).await,
             });
         }
-        Ok(
-            json!({"signed_in":true,"site":origin,"site_login":"signed_in_again",
-            "site_cookies":Self::site_cookies(state, origin).await?}),
-        )
+        Ok(json!({"site":origin,"site_login":"signed_in_again",
+            "site_cookies":Self::site_cookies(state, origin).await?}))
     }
 
     /// Polls one fixed condition every 50 ms until it holds or the bounded timeout ends.
@@ -1652,7 +1648,7 @@ impl Service {
             self.safe_url(state).await?;
         }
         let mut out = json!({"status":"success","backend":"private_chromium",
-            "signed_in":state.signed_in,"session_id":state.sid,
+            "app_signed_in":state.signed_in,"session_id":state.sid,
             "source_kind":"untrusted_browser_observation"});
         if let (Value::Object(out), Value::Object(result)) = (&mut out, result) {
             out.extend(result);
@@ -1680,7 +1676,7 @@ impl Service {
                 state.acted("navigate");
                 Self::apply_viewport(state).await?;
                 self.safe_url(state).await?;
-                let mut result = json!({"url":url,"signed_in":true,"identity_verified":true,
+                let mut result = json!({"url":url,"app_signed_in":true,"identity_verified":true,
                     "user_id":state.user});
                 if !route.starts_with("/api/") {
                     if let (Value::Object(result), Value::Object(ready)) =
@@ -1718,7 +1714,7 @@ impl Service {
                         },
                     ));
                 }
-                let mut result = json!({"url":self.safe_url(state).await?,"signed_in":false});
+                let mut result = json!({"url":self.safe_url(state).await?,"app_signed_in":false});
                 state.steps.clear();
                 state.login_url = result["url"].as_str().unwrap_or_default().to_owned();
                 if let Some(site) = site {
@@ -2610,7 +2606,12 @@ impl Service {
             for (key, value) in fields {
                 if !matches!(
                     key.as_str(),
-                    "status" | "backend" | "signed_in" | "session_id" | "source_kind" | "user_id"
+                    "status"
+                        | "backend"
+                        | "app_signed_in"
+                        | "session_id"
+                        | "source_kind"
+                        | "user_id"
                 ) {
                     summary[key] = value.clone();
                 }

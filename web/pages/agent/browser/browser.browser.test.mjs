@@ -98,6 +98,7 @@ async function answerWork(step, req) {
   for await (const part of req) parts.push(part);
   const agent = req.headers['x-browser-agent'];
   const body = JSON.parse(Buffer.concat(parts));
+  if (step === 'ack' && work.busy) { work.busy--; return 500; }
   if (step === 'ack') return work.stopped ? 409 : 200;
   if (step === 'result' && work.down) { work.down--; return 502; }
   if (step === 'result') { work.results.push(body); return 200; }
@@ -276,6 +277,10 @@ try {
     await page.evaluate(() => window.dispatchEvent(new Event('online')));
     for (let i = 0; i < 160 && !work.results.length; i++) await page.waitForTimeout(100);
     assert.deepEqual([(await result())?.output, work.down], [{ did: 'read' }, 0]);
+    // The server fails for a moment while the page takes a call (issue 985): it is asked again, and the call done once.
+    work.busy = 2;
+    call({ action: 'read' });
+    assert.deepEqual([(await result())?.output, work.busy], [{ did: 'read' }, 0]);
     // An opened page comes with a link; pressed here it leads to the page in this window.
     call({ action: 'open', url: 'https://site.example/news' });
     assert.equal((await result()).output.page_link, undefined, 'the server adds it');
@@ -315,6 +320,15 @@ try {
     await page.waitForTimeout(400);
     work.stopped = false;
     assert.deepEqual([await pressed(), work.results.length], [presses, 0]);
+    // The app can't be reached after the person allowed it: not pressed, and the agent hears so.
+    call({ action: 'click', ref: 1 });
+    await card.waitFor();
+    work.busy = 5;
+    await card.getByRole('button', { name: 'Allow once' }).click();
+    await page.waitForTimeout(4500);
+    const away = await result();
+    assert.match(away.error, /could not be reached/);
+    assert.deepEqual([away.started, away.kind, work.busy, await pressed()], [false, 'page_failed', 0, presses]);
     // On somebody else's agent each website is agreed to once, and kept.
     call({ action: 'navigate' }, { ask_sites: true });
     await card.getByRole('button', { name: 'Allow', exact: true }).click();

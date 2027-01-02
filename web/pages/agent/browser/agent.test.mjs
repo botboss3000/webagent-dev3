@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgent } from './agent.js';
 import { createControl } from './control.js';
+import { CLOSED, createClosed } from './tabs.js';
 import { personProblem } from './sites.js';
 
 const handle = (node) => ({ frame: 1n, documentGeneration: 1n, node: BigInt(node) });
@@ -36,15 +37,16 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
   };
   const entry = { id: 1, tab, main: 1n, navigating: 0, driver: 'agent', chat: 's', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '', control: null };
   const control = createControl({ tabs: () => [entry] });
+  const closed = createClosed();
   const agent = createAgent({
-    control, shows: (_, what) => { page.shown.push(what); }, pace: async () => { await page.onPace?.(); }, watched: () => true,
+    control, closed, shows: (_, what) => { page.shown.push(what); }, pace: async () => { await page.onPace?.(); }, watched: () => true,
     tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open, answerYes, inFlight: () => false,
     photograph: async (_, covers) => { page.photos = (page.photos ?? 0) + 1; covers(); await page.onPhoto?.(entry); return { image: 'aW1n', mime: 'image/png', width: 8, height: 6, covers: covers() }; },
     send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
     robotCheck: () => false, asksSecret: () => Boolean(page.secret), view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity, personProblem, stopped,
   });
   const act = (args, yes) => agent.run({ call: { session: 's', args, sites: ['shop.example'], blocked: [], ask_sites: false }, yes });
-  return { page, entry, agent, act, control, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
+  return { page, entry, agent, act, control, closed, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
 }
 
 test('a read numbers the controls, keeps the numbers and leaves a password out', async () => {
@@ -191,7 +193,7 @@ test('a tab whose page cannot be opened again gives an error, not an empty page'
   const { error, started } = await act({ action: 'read' });
   assert.match(error, /could not be opened again \(connect\)/);
   assert.equal(started, false);
-  assert.match((await act({ action: 'read', tab: 7 })).error, /closed to make room, or this call reached another window/);
+  assert.match((await act({ action: 'read', tab: 7 })).error, /may have reached another window/);
 });
 
 test('a visit that was stopped before anything came does not pass for the page the tab had', async () => {
@@ -437,4 +439,17 @@ test('what a read keeps from the agent is in no picture either, also without a r
     assert.match((await made([control]).act({ action: 'screenshot' })).error, /filled in/);
   }
   assert.equal((await made([{ role: 'textbox', name: 'City', tag: 'textarea', value: 'Paris' }]).act({ action: 'screenshot' })).output.image, 'aW1n');
+});
+
+test('a closed tab is named with its reason, and every failure with its kind', async () => {
+  const { act, closed, entry } = made([{ role: 'button', name: 'Next' }]);
+  closed.note({ id: 7, chat: 's', driver: 'agent', tab: { url: () => 'https://shop.example/cart' } }, CLOSED.page());
+  const gone = await act({ action: 'read', tab: 7 });
+  assert.match(gone.error, /Tab 7 is gone: the page closed itself/);
+  assert.equal(gone.kind, 'page_no_tab');
+  assert.deepEqual((await act({ action: 'read' })).output.closed_tabs, ['Tab 7 (shop.example) is gone: the page closed itself.']);
+  assert.equal((await act({ action: 'read' })).output.closed_tabs, undefined, 'told once');
+  assert.equal((await act({ action: 'click', ref: 99 })).kind, 'page_control');
+  entry.tab.getFullAXTree = () => { throw new Error('unreachable'); };
+  assert.equal((await act({ action: 'read' })).kind, 'page_engine', 'the engine’s own failure is no refusal');
 });

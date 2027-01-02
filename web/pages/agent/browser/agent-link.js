@@ -20,6 +20,9 @@ const ASKED_MS = 40_000;
 const HIDDEN_MS = 20_000;
 /** How long a result is sent again when the connection is down; the server waits two minutes for it. */
 const RESULT_MS = 100_000;
+/** How often the server is asked again whether this page may do a call, and after how long. */
+const ACK_TRIES = 5;
+const ACK_MS = 1000;
 /** How long a taken call may wait for its chat's earlier one; the server waits two minutes in all. */
 const TURN_MS = 30_000;
 /** How long a call waits for the person to give the tab back, and how often the server is asked whether the run still does. */
@@ -44,6 +47,19 @@ async function send(agentId, path, body, { signal }, cut = signal) {
   const got = await answer.json().catch(() => ({}));
   signal.throwIfAborted(); // an answer cut off by the end of the link is no answer
   return { status: answer.status, body: got };
+}
+
+const AWAY = 'The app could not be reached for a moment, so this was not done. Try it again.';
+/** Takes the call, or asks whether its run still waits. A server that fails for a moment is asked again: it may have noted that
+ *  this page took the call, and then no other page does it. To ask twice changes nothing.
+ *  Throws when no answer came: that is not the same as a run that was stopped. */
+async function ack(agentId, call, life) {
+  for (let left = ACK_TRIES; ; left--) {
+    const got = await send(agentId, '/ack', { id: call.id }, life).catch((error) => { if (life.signal.aborted) throw error; return { status: 0, body: {} }; });
+    if (got.status && got.status < 500) return got;
+    if (left <= 1) throw Object.assign(new Error(AWAY), { kind: 'page_failed' });
+    await later(ACK_MS);
+  }
 }
 
 /** Asks for the next call with what `here` says, and gives up on a connection that is gone. */
@@ -97,7 +113,7 @@ async function perform(agentId, userId, call, life) {
   // It may have waited behind another call while the person left: their browser must not start again for the next one.
   if (life.signal.aborted) return null;
   const view = await browserForAgent(agentId, userId);
-  if (!view) throw new Error('The person opened the browser of another agent.');
+  if (!view) throw Object.assign(new Error('The person opened the browser of another agent.'), { kind: 'page_other_agent' });
   const key = agreedKey(agentId, userId);
   let agreed = call.ask_sites ? await readKept(key) ?? [] : [];
   let yes;
@@ -106,7 +122,7 @@ async function perform(agentId, userId, call, life) {
     if (got.held) {
       const by = await controlBack(agentId, view, call, got.held, life);
       if (by === null) return null;
-      if (by) return { error: THEIRS[by], started: false };
+      if (by) return { error: THEIRS[by], started: false, kind: 'page_held' };
       // When the person closed that tab, the call must not go to another one of the chat.
       call.args = { ...call.args, tab: got.held.tab };
       asked--;
@@ -115,12 +131,12 @@ async function perform(agentId, userId, call, life) {
     if (!got.ask) return got;
     const answer = await ask(agentId, call.session, got.ask, life);
     view.answered();
-    if (!answer) return got.output ? { output: got.output } : { error: answer === null ? BUSY : NOT_AGREED, started: false };
+    if (!answer) return got.output ? { output: got.output } : { error: answer === null ? BUSY : NOT_AGREED, started: false, kind: answer === null ? 'page_busy' : 'page_not_agreed' };
     // The run may have been stopped while the person thought about it.
-    if ((await send(agentId, '/ack', { id: call.id }, life)).status !== 200) return null;
+    if ((await ack(agentId, call, life)).status !== 200) return null;
     if (got.ask.site) { agreed = [...agreed, got.ask.site]; await keep(key, agreed); } else yes = got.ask.mark;
   }
-  return { error: 'The page kept changing while the person was asked. Read the page again.', started: false };
+  return { error: 'The page kept changing while the person was asked. Read the page again.', started: false, kind: 'page_changing' };
 }
 
 /** The server's word on the person's newest message, with the time it came: a call may wait before it is done. */
@@ -135,7 +151,7 @@ async function controlBack(agentId, view, call, { tab }, life) {
     waited.set(call.session, Date.now());
     const left = until - Date.now();
     const by = await view.freed(tab, Math.max(0, Math.min(STILL_MS, left))).catch(() => 'closed');
-    const still = await send(agentId, '/ack', { id: call.id }, life);
+    const still = await ack(agentId, call, life);
     if (still.status !== 200) return null;
     if (!by || by === 'closed') return by;
     // A message of theirs from another window gives it back too.
@@ -148,15 +164,16 @@ async function controlBack(agentId, view, call, { tab }, life) {
 /** The calls of each chat, one after another; those of other chats go on meanwhile. */
 const turns = new Map();
 async function work(agentId, userId, call, life) {
-  if ((await send(agentId, '/ack', { id: call.id }, life)).status !== 200) return;
+  if ((await ack(agentId, call, life)).status !== 200) return;
   call.taken = Date.now();
   call.spoke = heardNow(call.spoke);
   const turn = (turns.get(call.session) ?? Promise.resolve()).then(async () => {
     let late = Date.now() - call.taken > TURN_MS;
     // Behind a call that waited for the tab, this one is not too late: it goes on, or hears the same at once.
     if (late && waited.get(call.session) > call.taken) {
-      if ((await send(agentId, '/ack', { id: call.id }, life)).status !== 200) return;
-      late = false;
+      const still = await ack(agentId, call, life).catch(() => null);
+      if (still && still.status !== 200) return;
+      late = !still;
     }
     await answer(agentId, userId, call, late, life);
   })
@@ -167,8 +184,8 @@ async function work(agentId, userId, call, life) {
 
 async function answer(agentId, userId, call, late, life) {
   let result;
-  try { result = late ? { error: BUSY, started: false } : await perform(agentId, userId, call, life); }
-  catch (error) { result = { error: error?.message || String(error), started: error?.started === true }; }
+  try { result = late ? { error: BUSY, started: false, kind: 'page_busy' } : await perform(agentId, userId, call, life); }
+  catch (error) { result = { error: error?.message || String(error), started: error?.started === true, kind: error?.kind || 'page_failed' }; }
   tellChat(agentId, call.session, '');
   if (!result || life.signal.aborted) return;
   // The app restarts or the connection is down: what was done on the website must not get lost.
@@ -180,7 +197,7 @@ async function answer(agentId, userId, call, late, life) {
     if (Date.now() - call.taken > RESULT_MS) throw new Error('The result could not be sent.');
     await later(RETRY_MS);
   }
-  if (status === 413) await send(agentId, '/result', { id: call.id, error: 'The page has too much to send at once.', started: true }, life);
+  if (status === 413) await send(agentId, '/result', { id: call.id, error: 'The page has too much to send at once.', started: true, kind: 'page_too_large' }, life);
 }
 
 // A window opened by such a link: its address is read here, before followLinks takes it out.

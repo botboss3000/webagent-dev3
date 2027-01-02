@@ -59,7 +59,8 @@ where
             Step::Busy => return Ok(busy(waited)),
             Step::Wait(seconds) => {
                 if !sleep(seconds).await {
-                    return Ok(json!({"status":"failed","output":"Browser action cancelled"}));
+                    return Ok(json!({"status":"failed","error_kind":"browser_cancelled",
+                        "output":"Browser action cancelled"}));
                 }
                 waited += seconds;
             }
@@ -128,6 +129,7 @@ mod tests {
     fn cancel_stops_the_wait() {
         let (out, sleeps, calls) = scripted(vec![queued(), queued()], 600, 1);
         assert_eq!(out["output"], "Browser action cancelled");
+        assert_eq!(out["error_kind"], "browser_cancelled");
         assert_eq!((sleeps.len(), calls), (2, 2));
     }
 

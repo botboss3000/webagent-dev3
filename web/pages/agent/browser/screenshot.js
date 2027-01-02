@@ -2,6 +2,8 @@
 // the page"): what it may show, and how it is made small enough to send. The small ones of the card are picture.js.
 import { secretIn } from './picture.js';
 
+/** Why no picture is taken; `kind` as in agent.js `refuse`. */
+const refuse = (text) => Object.assign(new Error(text), { kind: 'page_no_picture' });
 /** With everything ignored by screen readers too: only then does the engine name the right frame for each place. */
 const TREE = { maxNodes: 50_000, includeText: false, includeIgnored: true, includeFrames: true };
 const COVER = '#8a8a8a';
@@ -62,7 +64,7 @@ export const WATCH_SECRETS = `(() => {
  */
 export function toCover(entry, { allowed, isSecret }) {
   const { tab, main } = entry;
-  if (entry.filled || entry.revealed) throw new Error(SECRET);
+  if (entry.filled || entry.revealed) throw refuse(SECRET);
   const frames = tab.frames();
   const parents = new Map(frames.map(({ id, parent }) => [id, parent]));
   const covered = new Set();
@@ -78,21 +80,21 @@ export function toCover(entry, { allowed, isSecret }) {
   // which has the closed parts and every kind of text box. The tree leaves frames inside frames out.
   for (const id of shown) {
     const held = secretIn(tab, id);
-    if (held !== false) throw new Error(held ? SECRET : UNASKED);
+    if (held !== false) throw refuse(held ? SECRET : UNASKED);
   }
   const { nodes, truncated } = tab.getFullAXTree(TREE);
-  if (nodes.some((node) => node.value && shown.includes(node.handle.frame) && isSecret(node))) throw new Error(SECRET);
-  if (truncated) throw new Error(UNASKED);
+  if (nodes.some((node) => node.value && shown.includes(node.handle.frame) && isSecret(node))) throw refuse(SECRET);
+  if (truncated) throw refuse(UNASKED);
   const boxes = [];
   for (const { handle, children } of nodes) {
     for (const { frame } of children) {
       if (frame === handle.frame || !covered.delete(frame)) continue;
-      if (handle.frame !== main || !/^i?frame$/i.test(tab.nodeState(handle).tagName)) throw new Error(UNSURE);
+      if (handle.frame !== main || !/^i?frame$/i.test(tab.nodeState(handle).tagName)) throw refuse(UNSURE);
       const box = tab.nodeBox(handle);
       if (box) boxes.push(box);
     }
   }
-  if (covered.size) throw new Error(UNSURE);
+  if (covered.size) throw refuse(UNSURE);
   return boxes;
 }
 
@@ -107,7 +109,7 @@ export async function photographed(make, covers) {
     const after = covers();
     if (JSON.stringify(before) === JSON.stringify(after)) return develop(image, after, scale);
   }
-  throw new Error(UNSURE);
+  throw refuse(UNSURE);
 }
 
 /** `image` (ImageData) with `boxes` covered, `scale` image pixels to one of theirs: { image, mime, width, height }, in base64. */
@@ -127,5 +129,5 @@ export async function develop(image, boxes, scale) {
     const [, data] = new FileReaderSync().readAsDataURL(await small.convertToBlob({ type, quality })).split(',');
     if (data.length <= MOST) return { image: data, mime: type, width: small.width, height: small.height };
   }
-  throw new Error('The picture of the page is too large to send, even made smaller. Use read.');
+  throw refuse('The picture of the page is too large to send, even made smaller. Use read.');
 }
