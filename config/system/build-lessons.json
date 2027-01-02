@@ -1862,6 +1862,26 @@
       "approved_by": "Website pass: rules",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "bridge-cleanup-both-homes",
+      "hint": "Changing what the bridge deletes with a chat? One chat can use several harness sessions: also remove the replaced ones (remember_session). Claude and Gemini ignore a route's --home, so look in both_homes(), not only the route's folder.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "tools/harness-bridge/harness-bridge.py"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:0f60eb68",
+        "job:b365136e"
+      ],
+      "state": "active",
+      "approved_by": "App issues and docs",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
