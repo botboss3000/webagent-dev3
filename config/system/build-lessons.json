@@ -1882,6 +1882,26 @@
       "approved_by": "App issues and docs",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "notice-names-open-page",
+      "hint": "Writing a notification or card that sends the person to a page? Check that everyone who can get it can open that page: the Abilities page opens only for who manages the agent. Name a page in Manage account, or add the list there.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/browser/src/sign_ins.rs",
+        "crates/modules/notifications/host-storage/src/user_notices.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:06f02f5e-e432-4092-b208-abd354dd5565"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
