@@ -132,9 +132,10 @@ class ValidationTests(unittest.TestCase):
             lesson(state="retired", retired_reason="This path is gone now.")]})
         with self.assertRaises(lessons.LessonError):
             lessons.validate_document({"enabled": True, "lessons": [lesson(retired_reason="no")]})
-        many = [lesson("lesson-%d" % i) for i in range(61)]
+        many = [lesson("lesson-%d" % i) for i in range(201)]
         with self.assertRaises(lessons.LessonError):
             lessons.validate_document({"enabled": True, "lessons": many})
+        self.assertEqual(200, len(lessons.validate_document({"enabled": True, "lessons": many[:200]})["lessons"]))
         with self.assertRaises(lessons.LessonError):
             lessons.validate_document({"enabled": True, "lessons": [lesson(approved_at="yesterday")]})
         lessons.validate_document({"enabled": True, "lessons": [lesson(approved_at="2026-12-29",
@@ -154,6 +155,15 @@ class MatchingTests(unittest.TestCase):
         path_only = lesson(paths=["src/api/credential_routes.rs"], tests=[], errors=[])
         self.assertEqual(lessons.match([path_only], "failure", paths=["src/api/credential_routes.rs"],
                                        error="ROUTES"), [])
+
+    def test_a_pattern_is_prepared_once_for_all_changed_files(self):
+        # Prepared again for each file, 100 hints and 100 files took longer than a reply may wait for hints.
+        rows = [lesson("lesson-%d" % i, paths=["src/area%d/*.rs" % i]) for i in range(20)]
+        lessons._glob_regex.cache_clear()
+        with patch.object(lessons.re, "compile", wraps=lessons.re.compile) as prepared:
+            found = lessons.match(rows, "edit", ["src/area7/f%d.rs" % i for i in range(50)])
+        self.assertEqual(["lesson-7"], [row["id"] for row in found])
+        self.assertEqual(20, prepared.call_count)
 
     def test_test_name_error_text_and_order(self):
         test_lesson = lesson("test-first", tests=["every_route_is_classified"], errors=[])

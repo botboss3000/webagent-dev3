@@ -8,6 +8,7 @@ pure helpers, so a fault here can never fail a build.  The plan and terms are in
 from __future__ import annotations
 
 import contextlib
+import functools
 import hashlib
 import importlib.util
 import json
@@ -16,7 +17,7 @@ import sqlite3
 import time
 from pathlib import Path
 
-MAX_ACTIVE = 60
+MAX_ACTIVE = 200  # the same number in crates/modules/configuration/src/build_lessons.rs
 MAX_HINT = 240
 MAX_PATH = 240
 MAX_PATTERN = 300
@@ -255,6 +256,8 @@ def load(path):
     return result
 
 
+# Remembered: matching tries each pattern on every changed file, within 200 ms for the whole reply.
+@functools.lru_cache(maxsize=4096)
 def _glob_regex(pattern):
     out, i = [], 0
     while i < len(pattern):
