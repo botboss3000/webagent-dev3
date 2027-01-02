@@ -4131,6 +4131,33 @@ class BrokerReleaseRebaseTests(unittest.TestCase):
     self.assertEqual(entries["v3/build-service/host.py"][1],b"new host");self.assertEqual(entries["v3/ui/panel.js"][1],b"other release ui")
 
 
+class ResumeAfterRebaseTests(unittest.TestCase):
+ """#938: a release moved onto a newer one and then resumed met conflicts in files it never changed (job 75a91975)."""
+ FILES={"v3/src/main.rs":"fn main(){}","v3/ui/panel.js":"old ui","v3/docs/other.md":"first"}
+ def test_a_resumed_job_compares_with_the_release_its_candidate_was_made_on(self):
+  h=fixtures.host
+  with tempfile.TemporaryDirectory()as temporary:
+   broker=h.Broker(Path(temporary)/"jobs",fixtures.FakeRunner())
+   base=fixtures.context(extra=self.FILES);task=fixtures.context(extra={**self.FILES,"v3/ui/panel.js":"new ui"})
+   live=fixtures.context(extra={**self.FILES,"v3/docs/other.md":"second"})
+   newest=fixtures.context(extra={**self.FILES,"v3/docs/other.md":"third"})
+   job={"job_id":str(uuid.uuid4()),"operation":"ui_deploy","base_inputs_sha256":h.context_digest(base)[0],"inputs_sha256":h.context_digest(task)[0]}
+   folder=broker.state/job["job_id"];folder.mkdir()
+   for name,blob in(("base.tar",base),("task.tar",task),("candidate.tar",task),("admitted_base.tar",base)):(folder/name).write_bytes(blob)
+   try:
+    self.assertEqual(broker._candidate_base(folder),base)  # not moved yet: the release it started from
+    broker._rebase_after_ui(job,task,live_blob=live)
+    self.assertEqual(broker._candidate_base(folder),live)
+    self.assertEqual((folder/"admitted_base.tar").read_bytes(),base)
+    candidate=(folder/"candidate.tar").read_bytes()
+    with self.assertRaises(h.release.SourceConflict):h.release.candidate(base,candidate,newest,h.context_digest)
+    merged,changed=h.release.candidate(broker._candidate_base(folder),candidate,newest,h.context_digest)
+    self.assertEqual(sorted(changed),["v3/ui/panel.js"])
+    entries=h.release.entries(merged,h.context_digest)
+    self.assertEqual((entries["v3/ui/panel.js"][1],entries["v3/docs/other.md"][1]),(b"new ui",b"third"))
+   finally:broker.shutdown()
+
+
 class RuntimeDocumentationRebaseTests(unittest.TestCase):
  def attempt(self,live_extra,installed=None,built=None):
   h=fixtures.host

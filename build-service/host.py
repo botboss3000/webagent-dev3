@@ -12310,7 +12310,7 @@ class Broker:
                 live = self._current_release_blob()
                 resuming = job.pop("sync_resume", False) and (folder / "admitted_base.tar").is_file()
                 if resuming:
-                    base = (folder / "admitted_base.tar").read_bytes()
+                    base = self._candidate_base(folder)
                     task = (folder / "candidate.tar").read_bytes()
                 checkout = self._checkout_live()  # always read here: a preparation counts only for these very files
                 if ready is not None and (checkout is None or ready["inputs"] != self._start_inputs(base, task, live, checkout)):
@@ -12413,6 +12413,7 @@ class Broker:
                 candidate, changed = self._docs_index_candidate(candidate, changed)
                 digest, _ = context_digest(candidate)
                 release_root = folder / "release"
+                (folder / "candidate_base.tar").unlink(missing_ok=True)  # an earlier start's; must go before its candidate does
                 (folder / "candidate.tar").write_bytes(candidate)
                 (folder / "admitted_base.tar").write_bytes(live)
                 # Started before and back in the queue (a decision, or its audit's question to the user, #926): the live
@@ -13088,7 +13089,7 @@ class Broker:
                     path.unlink()
                 elif path.exists():
                     shutil.rmtree(path)
-            for name in ("candidate.tar", "admitted_base.tar"):
+            for name in ("candidate_base.tar", "candidate.tar", "admitted_base.tar"):
                 (folder / name).unlink(missing_ok=True)
         except Exception as error:  # noqa: BLE001 - the release ends instead; it never runs on a half-reset record
             with self.lock:
@@ -24950,7 +24951,7 @@ class Broker:
                         return {"status": "needs_decision", "decision_task_id": parent_task,
                                 "synchronization": parent.get("synchronization")}
                     if job and job["status"] == "needs_decision" and (self.state / job["job_id"] / "admitted_base.tar").is_file():
-                        base = (self.state / job["job_id"] / "admitted_base.tar").read_bytes()
+                        base = self._candidate_base(self.state / job["job_id"])
                         task = (self.state / job["job_id"] / "candidate.tar").read_bytes()
                     live = self._current_release_blob()
                     perf_mark("live_blob")
@@ -25875,6 +25876,13 @@ class Broker:
         with host_phase(job, name):
             yield
 
+    @staticmethod
+    def _candidate_base(folder):
+        """The release a job's candidate.tar was put together on: admitted_base.tar is the one it started from, and
+        _rebase_after_ui moves the candidate onto newer ones (#938)."""
+        moved = folder / "candidate_base.tar"
+        return (moved if moved.is_file() else folder / "admitted_base.tar").read_bytes()
+
     def _rebase_after_ui(self, job, blob, tested_runtime=False, live_blob=None, precompile=False):
         """Rebase a candidate onto the live release, or with precompile only prove the rebase is still safe."""
         live = self._current_release_blob()if live_blob is None else live_blob
@@ -25950,7 +25958,10 @@ class Broker:
                 raise ValueError("rebased release snapshot changed")
         else:
             release.extract(release_root, merged, context_digest)
+        # The candidate first: a stop between the two leaves an older base, which can only report a conflict. A newer base
+        # beside an older candidate would read as this job undoing the other release.
         (folder / "candidate.tar").write_bytes(merged)
+        (folder / "candidate_base.tar").write_bytes(live)
         with self.lock:
             job.update(inputs_sha256=digest, base_inputs_sha256=live_digest,
                        changed_paths=sorted(changed), release_root=str(release_root))

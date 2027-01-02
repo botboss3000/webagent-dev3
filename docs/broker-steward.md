@@ -108,7 +108,7 @@ provider-error event from that session. `test_by_chance` and `release_fault` als
 `link_fix` releases, until the same thing happens again. The last five rules, and the ones about installs, uncertain releases,
 the host helper and the auditors, are found by `Broker` methods listed in `steward_detect`, not by `ownership.detect`. Other `steward` keys: `timer_default_period_seconds`
 (86400, for heartbeats without a period), `reopen_window_seconds` (86400; a closed incident
-recurring within it reopens), and `max_runs` (section 4). `retry_seconds` is accepted, but nothing reads it.
+recurring within it reopens), and `max_runs` (section 4). An installed configuration may still hold `retry_seconds`; it is accepted, and nothing reads it.
 
 **What the broker clears itself.** After each detector pass `Broker.steward_auto` acts once per occurrence, with no agent:
 a `check_dropped` check is queued again (`resubmit_check`; when the draft changed since, its owner gets a board note

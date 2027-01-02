@@ -1186,7 +1186,7 @@ def main():
     watch_parser = commands.add_parser("watch", help="print the stage table at each stage change until the job ends")
     watch_parser.add_argument("job_id")
     watch_parser.add_argument("--step", action="store_true", help="also exit 3 at each stage change, for background waits")
-    mon = commands.add_parser("monitor", help="follow one release in the background; exit 0/1/2 at the end, 3 at a stage or queue change, 4 when late or stalled")
+    mon = commands.add_parser("monitor", help="follow one release in the background; exit 0/1/2 at the end, 4 when it stalls or a board note needs an answer")
     target = mon.add_mutually_exclusive_group(required=True)
     target.add_argument("--task", help="the task label (follows its finish job)")
     target.add_argument("--job", help="one job ID")

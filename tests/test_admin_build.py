@@ -1099,6 +1099,33 @@ class BuildTests(unittest.TestCase):
         self.assertGreaterEqual(job["lease_until"],time.time()+3*3600)
         self.assertEqual("completed",self.wait(result)["status"])
 
+    def test_a_job_moved_onto_a_newer_release_resumes_without_a_conflict(self):
+        """#938: decide proceed failed on a file only the other releases had changed."""
+        base, digest = self.drift_fixture()
+        files = {"v3/README.md":"released seed", "v3/src/release.rs":"must survive"}
+        self.broker.active = "held"
+        result = self.call("v3_build_work",dict(action="finish",task_id="sync-task",expected_inputs_sha256=digest))
+        folder, job = self.state/result["job_id"], self.broker.jobs[result["job_id"]]
+        # As ui_publication leaves it: started on `base`, moved onto `second`, paused after the last attempt.
+        second = context(extra={**files, "v3/src/release.rs":"second"})
+        (folder/"admitted_base.tar").write_bytes(base)
+        (folder/"candidate_base.tar").write_bytes(second)
+        (folder/"candidate.tar").write_bytes(context(extra={**files, "v3/src/release.rs":"second", "v3/README.md":"new task"}))
+        job.update(status="needs_decision", phase="awaiting_sync_decision")
+        third = self.runner.blob = context(extra={**files, "v3/src/release.rs":"third"})
+        live = patch.object(self.broker, "_current_release_blob", return_value=third)
+        live.start(); self.addCleanup(live.stop)
+        report = self.call("v3_build_work",dict(action="preflight",task_id="sync-task"))
+        self.assertNotEqual("conflict", report.get("status"))
+        self.broker.active = None
+        self.call("v3_build_work",dict(action="decide",task_id="sync-task",sync_decision="proceed",
+            expected_sync_digest=report["synchronization"]["digest"]))
+        self.assertEqual("completed", self.wait(result)["status"])
+        candidate = host.release.entries((folder/"candidate.tar").read_bytes(),host.context_digest)
+        self.assertEqual((b"third", b"new task"), (candidate["v3/src/release.rs"][1], candidate["v3/README.md"][1]))
+        # The new start has its own base again; the earlier one's would undo this release at the next resume.
+        self.assertFalse((folder/"candidate_base.tar").exists())
+
     def test_drift_during_build_pauses_before_effects_and_survives_restart(self):
         base, digest = self.drift_fixture()
         self.runner.block = threading.Event()

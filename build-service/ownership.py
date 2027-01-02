@@ -1057,7 +1057,7 @@ def load_detail(text):
 # these are the same defaults, used for any key the installed configuration leaves out.
 STEWARD_DEFAULTS={"wait_other_seconds":300,"queued_idle_seconds":180,"revoked_not_terminal_seconds":0,"needs_input_seconds":300,
     "approval_waiting_seconds":600,"install_refused_seconds":0,"timer_missed_periods":2,"timer_default_period_seconds":86400,
-    "provider_error_seconds":0,"check_dropped_seconds":0,"reopen_window_seconds":86400,"max_runs":1,"retry_seconds":600}
+    "provider_error_seconds":0,"check_dropped_seconds":0,"reopen_window_seconds":86400,"max_runs":1}
 # How far back the detector reads events; a wait older than this drops out of view.
 STEWARD_SCAN_SECONDS=2*86400
 # A maintenance drain older than this has outlived any install (its trial and drain waits are 10 minutes each).
