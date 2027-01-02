@@ -26,7 +26,7 @@ export const LOOK = `JSON.stringify((() => {
   const shows = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getBoundingClientRect().height > 0;
   const only = (s, e) => { try { const all = document.querySelectorAll(s); return all.length === 1 && all[0] === e; } catch { return false; } };
   const named = (e) => [e.id && '#' + CSS.escape(e.id), e.name && 'input[name="' + CSS.escape(e.name) + '"]', e.autocomplete && 'input[autocomplete="' + CSS.escape(e.autocomplete) + '"]', e.type && 'input[type="' + e.type + '"]'].find((s) => s && s.length < 300 && only(s, e)) || '';
-  const hint = (e) => [e.getAttribute('autocomplete'), e.name, e.id, e.placeholder, e.getAttribute('aria-label'), ...[...(e.labels || [])].map((l) => l.textContent.slice(0, 200))].filter(Boolean).join(' ').replace(/[a-z](?=[A-Z])|[A-Z](?=[A-Z][a-z])/g, '$& ').slice(0, 600);
+  const hint = (e) => [e.getAttribute('autocomplete'), e.name, e.id, e.placeholder, e.getAttribute('aria-label'), ...[...(e.labels || [])].map((l) => l.textContent.slice(0, 200))].filter(Boolean).join(' ').replace(/[a-z](?=[A-Z])|[A-Z](?=[A-Z](?!code)[a-z])/g, '$& ').slice(0, 600);
   const digits = (e) => e.type === 'number' || e.getAttribute('inputmode') === 'numeric' || /^\\^?(\\[0-9\\]|\\\\d)([*+]|\\{[\\d,]+\\})?\\$?$/.test(e.getAttribute('pattern') || '');
   const most = (e) => Number(e.getAttribute('maxlength')) || 0;
   const field = (e) => ({ selector: named(e), value: e.value, hint: hint(e), digits: digits(e) });
@@ -37,7 +37,8 @@ export const LOOK = `JSON.stringify((() => {
   const boxes = texts.some((e) => digits(e) && most(e) >= 4 && most(e) <= 8) || texts.filter((e) => most(e) === 1).length >= 4;
   const first = passwords[0];
   const near = first ? texts.filter((e) => e.form === first.form && e.compareDocumentPosition(first) & 4) : texts;
-  const isUser = (e) => e.type === 'email' || /user|e-?mail|login/i.test([e.id, e.name, e.autocomplete].join(' '));
+  // A name like user_password is that of a password shown in plain letters.
+  const isUser = (e) => e.type === 'email' || (/user|e-?mail|login/i.test([e.id, e.name, e.autocomplete].join(' ')) && !/pass|pw|kennwort|contrase|senha|secret|heslo|has[lł]o|wachtwoord/i.test([e.id, e.name, e.autocomplete].join(' ')));
   const user = near.filter(isUser).at(-1);
   const words = [...document.querySelectorAll('a, button, [role=button], [role=menuitem], input[type=submit]')].slice(0, 3000)
     .map((e) => (e.getAttribute('aria-label') || e.textContent || e.value || '').replace(/\\s+/g, ' ').trim()).filter((t) => t && t.length < 40);
@@ -98,7 +99,7 @@ export function seen(answer, url) {
  * server said of the person. Every look is from `seen`; `tab` any key of a tab. `kept` is what `keeps()` gave the last time.
  */
 export function createSignIns({ may, kept = null, now = Date.now }) {
-  /** Tab → { origin, url, user, password, key, twoPages, at }; `key`: the password field they signed in with, also when nothing of it is held. */
+  /** Tab → { origin, url, user, password, key, page, asked, twoPages, at, other }; `page`: the address of the password; `asked`: a field for a code stood beside it; `other`: another name was typed since, so a password that follows may be for that one; `key`: the password field they signed in with, also when nothing of it is held. */
   const held = new Map();
   /** Tab → { id, tab, origin, login, look, at }. */
   const cards = new Map();
@@ -132,13 +133,24 @@ export function createSignIns({ may, kept = null, now = Date.now }) {
       const key = keyOf(field);
       // Another field right after the password, for nobody else, asks for a code: nothing of the two is kept.
       if (it?.key && it.key !== key && (!look.user?.value || look.user.value === it.user?.value)) { held.set(tab, { ...it, password: null, at: now() }); return; }
+      // Whose password it is stays open.
+      if (it?.other && !user) { held.set(tab, { ...it, password: null, at: now() }); return; }
       const before = !user && it?.user ? it : null;
       const password = text(field.value) && !field.digits && !DIGITS.test(field.value) ? { selector: field.selector, value: field.value } : null;
-      held.set(tab, { origin, url: before?.url ?? url, user: user ?? before?.user ?? null, password, key, twoPages: Boolean(before && (before.twoPages || !before.key)), at: now() });
-    } else if (look.passwords.length || (it?.key && !(user && user.value !== it.user?.value))) {
-      // A new password, or one shown in plain letters now: what was held may no longer be what they sign in with.
-      // A code asked for at the same address is the next step.
-      if (look.passwords.length || (it.url === url && !look.code && !look.boxes)) drop(tab);
+      held.set(tab, { origin, url: before?.url ?? url, user: user ?? before?.user ?? null, password, key, page: url, asked: look.code || look.boxes, twoPages: Boolean(before && (before.twoPages || !before.key)), at: now() });
+    } else if (look.passwords.length) drop(tab); // A new password.
+    else if (it?.key && look.user && look.user.selector === JSON.parse(it.key)[0]) {
+      // The password itself, shown in plain letters now, or the next name where one field is used for both.
+      cards.delete(tab);
+      held.set(tab, { ...it, password: null, other: it.other || look.user.selector === it.user?.selector, at: now() });
+    } else if (it?.key && !(user && user.value !== it.user?.value)) {
+      // The password may be shown in plain letters, and then what was held may not be all of it. A code is the next step.
+      if (it.asked || !(look.code || look.boxes || (look.signOut && !look.signIn))) {
+        cards.delete(tab);
+        held.set(tab, { ...it, password: null, other: it.other && !(user && user.selector === it.user?.selector), at: now() });
+      }
+    } else if (it?.key && ![it.url, it.page].includes(url) && user.selector !== it.user?.selector) {
+      held.set(tab, { ...it, other: true });
     } else if (user) held.set(tab, { origin, url, user, password: null, key: '', twoPages: false, at: now() });
   }
 

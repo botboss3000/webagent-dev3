@@ -108,6 +108,89 @@ test('another user name after going back is the one that is saved', () => {
   }
 });
 
+test('a name typed in another field after the sign-in keeps the card, and a password after it is nobody\'s', () => {
+  const pass = (value) => look({ url: SITE + '/pass', passwords: [field('#pass', value)] });
+  const { its } = make();
+  for (const page of [look({ url: SITE + '/u', user: field('#mail', 'ann') }), pass('pw-1'), look({ url: SITE + '/home', user: field('#nick', 'Annie') })]) its.typed(1, page);
+  const first = its.take(its.offer(1, inside, ok)?.id, inside.url, ok.cookies).login;
+  assert.deepEqual([first.user.value, first.password.value, first.url], ['ann', 'pw-1', SITE + '/u']);
+  for (const name of ['#mail2', '#help_email']) {
+    const again = make().its;
+    for (const page of [look({ url: SITE + '/u', user: field('#mail', 'ann') }), pass('wrong'), look({ url: SITE + '/other', user: field(name, 'bob') }), pass('p'), pass('pw-2')]) again.typed(1, page);
+    assert.equal(again.offer(1, inside, ok), null, 'whose password it is stays open');
+  }
+});
+
+test('a password shown in plain letters is no user name, and the one from before is not offered', () => {
+  const ann = (at) => look({ url: SITE + at, user: field('#mail', 'ann') });
+  const secret = (at, value, over) => look({ url: SITE + at, passwords: [field('#user_password', value)], ...over });
+  const plain = (at, value) => look({ url: SITE + at, user: field('#user_password', value) });
+  const both = secret('/login', 'wrong', { user: field('#user', 'ann') });
+  for (const [why, ...pages] of [
+    ['on the second page', ann('/u'), secret('/pass', 'Sum'), plain('/pass', 'Summer'), plain('/pass', 'Summer2024')],
+    ['at another address', both, plain('/session', 'right')],
+    ['in a field that is not read as a name', ann('/u'), secret('/pass', 'Sum'), look({ url: SITE + '/pass' })],
+  ]) {
+    const { its } = make();
+    for (const page of pages) its.typed(1, page);
+    assert.equal(its.offer(1, inside, ok)?.password ?? false, false, why);
+  }
+  const { its } = make();
+  for (const page of [ann('/u'), secret('/pass', 'Sum'), plain('/pass', 'Summer'), secret('/pass', 'Summer2024')]) its.typed(1, page);
+  const { login } = its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies);
+  assert.deepEqual([login.user.value, login.password.value], ['ann', 'Summer2024'], 'hidden again');
+});
+
+test('a password shown in plain letters at another address, or in the field of the name, is not paired wrongly', () => {
+  const ann = look({ url: SITE + '/u', user: field('#mail', 'ann') });
+  const pass = (at, value, selector = '#pass') => look({ url: SITE + at, passwords: [field(selector, value)] });
+  const both = look({ url: SITE + '/login', user: field('#user', 'ann'), passwords: [field('#pass', 'wrong')] });
+  const one = (value) => look({ user: field('#field', value) });
+  for (const [why, ...pages] of [
+    ['one page', both, look({ url: SITE + '/session' })],
+    ['two pages', ann, pass('/p', 'wrong'), look({ url: SITE + '/p?e=1' })],
+    ['one field for both', one('ann'), pass('/login', 'wrong', '#field'), one('bob'), pass('/login', 'pw-2', '#field')],
+  ]) {
+    const { its } = make();
+    for (const page of pages) its.typed(1, page);
+    const card = its.offer(1, inside, ok), login = card && its.take(card.id, inside.url, ok.cookies)?.login;
+    assert.ok(!login || login.user?.value !== 'ann', why);
+  }
+  const { its } = make();
+  for (const page of [ann, pass('/p', 'Sum'), look({ url: SITE + '/p' }), pass('/p', 'Summer24')]) its.typed(1, page);
+  const { login } = its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies);
+  assert.deepEqual([login.user.value, login.password.value], ['ann', 'Summer24'], 'shown, hidden again');
+});
+
+test('a search right after signing in keeps the card where the page shows a way to sign out', () => {
+  const { its } = make();
+  its.typed(1, form());
+  its.typed(1, look({ url: SITE + '/home', signOut: true }));
+  assert.equal(its.offer(1, inside, ok).password, true);
+});
+
+test('a password shown in plain letters is wiped beside a hidden sign-out or a field for a code too', () => {
+  const pass = (value, over) => look({ user: field('#user', 'ann'), passwords: [field('#pass', value)], ...over });
+  for (const over of [{ signIn: true, signOut: true }, { code: true }, { boxes: true }]) {
+    const { its } = make();
+    its.typed(1, pass('wrong', over));
+    its.typed(1, look({ user: field('#user', 'ann'), ...over }));
+    assert.equal(its.offer(1, inside, ok), null, JSON.stringify(over));
+  }
+});
+
+test('the first name given again ends the doubt about another one', () => {
+  const { its } = make();
+  for (const page of [form('wrong'), look({ url: SITE + '/other', user: field('#mail2', 'bob') }), look({ url: SITE + '/login', user: field('#user', 'ann') }), look({ passwords: [field('#pass', 'pw-2')] })]) its.typed(1, page);
+  const { login } = its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies);
+  assert.deepEqual([login.user.value, login.password.value], ['ann', 'pw-2']);
+});
+
+test('a field named like a password is no user name', () => {
+  for (const its of [{ id: 'user_password' }, { id: 'login_pw_text' }, { name: 'userPass' }, { id: 'user_secret' }, { id: 'loginHeslo' }]) assert.equal(answerOf({ ...its, value: 'Summer' }).user, null, JSON.stringify(its));
+  assert.equal(answerOf({ id: 'username', value: 'ann' }).user.value, 'ann');
+});
+
 test('after a code nothing holds back what the agent finds', () => {
   const { its } = make();
   its.typed(1, form());
@@ -134,7 +217,7 @@ function answerOf(...fields) {
 }
 
 test('what the page is asked tells codes from postal codes', () => {
-  for (const its of [{ name: 'otp_code' }, { name: 'userOtp' }, { id: 'OTPInput' }, { autocomplete: 'one-time-code' }]) assert.equal(answerOf(its).code, true, JSON.stringify(its));
+  for (const its of [{ name: 'otp_code' }, { name: 'userOtp' }, { id: 'OTPInput' }, { id: 'OTPcode' }, { id: 'SMScode' }, { autocomplete: 'one-time-code' }]) assert.equal(answerOf(its).code, true, JSON.stringify(its));
   for (const its of [{ name: 'pincode' }, { placeholder: 'Enter PIN code' }, { name: 'zip', inputmode: 'numeric', maxlength: '5' }]) assert.equal(answerOf(its).code, false, JSON.stringify(its));
   for (const its of [{ inputmode: 'numeric', maxlength: '6' }, { pattern: '[0-9]*', maxlength: '6' }, { pattern: '\\d{6}', maxlength: '6' }, { pattern: '^[0-9]{6}$', maxlength: '6' }]) assert.equal(answerOf(its).boxes, true, JSON.stringify(its));
   assert.equal(answerOf(...Array(6).fill({ maxlength: '1' })).boxes, true);

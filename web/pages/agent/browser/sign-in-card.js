@@ -17,7 +17,7 @@ export function wording({ origin, password, update, ownerOnly }) {
     text: [
       update ? 'The one in your account is from before.' : `Without it the agent can’t go on at ${site} when you close the app.`,
       `Saved in your account, encrypted: ${what}.`,
-      'It is kept up to date while you use the website here.',
+      'It is kept up to date while you use the website here, where the page shows that you are signed in.',
       `Used only at ${site}, ${ownerOnly ? 'by agents of this agent’s owner and your own' : 'by your agents and the app’s'}.`,
       'You can remove it under Browser Control, Signed-in sites.',
     ].join(' '),
