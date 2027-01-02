@@ -311,6 +311,60 @@ class EngineTests(unittest.TestCase):
             self.assertIsNone(reuse(recipe="other-recipe"))
             # A tampered earlier executable is never reused.
             binary.write_bytes(b"tampered");self.assertIsNone(reuse())
+    def test_a_settings_change_tests_only_the_crate_that_names_it_and_keeps_the_program(self):
+        """#735: a one-number settings change ran all crates' tests and a release build, past the 600 s limit."""
+        import contextlib
+        identity="model-discovery";binary=engine.REGISTRY[identity]["binary"]
+        with tempfile.TemporaryDirectory()as temporary:
+            top=Path(temporary);app=top/"task/v3";assets=top/"assets";state=top/"state"
+            declaration=top/"task"/engine.ROOT/identity/"component.json";declaration.parent.mkdir(parents=True,exist_ok=True)
+            declaration.write_text(json.dumps({**self.descriptor(),"id":identity,"group":"module","interface_version":1,"implementation_version":"0.1.0","operation":"models.discovery","build":{**self.descriptor()["build"],"package":binary,"source_inputs":engine.REGISTRY[identity]["inputs"]},"executable":"artifact/"+binary}))
+            files={"Cargo.toml":"[workspace]\n","Cargo.lock":"version=4\n",
+                "crates/models-service/Cargo.toml":'[package]\nname="%s"\nversion="0.1.0"\n[dependencies]\nstore={path="../store"}\n'%binary,
+                "crates/models-service/src/main.rs":'const A: &str = include_str!("../../../config/alerts.json");\nfn main() {}\n',
+                "crates/store/Cargo.toml":'[package]\nname="store"\nversion="0.1.0"\n',
+                "crates/store/src/lib.rs":'fn a() {}\n#[cfg(test)]\nmod tests {\n  const S: &str = include_str!("../../../config/store.json");\n}\n',
+                "config/alerts.json":"1","config/store.json":"1"}
+            for name,text in files.items():(app/name).parent.mkdir(parents=True,exist_ok=True);(app/name).write_text(text)
+            ran=[];fail=[False]
+            def phase(active,name,kind,source,cache,argv,recipe,timeout,network=False):
+                if name=="engine_metadata":
+                    (cache/"component-metadata.json").write_text(json.dumps({"packages":[{"name":n,"manifest_path":"/build/crates/"+d+"/Cargo.toml"}for n,d in((binary,"models-service"),("store","store"))]}));return""
+                ran.append([argv[1],*(argv[n+1]for n,part in enumerate(argv)if part=="-p")])
+                if fail[0]:raise RuntimeError("a settings test failed")
+                deps=cache/"target"/("release"if argv[1]=="build"else"debug")/"deps";deps.mkdir(parents=True,exist_ok=True)
+                read=[n for n in files if n.endswith(".rs")or n=="config/alerts.json"or argv[1]=="test"and n.startswith("config/")]
+                (deps/"x.d").write_text("/output/x: "+" ".join("/build/"+n for n in read)+"\n")
+                if argv[1]=="build":(cache/"target/release"/binary).write_text("program "+(source/"config/alerts.json").read_text())
+                return""
+            runner=types.SimpleNamespace(job_context=types.SimpleNamespace(job={"job_id":"j"}),plugin_build_lock=lambda key:contextlib.nullcontext(),
+                executor=types.SimpleNamespace(compiler_recipe=lambda:"r",dependencies=lambda *a,**k:None,phase=phase))
+            store=types.SimpleNamespace(Scheduler=types.SimpleNamespace(write_record=lambda path,value:path.write_text(json.dumps(value))))
+            def build():ran.clear();return engine.build_one(runner,"j",top/"task",state,assets,executor,store,identity)[0]
+            full=[["test","store",binary],["build",binary]]
+            first=build();self.assertEqual(full,ran)
+            (app/"config/store.json").write_text("2");fail[0]=True
+            with self.assertRaisesRegex(RuntimeError,"settings test failed"):build()
+            fail[0]=False;second=build()
+            self.assertEqual([["test","store"]],ran);self.assertEqual(first["artifact_sha256"],second["artifact_sha256"]);self.assertNotEqual(first["build_key"],second["build_key"])
+            receipt=json.loads((assets/"artifacts"/second["build_key"]/"engine-receipt.json").read_text())
+            self.assertEqual(("settings_only",["store"]),(receipt["reuse_rule"],receipt["tested_packages"]))
+            (app/"config/store.json").write_text("3");build();self.assertEqual([["test","store"]],ran)  # from a receipt of that kind too
+            (app/"config/alerts.json").write_text("2");self.assertNotEqual(first["artifact_sha256"],build()["artifact_sha256"]);self.assertEqual(full,ran)
+            # Beside a Rust change, or named outside a test module: everything.
+            (app/"config/store.json").write_text("4");(app/"crates/store/src/lib.rs").write_text(files["crates/store/src/lib.rs"]+"fn b() {}\n");build();self.assertEqual(full,ran)
+            self.assertIsNone(engine.settings_crates(app,["crates/models-service/src/main.rs"],{"config/alerts.json"}))
+            # Read through a joined path: a test's crate alone, shipped code's crate with every crate that uses it.
+            inputs=["crates/models-service/Cargo.toml","crates/models-service/src/main.rs","crates/store/Cargo.toml","crates/store/src/lib.rs"]
+            shipped='fn a() { b(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../config").join("limits.json")) }\n'
+            for text,expected in((shipped,["crates/models-service","crates/store"]),("#[cfg(test)]\nmod tests {\n    "+shipped+"}\n",["crates/store"]),
+                    ("#[cfg(test)]\nmod tests {\n}\n"+shipped,["crates/models-service","crates/store"]),("// limits.json\n",None)):
+                (app/"crates/store/src/lib.rs").write_text(text);self.assertEqual(expected,engine.settings_crates(app,inputs,{"config/limits.json"}),text)
+            (app/"crates/store/src/lib.rs").write_text(files["crates/store/src/lib.rs"]+"fn b() {}\n")
+            # A receipt from before the list existed.
+            for path in(assets/"artifacts").glob("*/engine-receipt.json"):
+                value=json.loads(path.read_text());value.pop("release_inputs",None);path.write_text(json.dumps(value))
+            (app/"config/store.json").write_text("5");build();self.assertEqual(full,ran)
     def test_descriptor_rejects_unsupported_operation_and_recipe(self):
         with tempfile.TemporaryDirectory()as temporary:
             path=Path(temporary)/"component.json";value=self.descriptor();path.write_text(json.dumps(value));self.assertEqual(engine.descriptor(path),value)

@@ -458,6 +458,22 @@ class StewardBrokerTests(unittest.TestCase):
         [one]=self.b.steward_detect(now=1000.0)
         self.b.jobs["j1"]["status"]="stale";self.b.steward_detect(now=1060.0)
         self.assertEqual(self.b.events.incident(one)["state"],"closed")
+    def test_a_refused_install_asked_for_again_is_over_until_that_try_ends(self):
+        # 12-30 (incident 442): audit-timing asked again 4 min after its refusal, then waited 29 min for its audit and a gap; the
+        # incident stayed open and started a Steward run although nothing was wrong.
+        b,item=self.b,self.b.work["k"*64]
+        b._install_under_way=host.Broker._install_under_way.__get__(b)
+        b.state=Path(self.dir.name);b._lifecycle=lambda:types.SimpleNamespace(INSTALL_QUEUE="queue.json");b._install_owner_times=lambda:[]
+        item["install_asked_at"]=890.0;self.now[0]=900.0
+        b.events.record("install_refused",task="t1",detail={"tree":"k"*64,"reason":"front check failed"})
+        b._install_hold=lambda:"t1"  # the ask before the refusal is the one that was refused
+        [one]=b.steward_detect(now=1000.0)
+        self.assertEqual(b.events.incident(one)["rule"],"install_refused")
+        item["install_asked_at"]=950.0;b.steward_detect(now=1060.0)
+        self.assertEqual(b.events.incident(one)["state"],"closed")
+        b._install_hold=lambda:None  # the new try stopped without going live: the refusal counts again
+        self.assertEqual(b.steward_detect(now=1120.0),[one])
+        self.assertEqual(b.events.incident(one)["state"],"open")
     def test_dismiss_needs_an_administrator_is_bounded_and_refreshes_the_page(self):
         self.b.events.sync_incidents([{"rule":"wait_other","key":"wait_other:t%d"%n,"since":900.0,"summary":"waits","task":"t1","detail":{}}for n in(1,2)])
         send=lambda trusted,args:self.b.steward_request("steward_dismiss",trusted,"page-ws",args)

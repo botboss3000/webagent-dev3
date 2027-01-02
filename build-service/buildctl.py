@@ -765,6 +765,8 @@ def audit_exit(view):
     state = view.get("state")
     if view.get("cards"):
         return 3
+    if view.get("audit") is None and view.get("audit_expected"):
+        return None  # the release is on its way and its audit not opened yet
     if view.get("audit") is None or state == "complete" or view.get("late_audit"):
         return 0
     if view.get("finish_again"):

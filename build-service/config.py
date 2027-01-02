@@ -317,7 +317,7 @@ def validate(value,newer_keys=()):
   raise ValueError("Invalid scheduler policy: candidate_tasks")
  for key,low,high in [("queue_pause_minutes",1,1440),("page_release_keep_seconds",7200,30*86400),("failed_scratch_retention_seconds",3600,30*86400),("cargo_download_retention_seconds",86400,90*86400),("registry_retention_seconds",3600,90*86400),("registry_keep_finished",0,500),("registry_high_water",100,950)]:
   if type(policy[key])is not int or not low<=policy[key]<=high:raise ValueError("Invalid task registry trim policy: "+key)
- for key,default,low,high in [("reserve_bytes",768*1024**2,256*1024**2,16*1024**3),("reserve_percent",10,5,50),("max_phases",8,1,16),("release_slots",2,0,15),("max_rust_checks",4,1,8),("max_parked",2,0,8),("memory_pressure_percent",5,1,50),("memory_pressure_headroom_factor",0,0,8)]:
+ for key,default,low,high in [("reserve_bytes",768*1024**2,256*1024**2,16*1024**3),("reserve_percent",10,5,50),("max_phases",8,1,16),("release_slots",2,0,15),("max_rust_checks",2,1,8),("max_parked",2,0,8),("memory_pressure_percent",5,1,50),("memory_pressure_headroom_factor",0,0,8)]:
   policy.setdefault(key,default)
   if type(policy[key])is not int or not low<=policy[key]<=high:raise ValueError("Invalid scheduler resource policy: "+key)
  if type(policy.get("concurrent_ui_preparation",False))is not bool:raise ValueError("Invalid UI preparation policy")

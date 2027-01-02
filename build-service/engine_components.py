@@ -176,7 +176,7 @@ def build_one(runner,job_id,root,state,assets,executor,scheduler,identity):
             saved,earlier=previous
             artifact.mkdir(parents=True,exist_ok=True);shutil.copyfile(earlier,binary);binary.chmod(0o555)
             if hashlib.sha256(binary.read_bytes()).hexdigest()!=saved["artifact_sha256"]:raise ValueError("Engine artifact changed during reuse")
-            scheduler.Scheduler.write_record(receipt,{"input_key":key,"recipe":recipe,"compiled_inputs":saved["compiled_inputs"],"inputs":inputs,"reuse_inputs":keyed,"reused_from":saved["input_key"],"reuse_rule":"compiled_inputs","artifact_sha256":saved["artifact_sha256"]})
+            scheduler.Scheduler.write_record(receipt,{"input_key":key,"recipe":recipe,"compiled_inputs":saved["compiled_inputs"],"release_inputs":saved.get("release_inputs"),"inputs":inputs,"reuse_inputs":keyed,"reused_from":saved["input_key"],"reuse_rule":"compiled_inputs","artifact_sha256":saved["artifact_sha256"]})
             reused=True
         else:
             active=getattr(runner.job_context,"job",None)
@@ -203,23 +203,31 @@ def build_one(runner,job_id,root,state,assets,executor,scheduler,identity):
             local={Path(p["manifest_path"]).parent.as_posix().removeprefix("/build/"):p for p in metadata["packages"]}
             if service_source not in local or local[service_source]["name"]!=binary_name:raise ValueError("Cargo metadata disagrees with engine declaration")
             packages=[local[name]["name"]for name in local if any(path.startswith(name+"/")for path in inputs)]
+            settings=settings_previous(application,assets,recipe,keyed,inputs)
+            if settings is not None:packages=[local[name]["name"]for name in settings[2]]
             phase("plugin_compile",["cargo","test","--locked","--offline",*[arg for package in sorted(packages)for arg in ("-p",package)]])
-            phase("plugin_compile",["cargo","build","--release","--locked","--offline","-p",binary_name])
+            if settings is None:phase("plugin_compile",["cargo","build","--release","--locked","--offline","-p",binary_name])
             if closure(application,identity)!=inputs or closure(source,identity)!=inputs:raise ValueError("Engine source changed during build")
-            dependencies=executor.Executor.compiler_dependencies(cache/"target")
-            compiled={}
-            for name in dependencies:
-                relative=executor.Executor.local_dependency(name)
-                if relative is None:continue
-                relative=relative.removeprefix("v3/")
-                if relative.startswith("target/"):continue
-                if relative not in inputs:raise ValueError("Engine compiled undeclared input")
-                compiled[relative]=inputs[relative]
+            def read_by(units=None):
+                found={}
+                for name in executor.Executor.compiler_dependencies(cache/"target",units):
+                    relative=executor.Executor.local_dependency(name)
+                    if relative is None:continue
+                    relative=relative.removeprefix("v3/")
+                    if relative.startswith("target/"):continue
+                    if relative not in inputs:raise ValueError("Engine compiled undeclared input")
+                    found[relative]=inputs[relative]
+                return found
+            if settings is None:
+                compiled=read_by();shipped=sorted(read_by(set((cache/"target/release/deps").glob("*.d"))))
+            else:  # the same sources, so the same files were read
+                compiled={name:inputs[name]for name in settings[0]["compiled_inputs"]};shipped=settings[0]["release_inputs"]
             if not any(name.startswith(service_source+"/")for name in compiled):raise ValueError("Engine compiler attestation missing")
-            output=cache/"target/release"/binary_name
+            output=cache/"target/release"/binary_name if settings is None else settings[1]
             if output.is_symlink()or not output.is_file()or output.stat().st_size>32*1024*1024:raise ValueError("Engine artifact bound")
             artifact.mkdir(parents=True,exist_ok=True);shutil.copyfile(output,binary);binary.chmod(0o555)
-            scheduler.Scheduler.write_record(receipt,{"input_key":key,"recipe":recipe,"compiled_inputs":compiled,"inputs":inputs,"reuse_inputs":keyed,"cargo_cache_hashes":{name:executor.Executor.artifact_hashes(cache/name)for name in ("cargo","target")},"reused_from":reused_from,"artifact_sha256":hashlib.sha256(binary.read_bytes()).hexdigest()})
+            if settings is not None and hashlib.sha256(binary.read_bytes()).hexdigest()!=settings[0]["artifact_sha256"]:raise ValueError("Earlier engine artifact changed while it was reused")
+            scheduler.Scheduler.write_record(receipt,{"input_key":key,"recipe":recipe,"compiled_inputs":compiled,"release_inputs":shipped,**({"tested_packages":sorted(packages),"reuse_rule":"settings_only"}if settings else{}),"inputs":inputs,"reuse_inputs":keyed,"cargo_cache_hashes":{name:executor.Executor.artifact_hashes(cache/name)for name in ("cargo","target")},"reused_from":reused_from,"artifact_sha256":hashlib.sha256(binary.read_bytes()).hexdigest()})
     return [{"package":identity,"build_key":key,"artifact_sha256":hashlib.sha256(binary.read_bytes()).hexdigest(),"reused":reused}]
 
 def seal(root,outputs,assets):
@@ -301,6 +309,66 @@ def precise_previous(assets,recipe,keyed,inputs,limit=16):
         if len(executable)!=1 or executable[0].is_symlink()or not executable[0].is_file():continue
         if hashlib.sha256(executable[0].read_bytes()).hexdigest()!=saved["artifact_sha256"]:continue
         return saved,executable[0]
+    return None
+
+TEST_MODULE=re.compile(r"#\[cfg\(test\)\]\s*mod\s+\w+\s*\{")
+FOLDER_LISTING=re.compile(r"read_dir\(|walkdir|WalkDir|\bglob\(")
+
+def settings_crates(root,inputs,changed):
+    """The crate folders whose tests can read these config/ files, or None when shipped code names one in an embed.
+
+    A crate counts when its source mentions the file's name in any way (a const, a join) or lists folders of the
+    source tree. When it names the file outside a test module, its users count too: their tests may run that code."""
+    found=set();named=set();users={}
+    crates=[(root/name).parent for name in inputs if name.startswith("crates/")and name.endswith("/Cargo.toml")]
+    for crate in crates:
+        parsed=tomllib.loads((crate/"Cargo.toml").read_text())
+        tables=[parsed,*parsed.get("target",{}).values()]
+        for dependency in(d for t in tables for k in("dependencies","dev-dependencies","build-dependencies")for d in t.get(k,{}).values()):
+            if isinstance(dependency,dict)and"path"in dependency:users.setdefault((crate/dependency["path"]).resolve(),set()).add(crate.resolve())
+    for name in inputs:
+        if not name.endswith(".rs"):continue
+        source=root/name;crate=source.parent
+        while not (crate/"Cargo.toml").is_file():crate=crate.parent
+        # Comments blanked at their length, so positions stay.
+        text=re.sub(r"(?m)^[ \t]*//.*$",lambda line:" "*len(line[0]),source.read_text(errors="replace"))
+        whole=source.name=="tests.rs"or source.parent==crate/"tests";module=TEST_MODULE.search(text)
+        end=text.find("\n}",module.start())if module else -1
+        tests=range(len(text)+1)if whole else range(module.start(),end if end>=0 else len(text))if module else range(0)
+        for site in EMBED.finditer(text):
+            target=((source.parent/site[1])if site[1]else(crate/site[2].lstrip("/"))).resolve()
+            if site.start()not in tests and any((root/c).resolve()==target for c in changed):return None
+        sites=[(c,m.start())for c in changed for m in re.finditer(r"(?<![\w.-])"+re.escape(c.rsplit("/",1)[1])+r"(?![\w.-])",text)]
+        named.update(c for c,_ in sites)
+        if "CARGO_MANIFEST_DIR"in text and re.search(r'"config"|config/',text)and FOLDER_LISTING.search(text):found.add(crate.relative_to(root).as_posix())
+        if not sites:continue
+        reached={crate.resolve()};queue=list(reached)if any(at not in tests for _,at in sites)else[]
+        while queue:
+            for user in users.get(queue.pop(),()):
+                if user not in reached:reached.add(user);queue.append(user)
+        found|={c.relative_to(root.resolve()).as_posix()for c in reached}
+    return sorted(found)if named==changed else None
+
+def settings_previous(root,assets,recipe,keyed,inputs,limit=16):
+    """An earlier artifact whose inputs differ from these only in config/ files its release compile never read, as
+    (receipt, executable path, crates whose tests name those files), or None (#735: one number in a settings file ran
+    every crate's tests and a release build, past the 600 s limit). Any doubt means None: everything is built and tested."""
+    wanted=component_manifests(keyed)
+    receipts=sorted((assets/"artifacts").glob("*/engine-receipt.json"),key=lambda path:path.stat().st_mtime,reverse=True)
+    for receipt in receipts[:limit*len(REGISTRY)]:
+        if receipt.is_symlink():continue
+        try:saved=json.loads(receipt.read_bytes())
+        except (OSError,ValueError):continue
+        if saved.get("recipe")!=recipe or not saved.get("release_inputs")or not saved.get("compiled_inputs"):continue
+        if component_manifests(saved.get("reuse_inputs")or{})!=wanted:continue
+        earlier=saved.get("inputs")or{}
+        changed={name for name in set(earlier)|set(inputs)if earlier.get(name)!=inputs.get(name)}-{"Cargo.toml","Cargo.lock"}
+        if not changed or any(not name.startswith("config/")or name not in earlier or name not in inputs or name in saved["release_inputs"]for name in changed):continue
+        crates=settings_crates(root,inputs,changed)
+        executable=[path for path in receipt.parent.iterdir()if path.name!="engine-receipt.json"]
+        if not crates or len(executable)!=1 or executable[0].is_symlink()or not executable[0].is_file():continue
+        if hashlib.sha256(executable[0].read_bytes()).hexdigest()!=saved.get("artifact_sha256"):continue
+        return saved,executable[0],crates
     return None
 
 def selectable_receipts(assets):

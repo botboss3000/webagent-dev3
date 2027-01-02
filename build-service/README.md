@@ -179,14 +179,15 @@ the live checkout or containers by hand. All commands below run **on the server*
    release; one that fails only without them fails the gate until its file is listed. A check that failed, was cancelled
    or has no record never counts this way, nor one with a failure excused by the published source (on identical
    inputs that one still counts, as before). The receipt's `python_gate_choice` says which: `check` (with its job), `check_part` (its job, the digests and
-   what ran again), `ran` (with the reason no check qualified) or `none` (no broker test reaches a changed module). Each test runs under `PYTHON_TEST_WATCHDOG` (it prints
+   what ran again), `ran` (with the reason no check qualified) or `none` (no broker test reaches a changed module). Each test file runs in a process of its own,
+   four at once (`PYTHON_TEST_PROCESSES`, as many CPUs for the container; #491: one after another took 8 to 10 minutes). Each test runs under `PYTHON_TEST_WATCHDOG` (it prints
    each test's name at its start, the names of failed ones, their tracebacks at the end, and the skipped tests at the very end, so a cut log still names them all): after
    `PYTHON_TEST_LIMIT` (60 s) faulthandler's own thread ends the run even when the test blocks
    or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
    (some suites need host access the container lacks), and any other failure does, except by chance: in the gate, a failed
    test whose file the task did not change is run again three times (`GATE_RERUNS`) on the tree it failed on: twice its file by itself, then
-   with all the files it failed among, because something another test left behind breaks it every time but only there. When every
+   with all the files it failed among, because something a test of its own file, or the load of the others, can break it every time but only there. When every
    run passes, the test failed by chance, or the change made it unreliable: it is listed in `python_test_result.by_chance`, does not fail the gate, and becomes a
    `test_by_chance` problem the Steward agent looks into (`docs/broker-steward.md`). A failure in more than three files
    (`GATE_CHANCE_FILES`), a hung test, a file that does not import and a test file the task changed are never chance. Such a check
@@ -1953,6 +1954,17 @@ as before. The new receipt records `reuse_rule: compiled_inputs` and
 seven components would have been reuses, every one byte-identical to the
 earlier artifact.
 
+A change of settings files alone is the other exception (`settings_previous`, #735: one number in
+`storage-settings.json` ran every crate's tests and a release build, 6 to 11 minutes, and once passed the
+600 s limit). When the only differences are `config/` files the earlier build's release compile did not read
+(`release_inputs` in its receipt), the earlier program is used again and only the tests that can read those files
+run (`settings_crates`): those of each crate whose source mentions the file's name or lists source folders, and,
+when it is mentioned outside a test module, of every crate that uses that crate. So a models setting leaves out the
+accounts, notifications and storage tests, while a storage setting still runs nearly all and saves only the release
+build. A file that is compiled in, any other change beside it or a receipt without that list builds and tests
+everything. The new
+receipt records `reuse_rule: settings_only` and `tested_packages`.
+
 ## Failing UI fixtures: one rerun, then operator judgement
 
 A failed UI fixture run reruns only its failing files once. If they fail again, a `build_deploy` or `ui_deploy` pauses before any deployment effect (`needs_decision`, phase `awaiting_ui_test_decision`, `ui_test_failure` with the files, output tail and recent pass/fail history); unparseable failures and other lanes still fail. The job view's `next_step` names the files and any that failed in two or more recent releases.
@@ -2088,7 +2100,7 @@ use lanes; a re-run's remaining steps and replays of retained tests run in one l
 Why it is off and what was measured: `docs/switched-off-build-features.md`, "Test-skip recording".
 
 Record only (user decision 12-20): nothing is skipped by it, the full suite runs as before, and the existing
-skip (the test-pass ledger, keyed by every non-Rust workspace file) is unchanged. It collects the evidence
+skip (the test-pass ledger, keyed by every workspace file) is unchanged. It collects the evidence
 for a narrower key before anyone trusts one.
 
 - **Trace.** On a fresh dev or stable compile with the mode on (below), the suite script compiles a small `LD_PRELOAD` shim
@@ -2770,8 +2782,8 @@ empty), the tree joins the line at the front, so nothing else installs during it
 release will publish with the install bytes as its broker (`host.front_tree`): the draft merged onto the live
 source and the checkout's live files, so tests other releases committed meanwhile fit the code; the tree's broker
 files, or the stacked copy that merged other open tasks' uncommitted installs (a clean three-way merge only; the
-merged files are named in the result and in a failure's board note); and, with a stacked copy, those tasks' changed
-tests, merged the same way (#725; where both changed the same lines this task's stay). A task that changed its draft's
+merged files are named in the result and in a failure's board note); and, with a stacked copy, those tasks' other changed
+files (tests, docs, settings, ability files), merged the same way (#725; where both changed the same lines this task's stay). A task that changed its draft's
 broker code again after its install keeps its changed test files out of the check, because they need not fit the
 installed code; the release then runs them. A draft that clashes with the
 live source is refused with the advice to apply again. Root starts the check as the service account
@@ -3349,7 +3361,7 @@ for each build in it.
 ### Settings for one build
 
 `buildctl build-settings TASK --reason TEXT [--more-minutes N] [--check-minutes N] [--extra-tries N] [--early-audit yes|no]
-[--build-alone yes|no]` (`build_work action=build_settings`) lets a session adjust its own task's build only:
+[--audit-tries N] [--build-alone yes|no]` (`build_work action=build_settings`) lets a session adjust its own task's build only:
 
 - `more_minutes`: added to the time limits of its checks, page tests, broker tests and release steps.
 - `check_minutes`: how long each of its checks may take in all, whatever its kind and number of parts; not for a check whose
@@ -3791,7 +3803,11 @@ bindings. Artifact sealing precedes final descriptor-dependent review binding.
 
 Publication admits one exact candidate at a time, with the same coordinator for
 UI and full backend releases. Stale bases/runtime bindings cause preparation
-outside the lock, at most three attempts before `waiting_publication_base`.
+outside the lock. From the third attempt on the other releases let that job publish first (`UIPublication.turn`), so it
+is not overtaken again; after ten attempts (`MAX_ATTEMPTS`) it stops in `waiting_publication_base` for a decision. Passed page
+tests whose inputs did not change are not run again. Until 2027-01-02 it stopped after three (#938).
+A running release that another release's same-line change will make fail is told so at once, as a queued one is
+(`_check_queued_releases`, #761); reopened and rebased, it uses its finished compile again when no compiled file changed.
 The winning snapshot is installed on the asset filesystem only after durable
 intent. Activation, served-byte/health checks and checked promotion are serialized.
 Full backend releases incorporate intervening compatible UI changes; compiled
@@ -5284,7 +5300,9 @@ answer as `broker_failures`, the read the app's alert watch already makes; no me
   missing or unknown (`kind: "unknown"`; the broker cannot say why). Known outcomes without an exception (input-drift,
   policy refusals, authority, the task's own compile and test results) are not listed: the task's session sees them. A
   `ValueError` is how the broker refuses a request in words, so a release whose location starts with `ValueError at` is not
-  listed either, although its `failure_line` names it. Each row is `job_id`, `operation`, `phase`,
+  listed either, although its `failure_line` names it. The same holds for `ReplacementUnhealthy`: the released app did not become
+  healthy in its new container. Its `failure_line` gives the container's state, exit code and restarts, and names the
+  set-aside container that keeps the app's log (never the log's text). Each row is `job_id`, `operation`, `phase`,
   `kind`, `finished_at` and `task`, taken from the job registry, plus `reason` (#421): the `<ExceptionType> at <file>.py:<line>`
   that starts the job's `failure_line`, when it has that form, without the message after it. Compile and test failures are the author's own and are not listed.
 

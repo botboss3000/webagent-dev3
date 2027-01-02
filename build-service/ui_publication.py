@@ -19,6 +19,9 @@ UI_FAILED_TEST=re.compile(r"^test at (?:file://)?(\S+?):\d+:\d+\n\u2716 (.+?) \(
 UI_HISTORY_JOBS=40
 # Phases of a job whose UI tests passed and whose publication is imminent or under way.
 PUBLISHING_PHASES=frozenset({"installing_prepared_assets","switching_ui"})
+# Preparations of one release when its base keeps changing: from which one on it has its own turn, and the most.
+OWN_TURN_ATTEMPT=3
+MAX_ATTEMPTS=10
 
 def tested_peer(jobs,job_id):
     """Another running job that finished its UI tests and is about to publish, else None.
@@ -74,6 +77,7 @@ class UIPublication:
         self.broker=broker;self.release=release;self.validate=validate
         self.context=context;self.assets=asset_root;self.policy=policy;self.scrub=scrub
         self.wait_timeout=300.;self.holder=None;self.line={};self.arrivals=itertools.count()
+        self.turn=None  # the job the other releases let publish first (_admit)
 
     def enabled(self,job):
         """Existing queued generations retain their admitted release contract."""
@@ -136,13 +140,18 @@ class UIPublication:
         ready=purpose=="publication"and job.get("operation")=="build_deploy"
         place=(time.monotonic()-(self.wait_timeout/2 if ready else 0),next(self.arrivals),job["job_id"])
         again=getattr(self.broker.deploy_lock,"_is_owned",lambda:False)()  # this thread holds it already: waiting in line would never end
-        def first():return min(list(self.line.values()))
+        def held_back(why,name):
+            """Whether a waiter lets another job's own turn go first: it then counts for nobody in the line."""
+            turn=self.turn;return why=="publication"and turn not in(None,name)
+        def first():return min((spot for spot,why in list(self.line.values())if not held_back(why,spot[2])),default=None)
         def probe():
             nonlocal acquired
-            if not again and first()!=place:return False
+            if not again and(held_back(purpose,job["job_id"])or first()!=place):return False
             acquired=self.broker.deploy_lock.acquire(blocking=False);return acquired
-        def owner():return dict(self.holder)if self.holder else{"job_id":first()[2]}if first()!=place else None
-        self.line[entry]=place
+        def owner():
+            if held_back(purpose,job["job_id"]):return{"job_id":self.turn}
+            ahead=first();return dict(self.holder)if self.holder else{"job_id":ahead[2]}if ahead not in(None,place)else None
+        self.line[entry]=(place,purpose)
         try:
             self.wait_for(job,"deploy_lock",probe,timeout=math.inf,owner=owner,purpose=purpose)
             self.cancelled(job)
@@ -168,7 +177,11 @@ class UIPublication:
         finally:self.release_locks(None)
 
     def admit(self,job,blob,tested_runtime=False):
-        try:return self._admit(job,blob,tested_runtime)
+        try:
+            try:return self._admit(job,blob,tested_runtime)
+            finally:
+                with self.broker.lock:
+                    if self.turn==job["job_id"]:self.turn=None
         except TimeoutError as error:
             if not isinstance(error,PublicationWaitTimeout)and not getattr(error,"recoverable_admission",False):raise
             with self.broker.lock:
@@ -177,10 +190,17 @@ class UIPublication:
             return None
 
     def _admit(self,job,blob,tested_runtime=False):
-        """Return with publication and boot-effect locks held only for a current prepared candidate."""
+        """Return with publication and boot-effect locks held only for a current prepared candidate.
+
+        A base that changed during the preparation means another try on the new one. From OWN_TURN_ATTEMPT on, the other
+        releases let this job publish first, so the next try is not overtaken again (#938: a page release passed its
+        tests three times, then paused for a person)."""
         clock=time.monotonic;started=clock();job.setdefault("preparation",{})
-        for attempt in range(1,4):
-            if job.get("operation")!="host_service_deploy":self.await_tested_peer(job)
+        for attempt in range(1,MAX_ATTEMPTS+1):
+            with self.broker.lock:
+                if attempt>=OWN_TURN_ATTEMPT and self.turn is None:self.turn=job["job_id"]
+            # With its own turn the tested peer waits for this job, so this job must not wait for the peer.
+            if job.get("operation")!="host_service_deploy"and self.turn!=job["job_id"]:self.await_tested_peer(job)
             with self.capture(job):
                 with self.broker.lock:self.broker._batch_lease(job)
                 error=self.broker._unresolved_release_error(job["job_id"])
@@ -279,7 +299,7 @@ class UIPublication:
                 if held:self.release_locks(guard)
                 raise
         with self.broker.lock:
-            job.update(status="needs_decision",phase="waiting_publication_base",reason="Publication inputs changed during three preparation attempts; resume this job after contention settles")
+            job.update(status="needs_decision",phase="waiting_publication_base",reason="Publication inputs changed during %d preparation attempts; resume it with buildctl decide TASK proceed --sync-digest DIGEST, or cancel it"%MAX_ATTEMPTS)
             self.broker._save(job)
         return None
 

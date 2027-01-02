@@ -700,6 +700,14 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(([Live],[job["job_id"]]),([type(live)for live in merged],looked))  # Git is asked once, not again to verify
         self.assertEqual({"status":"complete","commit":commit,"claims":"complete"},job["rebuild_closeout"])
         self.assertEqual([],self.broker.scheduler.store.get(item["key"])["scopes"]);self.assertEqual(head,git("rev-parse","HEAD"))
+    def test_a_closeout_cut_off_after_its_commit_closes_too(self):
+        """#697: only a closeout marked failed asked Git for its commit; one the broker's restart cut off did not."""
+        job,item,git=self.failed("cut-after-commit-task");commit=job["rebuild_closeout"]["commit"]
+        job["rebuild_closeout"]={"status":"partial"}
+        (self.root/"live/README.md").write_text("a later release\n");git("commit","-qam","another release (broker job other)")
+        with patch.object(fixtures.host.scheduler_module,"dependency_moves",return_value=["v3/Cargo.lock"]),patch.object(self.broker,"_start_next"):
+            self.broker._rebuild_closeout(job)
+        self.assertEqual({"status":"complete","commit":commit,"claims":"complete"},job["rebuild_closeout"])
     def test_a_release_that_was_never_committed_is_still_judged_by_the_checkout_and_its_dependencies(self):
         job,item,git=self.failed("not-made-task",commits=False)
         with patch.object(fixtures.host.scheduler_module,"dependency_moves",return_value=["v3/Cargo.lock"]),patch.object(self.broker,"_start_next"):
@@ -1393,6 +1401,12 @@ class SchedulerBrokerTests(unittest.TestCase):
         self.assertEqual(result["ownership"]["scopes"],before["scopes"])
         self.assertGreater(result["ownership"]["generation"],before["generation"])
         self.write(item,"README.md","fixed unpublished correction\n")
+
+    def test_a_refused_reopen_names_the_jobs_that_still_run(self):
+        """#762: the refusal said the failed release was no failed release, when a check of the task was still queued."""
+        item,job,_,_=self.failed_generation("busy-reopen")
+        self.broker.jobs["c"*36]={**job,"job_id":"c"*36,"operation":"check","status":"queued"}
+        with self.assertRaisesRegex(ValueError,r"Cannot reopen: these jobs .*cccccccc \(check, queued\).*buildctl cancel"):self.action(item["task_id"],"reopen")
 
     def test_continuing_a_failed_release_claims_its_issues_again_and_a_finished_one_does_not(self):
         """The `begin` issue event goes out once more only when the attempts may have lapsed unreleased."""

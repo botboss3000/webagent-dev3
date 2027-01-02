@@ -1,6 +1,7 @@
 """Stacked tasks (build-service/README.md "Stacked tasks", broker task task-stacking): begin on=A starts B from A's
 draft, housekeeping re-fits and unstacks B, and B's release waits for A's unless B's owner releases it alone."""
 import json
+import time
 import unittest
 from pathlib import Path
 
@@ -56,6 +57,14 @@ class StackingTests(unittest.TestCase):
         # The stacked draft holds only its own change: nothing yet.
         tree = Path(top["workspace_path"]).parent
         self.assertEqual(self.broker._draft_paths((tree / "baseline.tar").read_bytes(), self.broker._tree_snapshot(tree)), set())
+
+    def test_a_chat_of_the_app_can_stack_a_new_task(self):
+        """#1046: its begin made the task first, without the base, and was then refused, leaving an empty task."""
+        self.begin("task-base")
+        self.edit("task-base", "base-edit-1")
+        reply = self.call("build_work", {"action": "begin", "broker_id": "new", "label": "stacked-from-a-chat", "summary": "S chat",
+                                         "on": "task-base", "request_id": "stack-from-chat-1"})
+        self.assertEqual((reply["stacked_on"], self.item("stacked-from-a-chat")["stacked_on"]), ("task-base", "task-base"))
 
     def test_begin_on_refusals(self):
         self.begin("task-empty")
@@ -117,6 +126,19 @@ class StackingTests(unittest.TestCase):
         self.assertIn("re-fitted", sent[0][1])
         self.broker.stack_upkeep()
         self.assertEqual(len(sent), 1)
+
+    def test_the_grace_after_a_failed_base_release_runs_from_its_end(self):
+        """#1047: it ran from the hand-in, so a release that failed after 15 minutes cost the stacked task its base at once."""
+        self.stacked()
+        self.item("task-base").update(status="closed", job_id="job-base-0001", finished_at=time.time() - 3600)
+        job = self.broker.jobs["job-base-0001"] = {"job_id": "job-base-0001", "task_id": "task-base", "operation": "build_deploy",
+                                                   "status": "failed", "finished_at": time.time() - 60}
+        try:
+            self.assertEqual("waiting", self.broker._stack_state(self.item("task-top")))
+            job["finished_at"] = time.time() - 3600
+            self.assertEqual("ended", self.broker._stack_state(self.item("task-top")))
+        finally:
+            del self.broker.jobs["job-base-0001"]
 
     def test_unstack_when_the_base_task_is_abandoned(self):
         self.stacked()

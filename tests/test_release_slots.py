@@ -102,6 +102,13 @@ class ReleaseSlotTests(unittest.TestCase):
         self.assertEqual([release], [args[0] for name, args in calls if name == "_run"])
         waiting, = [job for job in checks if job["status"] == "queued"]  # queued before the release, still waits
         self.assertEqual(KEPT, waiting["waiting_reason"])
+        # #485: the record on disk says the same, and an unchanged text is not written again at every pass.
+        saved = self.broker.state / (waiting["job_id"] + ".json")
+        self.assertEqual(KEPT, json.loads(saved.read_text())["waiting_reason"])
+        self.start()
+        written = saved.stat().st_mtime_ns
+        self.start()
+        self.assertEqual(written, saved.stat().st_mtime_ns)
         self.end(release)
         self.start()
         self.assertEqual("running", waiting["status"])
@@ -211,6 +218,11 @@ class ReleaseSlotTests(unittest.TestCase):
         self.assertEqual(2, self.running(checks))
         self.assertEqual("waits for a free build slot (the Rust build token or the check pool is in use)",
                          checks[2]["waiting_reason"])
+
+    def test_a_job_whose_task_lost_its_claims_says_so(self):
+        """#673: it was shown as waiting for a slot, which never helps."""
+        with patch.object(self.broker.scheduler, "assert_job", side_effect=PermissionError("epoch")):
+            self.assertIn("no longer holds its source claims", self.broker._scope_reason({"job_id": "j", "ownership_id": "k"}, []))
 
     def test_while_every_slot_is_in_use_a_held_release_names_its_hold(self):
         self.checks(8)

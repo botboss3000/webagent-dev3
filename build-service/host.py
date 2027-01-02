@@ -1032,6 +1032,30 @@ class KindedError(ValueError):
         self.error_kind = kind
 
 
+class ReplacementUnhealthy(RuntimeError):
+    """The released app itself did not become healthy in its new container: the release's outcome, not a broker fault."""
+
+
+def unhealthy_replacement(runner, job, role, name):
+    """The error for a new app container that failed its health check, with the state Docker reports for it.
+
+    Never its log text, which can hold private content. A container that cannot be read, or that runs another image
+    than the released one, stays a plain RuntimeError: that is the broker's side."""
+    text = "replacement V3 " + role + " not healthy; rollback material retained"
+    try:
+        current = runner.inspect(name)
+    except Exception as error:  # noqa: BLE001 - the failed health check is the error to report
+        return RuntimeError(text + "; its container could not be read (" + type(error).__name__ + ")")
+    if current.get("Image") != job["images"][role]:
+        return RuntimeError(text + "; its container runs another image than the released one")
+    state = current.get("State") or {}
+    return ReplacementUnhealthy(
+        "%s; container %s, health %s, exit code %s, restarts %s, out of memory %s; once the predecessor is restored, "
+        "its log is in container %s-failed-build-%s" % (
+            text, state.get("Status"), (state.get("Health") or {}).get("Status"), state.get("ExitCode"),
+            current.get("RestartCount"), "yes" if state.get("OOMKilled") else "no", name, job["job_id"]))
+
+
 def rejection_kind_guessed(error):
     """True when [`rejection_kind`] has to guess the kind from the message (#476): the raise site set none."""
     explicit = getattr(error, "error_kind", None)
@@ -1299,8 +1323,12 @@ class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
     limit = 16384
 
-    def __init__(self, secrets, emit):
+    def __init__(self, secrets, emit, readable=False):
+        """readable: a compile or test check (readable_check). Its container holds no credentials, and a compiler message that
+        ends with a word like "token" must stay readable (#1009); known secret values, key blocks and credentials named
+        with their value are masked in it all the same."""
         import codecs
+        self.readable = readable
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.secrets = secrets
         self.emit = emit
@@ -1325,6 +1353,8 @@ class CommandOutput:
                      for part in value.splitlines() if part]
         for value in sorted(set(fragments), key=len, reverse=True):
             line = line.replace(value, "[redacted]")
+        if self.readable:
+            return scrub(line, self.secrets)
         sensitive = re.search(r"(?i)(?:authorization|bearer|cookie|password|secret|token|api[_-]?key)(?:\s*[:=])?\s*$", line)
         if self.sensitive_continuation:
             self.sensitive_continuation = not bool(line.strip())
@@ -1356,6 +1386,11 @@ class CommandOutput:
             self.dropping = False
 
 
+def readable_check(job):
+    """Whether a job's command output comes from a compile or test check, never from a deploy or install step."""
+    return job.get("operation") == "check" and job.get("check_task") in ("check", "test", "clippy", "crate", "combined", "plugin", "check_group")
+
+
 class CommandObservation:
     """Bounded command telemetry; failure to report never retries or cancels work."""
     interval = 2.0
@@ -1378,7 +1413,7 @@ class CommandObservation:
         self.slowest = []
         self.previous_line = ""
         self.pid = pid
-        self.parser = CommandOutput(runner.secrets, self.line)
+        self.parser = CommandOutput(runner.secrets, self.line, readable_check(job))
 
     def line(self, text):
         self.buffer += text
@@ -3113,7 +3148,46 @@ def unittest_failures(text):
 # failed before it). Every marker starts a new line: a test may print text without an end. Passed tests print only that line, and
 # the skipped tests are named at the very end: the kept log is cut from its start (MAX_LOG), and 3,300 verbose tests had
 # nearly filled it (12-24).
-PYTHON_TEST_WATCHDOG=("import faulthandler,sys,unittest\n"
+# Several test files run in a process each, PYTHON_TEST_PROCESSES at once (#491: one after another the whole gate took 8 to 10
+# minutes): a file's left-over threads then reach no other file. A passed file leaves one line; a failed one its whole
+# output, a stopped one (hung_test) last; one count and the skipped tests of all files come at the end, as in a single run.
+PYTHON_TEST_PROCESSES=4
+PYTHON_TEST_FILES="""import re,subprocess,sys,time
+from concurrent.futures import ThreadPoolExecutor,as_completed
+say=lambda text:print(text,file=sys.stderr,flush=True)
+files={}
+for name in sys.argv[2:]:files.setdefault(name.split('.')[0],[]).append(name)
+if len(files)>1:
+    def run(names):
+        start=time.monotonic()
+        done=subprocess.run([sys.executable,'-B','-c',sys.orig_argv[sys.orig_argv.index('-c')+1],sys.argv[1],*names],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        return done.returncode,done.stdout.decode('utf-8','replace'),time.monotonic()-start
+    began=time.monotonic();ran=0;count=dict.fromkeys(('failures','errors','skipped'),0);skips=[];last=[];bad=False
+    with ThreadPoolExecutor(%d)as pool:
+        waiting={pool.submit(run,names):file for file,names in files.items()}
+        for done in as_completed(waiting):
+            code,text,seconds=done.result();bad|=code!=0
+            end=re.search(r'^Ran (\\d+) tests? in [^\\n]*\\n+(?:OK|FAILED|NO TESTS RAN)\\b([^\\n]*)',text,re.M)
+            skips+=re.findall(r'^WATCHDOG-SKIP .+$',text,re.M)
+            if end:
+                ran+=int(end[1])
+                for kind in count:count[kind]+=int((re.search(kind+r'=(\\d+)',end[2])or[0,0])[1])
+                text=text[:end.start()]
+            else:last.append((waiting[done],code,text));continue
+            if code:say(text.rstrip())
+            say('%%s: %%s in %%.1fs'%%(waiting[done],'failed'if code else'passed',seconds))
+    last.sort(key=lambda row:'Timeout ('in row[2])
+    for at,(file,code,text)in enumerate(last,1):
+        # hung_test names the last one; any other file that did not finish counts as failed by its own name.
+        if at<len(last)or'Timeout ('not in text:say('\\n'+'='*70+'\\nERROR: %%s (unittest.unfinished)\\nended with exit code %%s before it finished'%%(file,code))
+        say(text)
+    if not last:
+        found=', '.join('%%s=%%d'%%row for row in count.items()if row[1])
+        say('\\n'+'-'*70+'\\nRan %%d tests in %%.3fs\\n\\n%%s%%s'%%(ran,time.monotonic()-began,'FAILED'if bad else'OK',' ('+found+')'if found else''))
+    for row in skips:say(row)
+    sys.exit(1 if bad else 0)
+"""%PYTHON_TEST_PROCESSES
+PYTHON_TEST_WATCHDOG=(PYTHON_TEST_FILES+"import faulthandler,sys,unittest\n"
     "limit=float(sys.argv[1]);skipped=[]\n"
     "class Result(unittest.TextTestResult):\n"
     "    def startTest(self,test):\n"
@@ -3243,7 +3317,7 @@ def broker_gate_tests(root,changed):
 def front_tree(tree, code, holders, live, checkout):
     """The source an install's own release is expected to publish, as {path: (mode, bytes)}, and the paths it changes: the
     task's draft merged onto the live source (live files: the checkout's), its broker code as it will run (code, which
-    may carry other tasks' uncommitted installs), and those tasks' changed tests, which belong to that code (#725).
+    may carry other tasks' uncommitted installs), and those tasks' other changed files, whose tests belong to that code (#725).
     Third value: test files to leave out, because their task changed its draft's code again after its install, so its
     newer tests need not fit the installed code."""
     merged, changed = release.candidate((tree / "baseline.tar").read_bytes(), swap_safe_snapshot(tree, TASK_CONTEXT), live,
@@ -3261,9 +3335,10 @@ def front_tree(tree, code, holders, live, checkout):
             drafted = [release.entries(blob, context_digest) for blob in ((holder / "baseline.tar").read_bytes(), swap_safe_snapshot(holder, CONTEXT))]
         except FileNotFoundError:
             continue  # its release is live and its draft gone: the live source has its tests
-        before, after = ({n: v for n, v in side.items() if n.startswith("v3/tests/")} for side in drafted)
+        # Everything but the broker code, which comes from `code`: its tests may read its docs, settings or ability files too.
+        before, after = ({n: v for n, v in side.items() if not n.startswith("v3/build-service/") or n.endswith(".md")} for side in drafted)
         if not _draft_code_in(drafted[0], drafted[1], code):
-            left_out |= {n for n, v in after.items() if before.get(n, (0, None))[1] != v[1] and n not in changed}
+            left_out |= {n for n, v in after.items() if n.startswith("v3/tests/") and before.get(n, (0, None))[1] != v[1] and n not in changed}
             continue
         for name, value in after.items():
             if before.get(name, (0, None))[1] == value[1] or files.get(name, (0, None))[1] == value[1]:
@@ -3708,7 +3783,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if first_error is None:
                         first_error = first_diagnostic(bytes(output[:-MAX_LOG]))
                     del output[:-MAX_LOG]
-            output_parser = CommandOutput(self.secrets, retain) if observer is not None else None
+            output_parser = CommandOutput(self.secrets, retain, readable_check(job)) if observer is not None else None
             outcome = "interrupted"
             observe("flush")
             def feed():
@@ -5890,6 +5965,7 @@ _TREE_AHEAD_SLOTS = threading.BoundedSemaphore(4)
 # The checkout as this thread's preflight read it before the lock, for its advisory reports (Broker._preflight_checkout).
 _PREFLIGHT_LOCAL = threading.local()
 LATE_BRIEF_STALE_SECONDS = 600  # a late audit's brief not written after this long is written again once
+STOP_SECONDS = 75  # every wait of a broker stop together (Broker.shutdown)
 REPORT_OPENERS_STOP_SECONDS = 15  # all audit threads (_audit_thread) together, at broker shutdown
 _AUDIT_VIEW = threading.local()  # this thread's auditor view as worked out before the lock (Broker._audit_view_ahead)
 _AUDIT_VIEW_SLOTS = threading.BoundedSemaphore(2)  # auditors opening files at once; the next one waits, without the lock
@@ -6512,7 +6588,7 @@ def job_progress(job, baselines, now):
             "stage_count": len(order), "stage_seconds": round(elapsed), "stage_normal": normal(stage_name),
             "stage_id": ids.get(stage_name),
             "verdict": verdict, "finished_stages": finished, "running_stages": running, "upcoming_stages": upcoming,
-            "job_seconds": round(now - started), "job_normal": plan["wall"] and [plan["wall"]["p50"], plan["wall"]["p90"]],
+            "job_seconds": round(now - started), "job_normal": [plan["wall"]["p50"], plan["wall"]["p90"]] if plan["wall"] else None,
             "remaining_seconds": [round(low), round(high)],
             # Seconds since the live step last reported output or progress (a stall reading).
             "idle_seconds": idle_seconds(job, now),
@@ -6900,6 +6976,15 @@ KNOWN_FAILURE_KINDS = ("contract", "input-drift", "authority", "dependency", "co
 BROKER_FAILURES_KEEP = 20
 # One page of an auditor's file diff (#472): under the 32 KB a tool result may carry, with room for the cut note.
 AUDIT_PAGE_BYTES = 28_000
+
+
+def ends_of(value, keep=600):
+    """A text's beginning and end when it is long; any other value as it is."""
+    if not isinstance(value, str) or len(value) <= 2 * keep:
+        return value
+    return value[:keep] + " [... %d characters left out ...] " % (len(value) - 2 * keep) + value[-keep:]
+
+
 BROKER_FAILURE_WHERE = re.compile(r"([A-Z][A-Za-z0-9_]{0,59} at [A-Za-z0-9_.-]{1,60}\.py:[0-9]{1,6}) in ")
 
 
@@ -6922,8 +7007,9 @@ def broker_failures(jobs, start_file=None):
         # failure_line ("AdmissionTimeout at resources.py:433 in enter: ..."); the message text after it is never sent.
         where = BROKER_FAILURE_WHERE.match(str(job.get("failure_line") or ""))
         # A ValueError is how the broker refuses a request in words, not a broker fault (the steward's
-        # _release_fault_incidents skips it too): policy refusals are not listed.
-        if where and where.group(1).startswith("ValueError at "):
+        # _release_fault_incidents skips it too): policy refusals are not listed. Nor is a released app that did not
+        # become healthy (unhealthy_replacement): its task's session gets that outcome.
+        if where and where.group(1).startswith(("ValueError at ", "ReplacementUnhealthy at ")):
             where = None
         kind = job.get("failure_kind")
         unknown = kind not in KNOWN_FAILURE_KINDS
@@ -7547,9 +7633,11 @@ class Broker:
                           if j.get("status")in{"queued","running"}or(j.get("revoked")and j.get("status")not in own.TERMINAL_JOB)
                           or self.steward_dropped(j)]
                     paused=bool(self._maintenance().get("drained")or self._install_hold()is not None)
+                    asked=[i for k,i in self.work.items()if i.get("install_asked_at")and i.get("task_id")and self.scheduler.live(k)]
+                installing={i["task_id"]:float(i.get("install_asked_at")or 0)for i in asked if self._install_under_way(i)}
                 policy=self.steward_policy()
                 found=own.detect(now,policy,jobs,self.events.recent(now-own.STEWARD_SCAN_SECONDS),
-                                 self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS,paused)
+                                 self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS,paused,installing)
                 # #406: detect() returns a list of findings and these return {key: finding}; found.update() raised on
                 # the list and the silent excepts hid it, so these three never showed. Each runs on its own: a failing
                 # one is logged by name and the others still show.
@@ -7605,7 +7693,8 @@ class Broker:
         return self._steward_unfixed("test_by_chance",found)
     def _release_fault_incidents(self,now):
         """One problem per exception, file and function of the broker's code that failed a release in the last 2 days
-        (broker_failures): the broker's fault, not the task's. A ValueError is how the broker refuses something in words, so it is none."""
+        (broker_failures): the broker's fault, not the task's. A ValueError is how the broker refuses something in words, so it is none;
+        nor is a ReplacementUnhealthy, where the released app did not become healthy."""
         with self.lock:recent=[j for j in self.jobs.values()if j.get("status")=="failed"and(j.get("finished_at")or 0)>now-2*86400]
         found={}
         for row in reversed(broker_failures(recent)["releases"]):
@@ -7883,7 +7972,8 @@ class Broker:
     # What the broker itself writes when a release moves an open draft onto the new source, when a task is suspended and when
     # its session is gone: nobody worked on the task then.
     BROKER_FIELDS = frozenset({"base_inputs_sha256", "broker_moves", "checks_carried", "ownership_epoch", "suspended_epoch",
-                               "suspended_by", "orphan_notice", "orphan_release", "builder_state", "conflicts_told"})
+                               "suspended_by", "orphan_notice", "orphan_release", "builder_state", "conflicts_told",
+                               "scheduler_classified"})
 
     @classmethod
     def _work_content(cls, item):
@@ -8159,7 +8249,8 @@ class Broker:
                                         capture_output=True, timeout=30, check=True)
                 blob = hashed.stdout.decode().strip()
             # A deletion counts in any later commit that lacks the file; published bytes in a later commit touching it.
-            later = self._stale_git("log", "--format=%H", "--since=@" + str(since), *(("-1",) if blob is None else ("--", relative)))
+            # With its time zone: git reads a bare small "@N" as a day of this month, not as seconds.
+            later = self._stale_git("log", "--format=%H", "--since=@" + str(since) + " +0000", *(("-1",) if blob is None else ("--", relative)))
             if later.returncode:
                 raise ValueError("git log failed for " + relative)
             found = None
@@ -10564,7 +10655,8 @@ class Broker:
 
     def _waiting(self, job, reason):
         """Store why a queued release does not start (README "Waiting reasons") in plain words naming the holder,
-        so receipts and the Builds card show it as it is; saved only when the text changes, cleared at admission."""
+        so receipts and the Builds card show it as it is; saved only when the text changes, cleared at admission.
+        Checks too (#485: their records kept a text from before the last queue pass)."""
         # Every evaluation stamps waiting_checked_at, so a reason is never read as current after its queue pass (12-21:
         # a 10:11 verdict was still shown at 10:39). The receipt is saved when the text changes.
         job["waiting_checked_at"] = time.time()
@@ -10597,7 +10689,8 @@ class Broker:
                 "that install finishes" % (task or "unknown", session or "unknown", since))
 
     def _scope_reason(self, job, pending):
-        """The running or earlier queued job that holds or is first in line for what this job needs."""
+        """The running or earlier queued job that holds or is first in line for what this job needs, or that the job's task
+        lost its source claims: no slot helps then (#673)."""
         def scopes(value):
             try:
                 return self.scheduler.job_scopes(value)
@@ -10606,6 +10699,11 @@ class Broker:
         def plain(shared):
             return ", ".join("the Rust build slot" if scope == "execution:rust-build" else scope
                              for scope in sorted(shared)[:3])
+        try:
+            if job.get("ownership_id"):
+                self.scheduler.assert_job(job)
+        except (ValueError, PermissionError):
+            return "its task no longer holds its source claims, so it cannot start: apply the draft again, or cancel this job"
         mine = scopes(job)
         for other in [self.jobs[key] for key in self.active_jobs if key in self.jobs]:
             shared = mine & scopes(other)
@@ -10839,7 +10937,7 @@ class Broker:
         if not stopped:return None
         active=[self.jobs[key]for key in self.active_jobs]
         rust=sum(map(scheduler_module.rust_check,active))+sum(map(scheduler_module.rust_check,stopped.values()))
-        if len(active)+len(stopped)<limit and not(scheduler_module.rust_check(job)and rust>=CONFIG["scheduler"].get("max_rust_checks",4)):return None
+        if len(active)+len(stopped)<limit and not(scheduler_module.rust_check(job)and rust>=CONFIG["scheduler"].get("max_rust_checks",2)):return None
         first=next(iter(stopped.values()))
         return "waits behind check %s (task %s), which was ordered earlier, was stopped for a release and keeps its place"%(first["job_id"][:8],first.get("task_id"))
     def _check_held(self,job):
@@ -11223,7 +11321,8 @@ class Broker:
             return "released"
         if parent.get("status") == "closed" and self.scheduler.failed_release(parent):
             grace = 60 * float(CONFIG.get("scheduler", {}).get("park_after_minutes", 15))
-            if time.time() - float(parent.get("finished_at") or 0) > grace:
+            # From the release's end: the task's own time is its hand-in, often long before the failure (#1047).
+            if time.time() - float(release_job.get("finished_at") or parent.get("finished_at") or 0) > grace:
                 return "ended"
         return "waiting"
 
@@ -12104,7 +12203,7 @@ class Broker:
                 if job["operation"]=="check":
                     # A check names its install hold, else the full slots: an ended hold's text must not stay (#411,
                     # 12-23: 33257171 kept "held by the broker install" while every slot was in use).
-                    job["waiting_reason"]=self._check_held(job) or full
+                    self._waiting(job,self._check_held(job) or full)
                 elif job.get("isolated"):
                     # A release that something else holds names that hold; a full slot is its reason only when nothing
                     # else holds it (#426: six releases said "slot" while they waited for an install's own release).
@@ -12133,14 +12232,12 @@ class Broker:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
                 reason=self._check_held(job)
                 if reason:
-                    job["waiting_reason"]=reason
+                    self._waiting(job,reason)
                     if self._stopped_check_held(job):stopped.setdefault(job["preemptions"][-1].get("group")or job["job_id"],job)
                     continue
-                # The hold is over: its text must not outlive it (the Steward reads it as a current wait).
-                waited=job.pop("waiting_reason",None)
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
-                    job["waiting_reason"]="waits until no release build runs";continue
+                    self._waiting(job,"waits until no release build runs");continue
                 # Checks leave the last release_slots build slots while a release wants one (README "Release priority",
                 # #426). Before queue_eligible, so a check that waits here reserves no scope a release would wait for.
                 kept=min(CONFIG["scheduler"].get("release_slots",2),CONFIG["scheduler"]["max_phases"]//2)
@@ -12151,12 +12248,14 @@ class Broker:
                     if wants[1]:
                         limit-=kept
                         if len(self.active_jobs)>=limit:
-                            job["waiting_reason"]="waits: the last %d build slots are kept for releases"%kept;continue
+                            self._waiting(job,"waits: the last %d build slots are kept for releases"%kept);continue
                 if controlled and(reason:=self._behind_stopped(job,stopped,limit)):
-                    job["waiting_reason"]=reason;continue
+                    self._waiting(job,reason);continue
                 if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                     # Its wait has a name too, e.g. the Rust check pool (max_rust_checks) in use.
-                    job["waiting_reason"]=self._scope_reason(job,pending);continue
+                    self._waiting(job,self._scope_reason(job,pending));continue
+                # No hold is left: its text must not outlive it (the Steward reads it as a current wait).
+                waited=job.pop("waiting_reason",None)
                 if waited and self._check_group_start(job,pending,stopped):
                     if len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
                     continue
@@ -12189,7 +12288,7 @@ class Broker:
                     self._waiting(job,self._build_clash_reason(clash));continue
                 job.pop("build_clash")
             if releasing.intersection(below):
-                job["waiting_reason"]="waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")";continue
+                self._waiting(job,"waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")");continue
             if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                 self._waiting(job,self._scope_reason(job,pending));continue
             try:
@@ -12480,7 +12579,7 @@ class Broker:
         """The locked container one run of broker tests gets; the tree is the only thing of the host it can read."""
         return ["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges", "--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"]),
-                "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
+                "--memory", "2g", "--pids-limit", "512", "--cpus", str(PYTHON_TEST_PROCESSES), "--tmpfs", "/tmp:rw,size=512m,mode=1777",
                 "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
                 "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
                 "--entrypoint", "python3", image, "-B", "-c", PYTHON_TEST_WATCHDOG, str(PYTHON_TEST_LIMIT), *names]
@@ -13788,7 +13887,7 @@ class Broker:
             changes = "(unavailable)"
         return ValueError("Stale task source inputs: the draft's digest is now " + current + " (you sent " + expected[:12]
                           + "). Against its base the draft changes: " + changes + ". Nothing was queued. If those are your "
-                          "edits, send the check again with that digest and edit nothing until it ends.")
+                          "edits, send the check again with that digest.")
 
     def _check_inputs_diff(self, check_job, folder, task_blob):
         """'N files differ: a, b' between a check's kept source (<state>/checks/<id>/source) and the task's inputs now,
@@ -14101,7 +14200,7 @@ class Broker:
         kept = list((stopped or {}).values())
         active = [self.jobs[key] for key in self.active_jobs if key in self.jobs]
         policy = CONFIG["scheduler"]
-        if (sum(map(scheduler_module.rust_check, active + kept)) + 1 < policy.get("max_rust_checks", 4)
+        if (sum(map(scheduler_module.rust_check, active + kept)) + 1 < policy.get("max_rust_checks", 2)
                 and len(self.active_jobs) + len(kept) + 1 < policy["max_phases"]):
             return False  # the next check has a place of its own
         members, parts = [head], list(mine)
@@ -16161,12 +16260,14 @@ class Broker:
 
     def _check_queued_releases(self, item, live, checkout, released):
         """#523: after a release goes live, each other task's queued release is merged onto it the way its start
-        will merge it; one that no longer merges tells its owner now instead of at its turn. The list is taken
+        will merge it; one that no longer merges tells its owner now instead of at its turn. So is a running one that has
+        not begun to publish, which merges again before it does (#761: it failed only after 37 minutes). The list is taken
         under the broker lock, the merges run outside it (#474) and the notice is re-checked under it. The queue
         order is unchanged and nothing is cancelled. Never raises."""
         with self.lock:
             queued = [(j["job_id"], j["task_id"]) for j in self.jobs.values()
-                      if j.get("operation") in RELEASE_OPERATIONS and j.get("status") == "queued" and j.get("isolated")
+                      if j.get("operation") in RELEASE_OPERATIONS and j.get("isolated")
+                      and (j.get("status") == "queued" or j.get("status") == "running" and not j.get("effects_started"))
                       and j.get("task_id") and j.get("task_id") != item.get("task_id")]
         for job_id, task_id in queued:
             try:
@@ -16186,14 +16287,17 @@ class Broker:
             with self.lock:
                 job = self.jobs.get(job_id) or {}
                 owner = next((w for w in self.work.values() if w.get("task_id") == task_id), None)
-                if job.get("status") != "queued" or owner is None:
+                running = job.get("status") == "running"
+                if (job.get("status") != "queued" and not running) or job.get("effects_started") or owner is None:
                     continue
                 job["conflicts_told"] = told
                 self._save(job)
             self._draft_notice(owner, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your "
-                               "queued release " + job_id[:8] + ": " + lines + ". It stays in the queue but will not merge at its "
-                               "turn. Next: cancel it, reopen the task and rebase naming " + ", ".join(files[:10])
-                               + " in keep_draft, take_live or revert (or redo those lines), then finish again.")
+                               + ("running" if running else "queued") + " release " + job_id[:8] + ": " + lines + ". It "
+                               + ("goes on building but will fail when it publishes" if running else
+                                  "stays in the queue but will not merge at its turn") + ". Next: cancel it, reopen the task and rebase naming " + ", ".join(files[:10])
+                               + " in keep_draft, take_live or revert (or redo those lines), then finish again."
+                               + (" Its finished compile is used again when no compiled file changes." if running else ""))
 
     # Replace a draft tree with its merged files and make the live release its new base.
     def _remerge_still_open(self, other, tree, fingerprint):
@@ -16691,7 +16795,7 @@ class Broker:
             files = self.scheduler_entries(candidate.read_bytes())
             # An earlier try already committed exactly these files: later changes of the checkout no longer matter (#698:
             # a committed release was refused 223 times in three days because other releases had moved on).
-            made = commit = self._commit_made_for(job, files, None) if before.get("status") == "failed" else None
+            made = commit = self._commit_made_for(job, files, None) if before else None
             if made:  # what verified() goes by, without git work under the broker lock
                 self.__dict__.setdefault("_closing_commits", {})[job["job_id"]] = made
             # Every real runner has the checkout; only checkout-free test runners lack it.
@@ -19306,7 +19410,7 @@ class Broker:
         if task=="plugin"and not self.resources.enabled:raise PermissionError("check=plugin requires enforced resource admission")
         if not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected):
             raise ValueError("expected_inputs_sha256 "+("missing" if expected is None else "is not a 64-character lowercase hex digest")+
-                ": send the workspace_inputs_sha256 of your latest file write, or expected_inputs_sha256 from review, and edit nothing until the check ends")
+                ": send the workspace_inputs_sha256 of your latest file write, or expected_inputs_sha256 from review")
         if type(timeout)is not int or not 1<=timeout<=600:raise ValueError("timeout_seconds must be a whole number from 1 to 600")
         source=args.get("source","draft")
         if source not in {"draft","published"}:
@@ -19907,7 +20011,8 @@ class Broker:
         if item is None:
             if selection!="created":raise ValueError("Selected broker work is unavailable")
             summary=args.get("summary")or"Isolated source work"
-            self.handle({**request,"name":"v3_build_work","arguments":{"action":"begin","task_id":target,"summary":summary,"mode":"isolated"}})
+            self.handle({**request,"name":"v3_build_work","arguments":{"action":"begin","task_id":target,"summary":summary,"mode":"isolated",
+                **({"on":args["on"]}if args.get("on")is not None else{})}})  # only a new task can be stacked (#1046)
             item=self.work[key];item["broker_managed"]=True;self._save_work()
         replay=name in {"file_edit","file_write"}and receipt and rid in item.get("applies",{})
         # A closed task's preserved draft stays readable; only writes and begin need open work.
@@ -20444,9 +20549,9 @@ class Broker:
         return self._lessons_admin_view(module, store, loaded, jobs=jobs)
 
     def _audit_applies(self, item):
-        """Audit every builder's task, in-app or local operator, while a pre-build, post-build or second
-        auditor is assigned; an operator's requests, questions and verdicts travel through buildctl audit."""
-        return bool(audit_agent(self, item))  # the post-build stage and second auditor are retired
+        """Audit every builder's task, in-app or local operator, while an auditor is assigned; an operator's requests,
+        questions and verdicts travel through buildctl audit."""
+        return bool(audit_agent(self, item))
 
     def _audit_operator_item(self, audit_id):
         """The local operator task an audit judges, or None for an in-app builder's audit."""
@@ -21674,7 +21779,8 @@ class Broker:
         fields = ("job_id", "operation", "check", "status", "phase", "inputs_sha256", "reason", "created_at")
         return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
                 "inputs_sha256": item.get("inputs_sha256"),
-                "jobs": [{key: job.get(key) for key in fields} for job in jobs],
+                # A failed job's reason can hold its whole log: 60 KB each, in every reply (#472).
+                "jobs": [{key: ends_of(job.get(key)) for key in fields} for job in jobs],
                 # #472: without path the changed files with their line counts (no diff text; it passed 32 KB on
                 # mid-sized tasks), with path that file's diff, bounded per call with a stated cut and offset.
                 **shown,
@@ -21906,7 +22012,7 @@ class Broker:
         return "waits for the build audit: " + str(gate.get("reason", ""))[:200]
 
     def _audit_released(self, job):
-        """Move a completed release's audit to its post-build stage; a failure never changes the release."""
+        """Mark a completed release's audit as deployed; a failure never changes the release."""
         try:
             note = self.audit.pass_note(job["audit_id"])
             if note:
@@ -22803,7 +22909,10 @@ class Broker:
         base = {"task_id": item["task_id"], "requests": item.get("user_requests") or [], "decisions": item.get("decisions") or []}
         audit_id = item.get("audit_id")
         if not audit_id:
-            return {**base, "audit": None}
+            job = self.jobs.get(item.get("job_id")) or {}
+            # Its release is still on its way and an auditor is assigned: the audit is yet to come (#721).
+            return {**base, "audit": None, "audit_expected": job.get("status") in ("queued", "running")
+                    and self._audit_applies(item)}
         snap = self.audit.snapshot(audit_id)
         return {**base, "audit": audit_id, "state": snap["state"], "tier": snap["tier"], "criteria": snap["criteria"],
                 "verdicts": self.audit.verdicts(audit_id), "cards": self.audit.cards(audit_id, "open"),
@@ -23393,7 +23502,7 @@ class Broker:
             try:
                 self.audit.record_shadow(
                     launch["audit_id"],
-                    {"paths": snap.get("tier_files") or [], "diff_text": "", "diff_lines": 0, "coverage": 0.0},
+                    {"paths": snap.get("tier_files") or []},  # no diff or coverage is at hand here
                     args.get("verdict"),
                 )
             except Exception as error:
@@ -25012,6 +25121,7 @@ class Broker:
                                 **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
                                 "open_count": len(self._open_work()), **summary_notice(shortened, item),
                                 "workspace_path": item.get("workspace_path"),
+                                **({"stacked_on": item["stacked_on"]} if item.get("stacked_on") else {}),
                                 "workspace_inputs_sha256": digest, **session_notice(item),
                                 **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                     if mode == "shared" and (self.active is not None or self.active_ui is not None):
@@ -26836,6 +26946,8 @@ class Broker:
                 if base_line:
                     current = job.get("failure_line") or ""
                     job["failure_line"] = (base_line + (" | " + current if current else ""))[:4000]
+                if job["status"] == "failed" and not job.get("effects_started") and isinstance(error, release.SourceConflict):
+                    self._record_admission_conflict(job, error)  # names the next step, as at its turn in the queue
                 if getattr(error, "log", None):
                     job["log"] = scrub(job.get("log", "") + error.log, self.runner.secrets)[-MAX_LOG:]
                 job["finished_at"] = time.time()
@@ -26937,7 +27049,7 @@ class Broker:
                 self._phase(job, "checking_" + role)
                 with host_phase(job, "checking_" + role):
                     if not self.runner.healthy(name, job["images"][role]):
-                        raise RuntimeError("replacement V3 " + role + " not healthy; rollback material retained")
+                        raise unhealthy_replacement(self.runner, job, role, name)
         finally:
             if browser is not None:
                 browser.result()
@@ -27241,6 +27353,8 @@ class Broker:
         if not self.deploy_lock.acquire(blocking=False):  # RLock.locked() needs Python 3.14
             return "a publication step"
         self.deploy_lock.release()
+        if getattr(getattr(self.runner, "executor", None), "warm_backups", None):
+            return "a copy of the warm release folder"
         return None
 
     def _sleep_state(self, now=None):
@@ -27342,33 +27456,47 @@ class Broker:
                     self._save(job)
 
     def _join_report_openers(self):
-        """Let audit threads (_audit_thread: report-only audits, late audit briefs) finish before the state goes away: all together within one limit, so a stop
-        stays well inside systemd's 90 s (TimeoutStopSec)."""
-        deadline = time.monotonic() + REPORT_OPENERS_STOP_SECONDS
+        """Let audit threads (_audit_thread: report-only audits, late audit briefs) finish before the state goes away: all
+        together within one limit, inside the stop's own (shutdown)."""
+        deadline = min(time.monotonic() + REPORT_OPENERS_STOP_SECONDS, self.__dict__.get("_stop_by", float("inf")))
         for opener in self.__dict__.get("_report_openers", []):
             opener.join(timeout=max(0.0, deadline - time.monotonic()))
             if opener.is_alive():  # it may still write after the state goes away: say so
                 broker_log("audit thread still running at shutdown: " + opener.name)
 
+    def _stop_wait(self, what, wait, limit=STOP_SECONDS):
+        """One wait of shutdown(): wait(seconds) answers whether it ended; all share the time until _stop_by (#700)."""
+        if not wait(max(0.0, min(limit, self._stop_by - time.monotonic()))):
+            broker_log("broker stop: gave up waiting for " + what)
+
     def shutdown(self):
+        """Stop, all waits together within STOP_SECONDS: systemd kills the broker after 90 s (TimeoutStopSec), and the
+        database and the lease must be closed by then."""
+        self._stop_by = time.monotonic() + STOP_SECONDS
+        def joined(thread):
+            return lambda seconds: (thread.join(seconds), not thread.is_alive())[1]
+        def ended(pool):
+            waiter = threading.Thread(target=pool.shutdown, kwargs={"wait": True}, daemon=True)
+            waiter.start()
+            return joined(waiter)
         if "_live_preview" in self.__dict__:
             self._live_preview.stop()
         self.__dict__.setdefault("_install_watch_stop", threading.Event()).set()
         watcher = self.__dict__.get("_install_watcher")
         if watcher is not None and watcher is not threading.current_thread():
-            watcher.join(30)
+            self._stop_wait("the install watcher", joined(watcher), 30)
         handle = self.__dict__.get("_early_running")
         if handle is not None:  # nobody may use it any more; its containers and sidekick hold end with it
             self._early_cancel(handle, "the broker is stopping")
-            handle["done"].wait(30)
+            self._stop_wait("the early release", handle["done"].wait, 30)
         if hasattr(self,"resources"):self.resources.close()
         self.performance.shutdown()
-        self.pool.shutdown(wait=True)
-        self.ui_pool.shutdown(wait=True)
+        self._stop_wait("running jobs", ended(self.pool))
+        self._stop_wait("running page releases", ended(self.ui_pool))
         # Unblock notices post on boards off the save path; let them finish before the state goes away.
-        for notice in self.__dict__.get("_notices",[]):notice.join(timeout=5)
+        for notice in self.__dict__.get("_notices",[]):self._stop_wait("a notice", joined(notice), 5)
         # So does a retry round (retry_closeouts), started by a job that ended just now; a stop ends its commands.
-        for retry in self.__dict__.get("_closeout_retries",[]):retry.join(timeout=30)
+        for retry in self.__dict__.get("_closeout_retries",[]):self._stop_wait("a close-out retry", joined(retry), 30)
         self._join_report_openers()
         self.scheduler.store.close()
         if self.lease is not None:
@@ -27583,6 +27711,7 @@ def main():
     # Closeouts the last restart cut off, listed while the broker was built; then the ones that had failed.
     threading.Thread(target=broker.closeouts_after_start, name="closeout-resume", daemon=True).start()
     threading.Thread(target=broker.live_preview_start, name="live-preview-start", daemon=True).start()
+    broker.runner.executor.warm_backups_resume()
     broker.woken()
     async def run():
         quiet = asyncio.Event()

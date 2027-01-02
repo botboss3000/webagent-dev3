@@ -63,6 +63,22 @@ def crate_packages(application,paths,unowned=None):
         else:
             if unowned is not None:unowned.append(path)
     return names
+ENGINE_PACKAGE="webagent-engine"
+def reaches_package(application,names,target):
+    """Whether a package named here depends on target, directly or through others, by the workspace's path dependencies."""
+    found={}
+    for manifest in [application/"Cargo.toml",*(p for top in("crates","src","abilities")for p in(application/top).rglob("Cargo.toml"))]:
+        try:value=tomllib.loads(manifest.read_text())
+        except (OSError,ValueError):continue
+        tables=[value,*(t for t in value.get("target",{}).values()if isinstance(t,dict))]
+        found[value.get("package",{}).get("name")]={spec.get("package",key)if isinstance(spec,dict)else key
+            for table in tables for kind in("dependencies","dev-dependencies")for key,spec in table.get(kind,{}).items()}
+    seen=set();todo=list(names)
+    while todo:
+        name=todo.pop()
+        if name==target:return True
+        if name not in seen:seen.add(name);todo+=found.get(name,())
+    return False
 def test_summary(output,limit=10):
     """One closing line for a test check: run, passed and failed counts and the tests that ran.
 
@@ -3792,7 +3808,10 @@ class Executor:
         elif task=="crate":
             log=self.lint_dependencies(job,application,output,timeout)
             skipped=[];packages=crate_packages(application,paths,skipped)
-            argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in packages for part in ("-p",name)]
+            # Crates depend on the engine without a mode, which the app's own package chooses. Named beside them, its
+            # default mode is on; alone they would compile an engine with none, which always fails (#1004).
+            checked=packages+[ENGINE_PACKAGE]*(ENGINE_PACKAGE not in packages and reaches_package(application,packages,ENGINE_PACKAGE))
+            argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in checked for part in ("-p",name)]
             phase="compile_test";recipe="engine:rust1.90:crate"
             # A compile error raises from phase with the compiler's error lines; warnings never fail this check.
             self.lint_compile(job,application,output,argv,recipe,left())
@@ -4581,6 +4600,15 @@ class Executor:
                 if self.warm_backups.get(slot.name)is handle:self.warm_backups.pop(slot.name,None)
                 self.warm_delete([temporary,*left])  # after the lock: a release must not wait for it
         handle["thread"]=threading.Thread(target=work,name="warm-target-backup",daemon=True);handle["thread"].start()
+    def warm_backups_resume(self):
+        """After a broker start: make again each safety copy the stop cut off. Without it a broker that restarts often has
+        none at all, since a copy otherwise starts only after a release (#685)."""
+        if not self.warm_enabled(None):return
+        for slot in sorted((Path(self.config["state_root"])/"warm-targets").glob("*")):
+            last=self.warm_read(slot/"state.json").get("last_job_id")
+            if slot.is_symlink()or last is None or(slot/"in-use.json").exists()or not(slot/"target").is_dir():continue
+            if self.warm_read(slot/"backup"/"state.json").get("last_job_id")!=last and slot.name not in self.__dict__.get("warm_backups",{}):
+                self.warm_backup_start(slot,{})
     def warm_backup_cancel(self,slot):
         """Stop a backup copy still running for this slot (caller holds the execution-targets lock): its partial
         folder is deleted by its own thread and the previous complete backup stays."""
@@ -5334,14 +5362,13 @@ class Executor:
 
     @staticmethod
     def runtime_inputs_digest(application):
-        """Digest of every workspace file except Rust sources under crates/ and src/, which reach a
-        test only through its compiled executable. JSON, Markdown, UI, Python and plugin files
-        (including plugin .rs adapters) are read by tests at runtime, so any change reruns all."""
+        """Digest of every workspace file: tests read them at runtime, so any change reruns all. Rust sources too (#871): a
+        guard test reads other crates' sources, and its own program stays the same when those change. Leaving them out
+        had saved nothing: no build_deploy of the last 31 skipped a program (2027-01-02)."""
         digest=hashlib.sha256()
         for path in sorted(p for p in application.rglob("*")if p.is_file()and not p.is_symlink()):
             name=path.relative_to(application).as_posix()
             if name.startswith(("target/",".git/")):continue
-            if name.endswith(".rs")and name.startswith(("crates/","src/")):continue
             digest.update(name.encode()+b"\0"+hashlib.sha256(path.read_bytes()).digest())
         return digest.hexdigest()
 

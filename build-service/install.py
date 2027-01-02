@@ -452,8 +452,10 @@ def archive_rollbacks():
                 manifest = {}
                 try:
                     existing = json.loads(read_regular(destination, "manifest.json", 4096, owner=0))
-                except FileNotFoundError:
-                    existing = {}
+                    if not isinstance(existing, dict) or not all(isinstance(v, dict) for v in existing.values()):
+                        existing = {}
+                except (FileNotFoundError, json.JSONDecodeError, UnicodeDecodeError, RecursionError):
+                    existing = {}  # none yet, or damaged: copy both files again (#669)
                 for artifact, bound in (("rollback-images.tar", MAX_IMAGES), ("container-config.json", 1024 * 1024)):
                     source_info = os.stat(artifact, dir_fd=source, follow_symlinks=False)
                     signature = [source_info.st_dev, source_info.st_ino, source_info.st_size, source_info.st_mtime_ns, source_info.st_ctime_ns]

@@ -319,7 +319,7 @@ class PublicationOrderTests(unittest.TestCase):
         gone = self.come("gone", slow=0.05); self.come("next")
         gone["revoked"] = True
         self.assertEqual(self.finish(), ["next"])
-        self.ui.line["x"] = (0, 0, "ahead")
+        self.ui.line["x"] = ((0, 0, "ahead"), "publication")
         waiter = self.come("behind"); deadline = time.monotonic() + 3
         while "publication_wait" not in waiter and time.monotonic() < deadline: time.sleep(0.01)
         self.assertEqual(waiter["publication_wait"]["owner"], {"job_id": "ahead"})

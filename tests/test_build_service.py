@@ -3257,6 +3257,69 @@ class PublicationWaitUnitTests(unittest.TestCase):
      fcntl.flock(held,fcntl.LOCK_UN)
      with fixtures.host.Broker.boot_effect_lease(self.broker,job=self.job):pass
    finally:os.close(held)
+ def test_the_others_let_a_job_with_its_own_turn_publish_first(self):
+  import threading
+  self.pub.turn="overtaken"
+  timer=threading.Timer(.3,lambda:setattr(self.pub,"turn",None));timer.start();self.addCleanup(timer.cancel)
+  self.pub.acquire(self.job)
+  shown=[row["publication_wait"]for row in self.saved if row["publication_wait"]["state"]=="waiting"]
+  self.assertEqual(shown[0]["owner"],{"job_id":"overtaken"});self.pub.release_locks(None)
+  self.pub.turn="overtaken";self.pub.acquire({**self.job,"job_id":"overtaken"});self.pub.release_locks(None)
+  self.pub.acquire(self.job,"capture_publication_base");self.pub.release_locks(None)  # only publishing waits
+ def test_a_job_with_its_own_turn_passes_releases_that_waited_before_it(self):
+  """Review of #938: a release that waited to publish stayed first in the line, so neither it nor the job with the turn went."""
+  import threading
+  waits={**self.job,"job_id":"waits","operation":"build_deploy"};own={**self.job,"job_id":"own"};done=[];self.pub.turn="own"
+  waiter=threading.Thread(target=lambda:(self.pub.acquire(waits),done.append("waits"),self.pub.release_locks(None)),daemon=True);waiter.start()
+  while not self.pub.line:time.sleep(.01)
+  def rest():
+   for job,purpose in((own,"capture_publication_base"),(own,"publication"),({**self.job,"job_id":"third"},"capture_publication_base")):
+    self.pub.acquire(job,purpose);done.append(job["job_id"]);self.pub.release_locks(None)
+   self.pub.turn=None
+  other=threading.Thread(target=rest,daemon=True);other.start();other.join(10);waiter.join(10)
+  self.assertEqual(done,["own","own","third","waits"])
+ def overtaken(self,every_time):
+  """_admit for a job whose base moves during every preparation, until (unless every_time) the others let it go first."""
+  from unittest.mock import MagicMock
+  pub,turns,releases=self.pub,[],iter(range(10**6));revision=[0]
+  broker=pub.broker=MagicMock();broker.lock=self.broker.lock;broker.deploy_lock=self.broker.deploy_lock;broker.stopping=False;broker.job_cancellations={}
+  broker._unresolved_release_error.return_value=None;broker._rebase_after_ui.side_effect=lambda job,blob,**k:blob
+  broker.runner.current_asset_id.side_effect=lambda:revision[0]
+  def stage(*a,**k):
+   turns.append(pub.turn)
+   if every_time or pub.turn is None:revision[0]=next(releases)+1
+   return Path("/prepared/job")
+  broker.runner.stage_assets.side_effect=stage
+  pub.validate=lambda blob:["digest"];pub.release=MagicMock();pub.assets=Path("/assets");pub.policy=MagicMock();pub.policy.dependencies.return_value={"sha256":"x"}
+  pub.runtime=lambda:{}
+  broker._sync_job.return_value=False  # the preparation that counts: stops there, before any effect
+  job={**self.job,"operation":"host_service_deploy","inputs_sha256":"digest","release_root":"/release"}
+  return pub.admit(job,b"source"),job,turns
+ def test_a_release_overtaken_twice_gets_its_own_turn(self):
+  """#938: a page release passed its tests three times, was overtaken each time, and paused for a person."""
+  result,job,turns=self.overtaken(False)
+  self.assertEqual((result,turns),(None,[None,None,job["job_id"]]));self.assertNotEqual(job.get("status"),"needs_decision")
+  self.assertEqual(len(job["preparation"]["stale_attempts"]),2);self.assertIsNone(self.pub.turn)
+ def test_a_running_release_that_no_longer_merges_is_told_before_it_publishes(self):
+  """#761: a docs release changed one of its lines while it built, and it failed at publication after 37 minutes."""
+  host=fixtures.host;told=[]
+  with tempfile.TemporaryDirectory()as folder:
+   jobs={}
+   for name,extra in(("running",{"status":"running"}),("queued",{"status":"queued"}),("publishing",{"status":"running","effects_started":True})):
+    jobs[name]={"job_id":name,"task_id":"task-"+name,"operation":"build_deploy","isolated":True,**extra}
+    (Path(folder)/name).mkdir()
+    for part in("base.tar","task.tar"):(Path(folder)/name/part).write_bytes(b"")
+   broker=types.SimpleNamespace(lock=self.broker.lock,jobs=jobs,state=Path(folder),work={name:{"task_id":"task-"+name}for name in jobs},
+    _save=lambda job:None,_draft_notice=lambda item,text:told.append((item["task_id"],text)))
+   conflict=host.release.SourceConflict.__new__(host.release.SourceConflict);conflict.conflicts=[{"path":"docs/a.md"}]
+   with patch.object(host.release,"candidate",side_effect=conflict),patch.object(host.release,"new_conflicts",return_value=([1],{})),patch.object(host.release,"conflict_places",return_value="docs/a.md line 3"):
+    host.Broker._check_queued_releases(broker,{"task_id":"docs-task"},b"",None,[])
+  self.assertEqual([task for task,_ in told],["task-running","task-queued"])
+  self.assertIn("will fail when it publishes",told[0][1]);self.assertIn("will not merge at its turn",told[1][1])
+ def test_a_base_that_never_rests_still_ends_in_a_question(self):
+  result,job,turns=self.overtaken(True)
+  self.assertEqual((result,len(turns),job["status"],self.pub.turn),(None,fixtures.host.ui_publication_module.MAX_ATTEMPTS,"needs_decision",None))
+  self.assertIn("buildctl decide",job["reason"])
  def test_timeout_is_resumable_without_effects(self):
   self.pub._admit=lambda *args:self.pub.wait_for(self.job,"boot_effect_lease",lambda:False)
   self.assertIsNone(self.pub.admit(self.job,b"source"));self.assertEqual(self.job["status"],"needs_decision");self.assertFalse(self.job.get("effects_started"))
@@ -4740,6 +4803,16 @@ class CommandReturnBoundaryTests(unittest.TestCase):
   observer.feed(b'ok\n');observer.flush(final=True,outcome='completed')
   self.assertNotIn('fixture::slow',json.dumps(job))
 
+ def test_a_compile_check_shows_an_error_that_names_a_credential_word(self):
+  """#1009: the message, file and line of both errors were hidden, because their lines ended with "cookie"."""
+  text=b"src/a.rs:7:3: error[E0061]: missing argument: cookie\n  --> src/a.rs:7:3\npassword=hunter22\nvalue-of-a-secret\n-----BEGIN PRIVATE "+b"KEY-----\nabc\n-----END PRIVATE "+b"KEY-----\n"
+  def read(job):
+   seen=[];parser=fixtures.host.CommandOutput(["value-of-a-secret"],seen.append,fixtures.host.readable_check(job));parser.feed(text,final=True);return"".join(seen)
+  shown=read({"operation":"check","check_task":"crate"})
+  self.assertEqual(shown,read({"operation":"check","check_task":"check_group"}))  # checks run together
+  self.assertTrue(shown.startswith("src/a.rs:7:3: error[E0061]: missing argument: cookie\n  --> src/a.rs:7:3\n"),shown)
+  for hidden in("hunter22","value-of-a-secret","abc"):self.assertNotIn(hidden,shown)
+  for job in({"operation":"build_deploy"},{"operation":"check","check_task":"ui_test"}):self.assertIn("[redacted credential line]",read(job))
  def test_active_name_inspection_does_not_consume_sensitive_continuation(self):
   import threading
   runner=types.SimpleNamespace(secrets=[],job_context=threading.local())

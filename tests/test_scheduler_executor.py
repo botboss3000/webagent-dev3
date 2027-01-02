@@ -1022,6 +1022,18 @@ class FailedTestReportTests(unittest.TestCase):
             (root/"Cargo.toml").write_text('[workspace]\nexclude=["crates/a"]\n')
             with self.assertRaisesRegex(ValueError,"crates/a is outside the workspace; use check=check and check=test"):
                 module.crate_packages(root,["crates/a/src/lib.rs"])
+    def test_a_crate_check_gives_the_engine_a_mode(self):
+        """#1004: a change in storage-host compiled the engine without a mode, which always fails."""
+        import pathlib,tempfile
+        with tempfile.TemporaryDirectory()as folder:
+            root=pathlib.Path(folder)/"v3"
+            for name,needs in(("store",'mid={path="../mid"}'),("mid",'e={package="webagent-engine",path="../e",default-features=false}'),("lone",""),("webagent-engine","")):
+                (root/"crates"/name/"src").mkdir(parents=True);(root/"crates"/name/"Cargo.toml").write_text('[package]\nname="%s"\n[dependencies]\n%s\n'%(name,needs))
+            seen=[]
+            worker=types.SimpleNamespace(lint_dependencies=lambda*a:"",lint_compile=lambda job,app,out,argv,*a:seen.append([argv[n+1]for n,part in enumerate(argv)if part=="-p"]))
+            for changed in("store","lone","webagent-engine"):
+                module.Executor.lint(worker,{"lint_paths":["crates/"+changed+"/src/lib.rs"]},root,pathlib.Path(folder),"crate",60)
+            self.assertEqual([["store","webagent-engine"],["lone"],["webagent-engine"]],seen)
     def test_non_test_error_is_unchanged(self):
         error="Registered retained host test binary unavailable"
         self.assertEqual(module.test_failure_reason({},error),error)

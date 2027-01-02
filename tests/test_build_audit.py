@@ -993,14 +993,16 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(second["feedback"]["occurrences"], 2)
         self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "web/chat", "")
         self.store.record_audit_feedback(self.aid, "guide", "model limitation", "docs", "")
-        self.assertEqual(len(self.store.feedback()), 3)
+        # A fault no request covers counts too (#898: it dropped itself and every later finding of the verdict).
+        self.store.record_audit_feedback(self.aid, audit.OTHER_FAULT, "model limitation", "web/chat", "")
+        self.assertEqual(len(self.store.feedback()), 4)
         self.assertEqual(len(self.store.feedback_occurrences(first["feedback"]["id"])), 2)
 
     def test_feedback_validates_cause_criterion_and_area(self):
         with self.assertRaisesRegex(audit.AuditError, "feedback cause must be one of"):
             self.store.record_audit_feedback(self.aid, "guide", "bad luck", "docs")
         with self.assertRaisesRegex(audit.AuditError, "frozen intent record"):
-            self.store.record_audit_feedback(self.aid, "other", "missing guidance", "docs")
+            self.store.record_audit_feedback(self.aid, "no-such-criterion", "missing guidance", "docs")
         with self.assertRaisesRegex(audit.AuditError, "feedback area"):
             self.store.record_audit_feedback(self.aid, "guide", "missing guidance", "  ")
         with self.assertRaisesRegex(audit.AuditError, "unknown audit feedback"):
@@ -1105,7 +1107,7 @@ class ShadowControlTests(unittest.TestCase):
         self.assertFalse(by_control["path_rules"]["triggered"])
         self.assertTrue(by_control["path_rules"]["agreed"])
 
-    def test_coverage_and_diff_size_limits_flag_low_or_missing_values(self):
+    def test_coverage_and_diff_size_limits_flag_low_values_and_a_missing_reading_is_left_out(self):
         low = self.store.record_shadow(
             self.aid,
             {"paths": ["docs/a.md"], "diff_text": "", "diff_lines": 401, "coverage": 0.2},
@@ -1119,12 +1121,8 @@ class ShadowControlTests(unittest.TestCase):
         self.assertTrue(by_control["coverage_gate"]["agreed"])
         self.assertTrue(by_control["diff_size_limit"]["agreed"])
         missing = self.store.record_shadow(self.aid, {"paths": ["docs/a.md"]}, "pass")
-        by_control = {item["control"]: item for item in missing["controls"]}
-        self.assertTrue(by_control["coverage_gate"]["triggered"])
-        self.assertEqual(by_control["coverage_gate"]["detail"], "no coverage reported")
-        self.assertTrue(by_control["diff_size_limit"]["triggered"])
-        self.assertEqual(by_control["diff_size_limit"]["detail"], "no diff size reported")
-        self.assertFalse(by_control["coverage_gate"]["agreed"])
+        # Recorded without a reading, they only told that nobody had passed one (#899).
+        self.assertEqual(["path_rules"], [item["control"] for item in missing["controls"]])
 
     def test_shadow_records_do_not_change_the_audit_state_or_gate(self):
         self.store.snapshot_intent(self.aid, [{"role": "user", "text": "Write the guide"}],

@@ -499,12 +499,13 @@ class ReleaseGateTests(unittest.TestCase):
         """#725: the merged code of another open install ran against this task's older copy of that task's tests."""
         use = 'load("build-service/host.py")\n'
         base = {"v3/tests/test_old.py": use, "v3/tests/test_both.py": use + self.LINES, "v3/tests/test_mine.py": use, "v3/tests/test_dropped.py": use}
-        holder = {"v3/tests/test_a.py": use + "# holder\n", "v3/tests/test_new.py": use + "# added\n", "v3/tests/test_old.py": None,
+        holder = {"v3/build-service/README.md": "the holder's words\n", "v3/tests/test_a.py": use + "# holder\n", "v3/tests/test_new.py": use + "# added\n", "v3/tests/test_old.py": None,
                   "v3/tests/test_both.py": use + self.LINES.replace("five", "FIVE"), "v3/tests/test_mine.py": use + "# holder\n", "v3/tests/test_dropped.py": use + "# holder\n"}
         mine = {"v3/build-service/host.py": "mine\n", "v3/tests/test_both.py": use + self.LINES.replace("one", "ONE"), "v3/tests/test_mine.py": use + "# mine\n", "v3/tests/test_dropped.py": None}
         result, [(names, files)] = self.front(mine, base=base, holders=[holder], code={"host.py": "mine and holder\n"})
         self.assertEqual(names, ["test_a", "test_both", "test_mine", "test_new"])
         self.assertEqual(files["v3/tests/test_a.py"], use + "# holder\n")
+        self.assertEqual(files["v3/build-service/README.md"], "the holder's words\n")  # a test of its own may read its docs
         self.assertEqual(files["v3/tests/test_both.py"], use + self.LINES.replace("one", "ONE").replace("five", "FIVE"))
         self.assertEqual(files["v3/tests/test_mine.py"], use + "# mine\n")
         self.assertTrue(result["passed"])
@@ -784,6 +785,33 @@ class ReleaseGateTests(unittest.TestCase):
                                  cwd=temp, capture_output=True, text=True, timeout=30)
             self.assertLess(time.monotonic() - started, 20)
             self.assertEqual(host.hung_test(run.stdout + run.stderr), "test_hang.H.test_hang")
+
+    def test_several_files_run_side_by_side_and_read_like_one_run(self):
+        """#491: a process per file; the counts, failures, skips and a hung test are found as in a single run."""
+        with tempfile.TemporaryDirectory() as temp:
+            case = "import sys, time, unittest\nclass C(unittest.TestCase):\n"
+            bodies = {"test_pass": " def test_a(self):time.sleep(0.5)\n", "test_slow": " def test_a(self):time.sleep(0.5)\n",
+                      "test_fail": " def test_a(self):self.fail('broken here')\n def test_b(self):pass\n",
+                      "test_skip": " @unittest.skip('no pack')\n def test_a(self):pass\n", "test_hang": " def test_a(self):time.sleep(60)\n"}
+            for name, body in bodies.items(): Path(temp, name + ".py").write_text(case + body)
+            def run(*names):
+                done = subprocess.run([sys.executable, "-B", "-c", host.PYTHON_TEST_WATCHDOG, "2", *names], cwd=temp, capture_output=True, text=True, timeout=30)
+                return done.returncode, done.stdout + done.stderr
+            code, text = run("test_pass", "test_slow", "test_skip")
+            self.assertEqual((code, host.skipped_test_ids(text)), (0, ["test_skip.C.test_a"]), text)
+            self.assertRegex(text, r"(?m)^Ran 3 tests in")
+            code, text = run("test_pass", "test_fail.C.test_a", "test_fail.C.test_b", "test_skip", "test_missing")
+            self.assertEqual((code, host.skipped_test_ids(text)), (1, ["test_skip.C.test_a"]), text)
+            self.assertEqual(host.unittest_failures(text), ["test_fail.C.test_a", "test_missing (import failed)"])
+            self.assertIn("broken here", host.unittest_failure_blocks(text)["test_fail.C.test_a"])
+            self.assertRegex(text, r"(?m)^Ran 5 tests in[^\n]*\n\nFAILED \(failures=1, errors=1, skipped=1\)$")
+            code, text = run("test_hang", "test_pass", "test_fail")
+            self.assertEqual((code, host.hung_test(text), host.skipped_test_ids(text)), (1, "test_hang.C.test_a", None))
+            self.assertEqual(host.unittest_failures(text), ["test_fail.C.test_a"])
+            # A file that dies without a word never passes unseen beside failures the published source shares.
+            Path(temp, "test_dies.py").write_text("import os, unittest\nclass C(unittest.TestCase):\n def test_a(self):os._exit(3)\n")
+            code, text = run("test_dies", "test_fail")
+            self.assertEqual((code, host.unittest_failures(text)), (1, ["test_dies (import failed)", "test_fail.C.test_a"]), text)
 
     def test_text_without_a_line_end_hides_neither_the_hung_test_nor_a_traceback(self):
         with tempfile.TemporaryDirectory() as temp:

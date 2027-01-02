@@ -232,9 +232,11 @@ class InstallTests(unittest.TestCase):
                 shutil.rmtree(folder)
         finally:
             os.close(fd)
-        # A manifest of the wrong shape counts as a failed copy; it never ends the service.
-        (archives / good.name / "manifest.json").write_text('{"rollback-images.tar":3}')
-        self.assertEqual({"copied": 0, "failed": 1}, installer.archive_rollbacks())
+        # A damaged manifest is no manifest: both files are copied again, once (#669).
+        for damaged in ('{"rollback-images.tar":3}', "[]", "{cut off", "\xff"):
+            (archives / good.name / "manifest.json").write_text(damaged, encoding="latin-1")
+            self.assertEqual({"copied": 2, "failed": 0}, installer.archive_rollbacks(), damaged)
+            self.assertEqual({"copied": 0, "failed": 0}, installer.archive_rollbacks(), damaged)
 
     def test_archive_copy_holds_its_pace_flushes_each_piece_and_a_cut_off_one_never_counts(self):
         """#582: 2 GB with one flush at the end held the apps' database commits longer than they wait."""

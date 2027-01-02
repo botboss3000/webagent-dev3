@@ -28,6 +28,8 @@ class LeftoverTests(unittest.TestCase):
         self.broker = host.Broker(self.state,self.runner)
         self.assertEqual(self.notices()["notices"][0]["id"],first["id"])
         self.assertEqual(self.runner.calls,[])
+        # Classifying the task at start-up is the broker's own bookkeeping (#457: it reset the last activity).
+        self.assertEqual(self.broker._work_content(self.item),self.broker._work_content(dict(self.item,scheduler_classified=True)))
     def test_foreign_owner_and_expired_lease(self):
         notice_id = self.notices()["notices"][0]["id"]
         other = dict(self.trusted,user_id="other-user")

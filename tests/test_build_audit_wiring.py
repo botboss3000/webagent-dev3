@@ -646,7 +646,7 @@ class HostAuditRequestTests(unittest.TestCase):
         self.broker._audit_pass_asked[launch["id"]] -= host.AUDIT_CONFIRM_SECONDS
         answered = self.call(verdict)
         self.assertEqual(answered["audit"]["state"], "prebuild_passed")
-        self.assertEqual(len(answered["audit"]["shadow_controls"]), 4)
+        self.assertEqual(len(answered["audit"]["shadow_controls"]), 1)
         self.assertEqual(self.store.launch_view(launch["id"])["status"], "finished")
         with self.assertRaisesRegex(ValueError, "verdict takes"):
             self.call({"action": "verdict", "session_id": "sess-pre", "verdict": "pass",
@@ -1074,6 +1074,13 @@ class DeployHoldTests(unittest.TestCase):
         view = host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "auditor-sess"}, {}, "w")
         self.assertEqual(view["task_id"], "task-a")
         self.assertEqual([job["job_id"] for job in view["jobs"]], ["j1"])
+        # A failed job's reason can hold its whole log (#472): only its two ends reach the auditor.
+        reason = fake.jobs["j1"].get("reason")
+        fake.jobs["j1"]["reason"] = "START" + "x" * 60000 + "END"
+        cut = host.Broker.audit_request(fake, {}, {"action": "task_view", "session_id": "auditor-sess"}, {}, "w")["jobs"][0]["reason"]
+        self.assertTrue(cut.startswith("START") and cut.endswith("END") and "characters left out" in cut)
+        self.assertLess(len(cut), 1300)
+        fake.jobs["j1"]["reason"] = reason
         self.assertNotIn("log", view["jobs"][0])
         # #472: without path the changed files with line counts, no diff text; with path that file's diff.
         self.assertEqual((view["files"], "diff" in view), ([{"path": "src/a.rs", "added": 1, "removed": 0}], False))
@@ -2568,6 +2575,8 @@ class OperatorAuditTests(HostAuditRequestTests):
         # The post-build stage is retired: missing evidence is never a reason to act (no exit 4).
         self.assertIsNone(buildctl.audit_exit({"audit": "a", "state": "deployed", "missing_evidence": ["guide"]}))
         self.assertEqual(buildctl.audit_exit({"audit": "a", "state": "complete"}), 0)
+        # #721: no audit opened yet while the release runs is undecided, not complete.
+        self.assertEqual([buildctl.audit_exit({"audit": None, "audit_expected": due}) for due in (True, False)], [None, 0])
         self.assertEqual(buildctl.audit_exit({"audit": "a", "state": "revising", "launches": [{"status": "finished"}]}), 1)
         self.assertIsNone(buildctl.audit_exit({"audit": "a", "state": "revising", "launches": [{"status": "launched"}]}))
 
