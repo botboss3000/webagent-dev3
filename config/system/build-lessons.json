@@ -1978,6 +1978,26 @@
       "approved_by": "Website pass: rules",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "header-info-on-websites",
+      "hint": "New agent or session info in a chat header control? A website chat gets it only from the public descriptor (src/api/embed.rs), not the agent list: add it there only while the header shows it, and test the widget as a visitor.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/chat/controls/agent-*/**",
+        "config/web/chat/chat-header.json"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:70c35c93-ba97-4249-a81f-06300ee8956c (sent back by the audit, task pr20-chat-designer)"
+      ],
+      "state": "active",
+      "approved_by": "Chat Designer redesign",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
