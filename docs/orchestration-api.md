@@ -53,7 +53,7 @@ needed to use the browser-session routes.
 | `GET /api/v3/sessions/{session_id}/messaging-routes` | Allowed native cross-session messaging routes | Session owner with agent access |
 | `GET /api/v3/admin/builds` | Recent build dashboard and container status | Administrator |
 | `GET /api/v3/admin/builds/{job_id}/result` | One durable build job, including bounded log and structured Rust test result | Administrator |
-| `POST /api/v3/admin/builds/{job_id}/extend-park` | Add 5 minutes to a parked release's deadline, up to 60 minutes after parking (see `docs/build-audit.md` "Parked releases") | Administrator; CSRF |
+| `POST /api/v3/admin/builds/{job_id}/extend-park` | Add 5 minutes to a parked release's deadline, up to 60 minutes after parking (see `docs/build-audit/parked-releases.md`) | Administrator; CSRF |
 | `POST /api/v3/admin/builds/{job_id}/audit-now` | Start an audit of a finished release, also while the auditors are off (see `docs/build-audit/late-audit.md` "Audit now") | Administrator; CSRF |
 | `GET /api/v3/admin/builds/{job_id}/audits` | One build's audit switches and every audit of its release, with each auditor's last message and each fault's issue (see `docs/build-audit/per-build.md`) | Administrator |
 | `POST /api/v3/admin/builds/{job_id}/audit-switch` | Body `{"stage": "pre" or "post", "on": true or false}`: turn the audit before or after this build's release on or off, for this build only; 409 with the broker's reason when it is too late | Administrator; CSRF |
