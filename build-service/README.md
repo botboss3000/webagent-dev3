@@ -552,7 +552,8 @@ changes one value of a group such as `release_priority` or `sidekick`; `KEY=defa
 `lifecycle.py settings` checks the whole file as root, keeps the file before the change in `history/` (the newest 50, `settings-*.json`), writes it in one
 step, and the broker takes it over at once. A hand edit of the file is taken over within about a minute, or at once with
 `buildctl settings --apply`. While the broker is drained for an install or a revert, `--set` and a memory policy change are refused:
-one that fails puts the file back as it was before. A hand edit made while an install works is carried into the file it writes, but is lost when that install fails (#1066). The groups are named in `config.py`:
+one that fails puts the file back as it was before. A hand edit of a `scheduler` setting made while an install works is carried into the file it writes, but is lost when that
+install fails (#1066). Other values of the file changed by hand in that time are overwritten: change them when no install works. The groups are named in `config.py`:
 
 - **live** (`ADOPT_KEYS`, `RESOURCE_KEYS` and the values of `sidekick` other than its machine and key): used at the next
   decision or the next step; a step that runs keeps what it started with. CPU and memory policy needs the root
