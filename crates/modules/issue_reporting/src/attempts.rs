@@ -644,9 +644,11 @@ impl Issues {
                         let worker = event["worker"].as_str().unwrap_or("broker task");
                         // A repeated begin (new numbers, a reopened task) names entries it holds.
                         let held: Vec<i64> = sqlx::query_scalar(
-                            "SELECT entry_id FROM work_attempts WHERE state='active' AND broker_task=?",
+                            "SELECT entry_id FROM work_attempts
+                             WHERE state='active' AND broker_task=? AND lease_expires_at>=?",
                         )
                         .bind(task)
+                        .bind(unix_now())
                         .fetch_all(&self.pool)
                         .await?;
                         let wanted: Vec<i64> = entries
@@ -1035,6 +1037,17 @@ mod tests {
         let got = issues.get(entry).await.unwrap().unwrap();
         expire(&issues, got["attempts"][0]["attempt"].as_i64().unwrap()).await;
         assert_eq!(status(&issues, entry).await, "needs_review");
+        issues.broker_events(&begin("t1", &[entry])).await.unwrap();
+        assert_eq!(status(&issues, entry).await, "in_progress");
+        // Expired but not swept yet: the begin claims it again as well.
+        let got = issues.get(entry).await.unwrap().unwrap();
+        let live = got["attempts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|attempt| attempt["state"] == "active")
+            .unwrap();
+        expire(&issues, live["attempt"].as_i64().unwrap()).await;
         issues.broker_events(&begin("t1", &[entry])).await.unwrap();
         assert_eq!(status(&issues, entry).await, "in_progress");
         // A fixed entry is named with its status.

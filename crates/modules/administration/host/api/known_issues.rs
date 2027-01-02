@@ -86,6 +86,27 @@ pub(super) struct AttemptsReport {
     read: Option<Instant>,
     acked: Vec<Value>,
     unclaimed: Vec<Value>,
+    /// The last number given to an unclaimed note, counting down from 0.
+    last_note: i64,
+}
+
+/// At most this many unposted notes wait for the next exchange (the broker takes 500 in one).
+const NOTES_KEPT: usize = 200;
+
+impl AttemptsReport {
+    /// Keep the sent notes the broker did not name in `noted` and add `new` ones, each numbered
+    /// below zero so it never meets a real attempt.
+    fn keep_unposted(&mut self, noted: &[i64], new: Vec<Value>) {
+        self.unclaimed
+            .retain(|note| !note["attempt"].as_i64().is_some_and(|n| noted.contains(&n)));
+        for mut note in new {
+            self.last_note -= 1;
+            note["attempt"] = json!(self.last_note);
+            self.unclaimed.push(note);
+        }
+        let extra = self.unclaimed.len().saturating_sub(NOTES_KEPT);
+        self.unclaimed.drain(..extra);
+    }
 }
 
 /// Once a minute: sweeps lapsed work attempts, then tells the broker which tasks hold attempts,
@@ -108,7 +129,9 @@ pub(super) async fn exchange_attempts(
     tracker.sweep_if_due().await?;
     let request = tracker.broker_request().await?;
     let mut notes = request["notes"].as_array().cloned().unwrap_or_default();
-    notes.append(&mut report.unclaimed);
+    // Taken out while the request runs: if it fails, the events come back and their notes with them.
+    let sent = std::mem::take(&mut report.unclaimed);
+    notes.extend(sent.iter().cloned());
     let answer = webagent_administration_host::dashboard::audit(
         &Host(app),
         json!({"action": "issue_attempts", "tasks": request["tasks"], "notes": notes,
@@ -125,7 +148,10 @@ pub(super) async fn exchange_attempts(
         .collect();
     tracker.broker_report(&answer, &noted).await?;
     let events = answer["events"].as_array().cloned().unwrap_or_default();
-    (report.acked, report.unclaimed) = tracker.broker_events(&events).await?;
+    report.unclaimed = sent;
+    let (acked, unclaimed) = tracker.broker_events(&events).await?;
+    report.acked = acked;
+    report.keep_unposted(&noted, unclaimed);
     Ok(())
 }
 
@@ -138,10 +164,30 @@ async fn ask(app: &App, request: Value) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{close_fixed, DocsReport, READ_EVERY};
+    use super::{close_fixed, AttemptsReport, DocsReport, NOTES_KEPT, READ_EVERY};
     use serde_json::json;
     use std::time::Instant;
     use webagent_issue_reporting::Issues;
+
+    #[test]
+    fn a_note_the_board_did_not_take_goes_out_again() {
+        let mut report = AttemptsReport::default();
+        report.keep_unposted(&[], vec![json!({"text": "a"}), json!({"text": "b"})]);
+        assert_eq!(report.unclaimed[0]["attempt"], -1);
+        assert_eq!(report.unclaimed[1]["attempt"], -2);
+        // Only "a" was posted: "b" stays under its number and a new note gets the next one.
+        report.keep_unposted(&[-1, 7], vec![json!({"text": "c"})]);
+        assert_eq!(
+            report.unclaimed,
+            vec![
+                json!({"text": "b", "attempt": -2}),
+                json!({"text": "c", "attempt": -3})
+            ]
+        );
+        report.keep_unposted(&[], vec![json!({"text": "d"}); NOTES_KEPT]);
+        assert_eq!(report.unclaimed.len(), NOTES_KEPT);
+        assert_eq!(report.unclaimed[0]["text"], "d");
+    }
 
     #[test]
     fn the_list_is_read_once_a_minute() {
