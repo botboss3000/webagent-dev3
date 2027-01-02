@@ -264,6 +264,38 @@ class DraftRemergeTests(unittest.TestCase):
         self.assertEqual(self.doc(open_draft),"a\nOPEN\nc\nd\ne\n")
         conflicts=[t for t in self.notes(open_draft)if"same lines"in t]
         self.assertEqual(len(conflicts),1);self.assertIn("docs/r.md lines 2-2",conflicts[0]);self.assertIn("conflict-released",conflicts[0])
+    def test_a_rebase_during_a_remerge_never_shares_its_folders(self):
+        """#719: both built the new draft in .remerge, so the rebase failed with Errno 39 (Directory not empty)."""
+        draft=self.begin("share-open");released=self.begin("share-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        item=self.stored(draft);stage=self.broker._stage_draft_base;seen={}
+        def staging(*args,**kwargs):
+            built=stage(*args,**kwargs)
+            if "reply" not in seen:
+                seen["reply"]=None
+                with self.broker.lock:seen["reply"]=self.broker.rebase_draft(item)
+                seen["kept"]=built.exists()
+            return built
+        with patch.object(self.broker,"_stage_draft_base",side_effect=staging):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual("rebased",seen["reply"]["status"])
+        self.assertTrue(seen["kept"])                                    # the rebase left the re-merge's folder alone
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\nE\n")
+        tree=Path(draft["workspace_path"]).parent
+        self.assertEqual([],[p.name for p in tree.parent.glob(tree.name+".*")])
+    def test_a_remerge_removes_the_old_draft_under_a_name_no_rebase_uses(self):
+        draft=self.begin("spare-open");released=self.begin("spare-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        host=fixtures.host;tree=Path(draft["workspace_path"]).parent;remove=host.shutil.rmtree;unlocked=[]
+        def removing(path,*args,**kwargs):
+            if str(path).startswith(str(tree)) and not self.broker.lock._lock._is_owned():unlocked.append(Path(path).name)
+            return remove(path,*args,**kwargs)
+        with patch.object(host.shutil,"rmtree",side_effect=removing):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\nE\n")
+        self.assertEqual(1,len(unlocked));self.assertIn(".ahead-",unlocked[0])
     def racing_remerge(self,released,during):
         """Release released, then re-merge with `during` run after the unlocked merge and before the locked swap."""
         job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
@@ -611,13 +643,9 @@ class PendingRecordTests(unittest.TestCase):
         draft=self.moved("leftover-remerged");self.rebase(draft,"leftover-remerged-1")
         tree=Path(self.stored(draft)["workspace_path"]).parent;previous=tree.parent/(tree.name+".premerge")
         other=self.begin("leftover-remerged-more");self.write(other,"docs/r.md","a\nb\nc\nd\nE\n")
-        self.write(other,"README.md","remerge release\n");real=fixtures.host.shutil.rmtree
-        def rmtree(path,*a,**k):  # the re-merge's own cleanup of the old tree fails quietly
-            if str(path).endswith(".premerge")and k.get("ignore_errors"):return None
-            return real(path,*a,**k)
-        with patch.object(fixtures.host.shutil,"rmtree",rmtree):self.land(other,"docs/r.md")
+        self.write(other,"README.md","remerge release\n");self.land(other,"docs/r.md")
+        previous.mkdir()  # what the finished rebase's own cleanup could not remove
         self.assertNotEqual(self.stored(draft)["rebased"]["rebased_onto"],self.stored(draft)["base_inputs_sha256"])
-        self.assertTrue(previous.exists())
         third=self.begin("leftover-remerged-third");self.write(third,"docs/third.md","z\n")
         self.write(third,"README.md","third release\n");self.land(third,"docs/third.md")  # the draft now needs a rebase
         self.assertEqual(self.rebase(draft,"leftover-remerged-2")["status"],"rebased")

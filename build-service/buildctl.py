@@ -1195,7 +1195,7 @@ def main():
     host = commands.add_parser("host", help="ask the root host helper for an action (approved in the app) or read a request")
     host.add_argument("op", choices=("request", "status", "wait", "withdraw"))
     host.add_argument("value", help="the action name for request, the request id for status, wait and withdraw")
-    host.add_argument("--task", help="withdraw: the task whose own install, approved but not started, is dropped")
+    host.add_argument("--task", help="withdraw: the task whose own install is dropped, until it stops other work")
     host.add_argument("--session", help="request: the asking session's id, kept on the request; withdraw: the same id")
     host.add_argument("--timeout", type=int, default=1800, help="wait: seconds before giving up (exit 2)")
     host.add_argument("--args", default="{}", help="request: the action's arguments as a JSON object")

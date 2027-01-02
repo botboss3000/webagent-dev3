@@ -966,8 +966,9 @@ transient unit like the update and puts the newer helper back when the restored 
 answer within 30 s.
 
 `buildctl host request broker_install --session ID` records the asking session, and
-`buildctl host withdraw REQUEST_ID --task TASK --session ID` ends that session's own install while
-it is approved and has not started (docs/host-administrator.md section 3).
+`buildctl host withdraw REQUEST_ID --task TASK --session ID` ends that session's own install until
+it drains: one that waits for its gap ends within seconds and frees its hold on new checks and releases (#714;
+docs/host-administrator/host-helper-actions.md).
 
 ## Local models relay
 
@@ -1049,6 +1050,10 @@ installer never copies (`HAND_INSTALLED`: `local_models_relay.py`, `sidekick_boo
 in a subfolder of build-service/ is never asked to be installed and keeps the full build. A new module the running
 broker does not carry yet is still refused until it is installed; the refusal says to list it in install.py
 `INSTALLED_MODULES`, or in host.py `HAND_INSTALLED` and the tests' `NOT_INSTALLED`, if it is new.
+Deleting an installed module works the same way (#727): delete the file and take it off `INSTALLED_MODULES` in install.py.
+The running broker's installer does the copying from its own, older list; it leaves out a file that is missing when the
+source's list no longer names it, and refuses a missing file that is still listed. Finish then counts the deleted file as
+installed and broker-only (`removed_module`). It works from the first install made by an installer with this rule.
 
 Preflight also reports `checkout_drift` (digest, total, paths) when the checkout
 differs from the deployed release on its own; that digest is the
@@ -5048,7 +5053,8 @@ goes on by itself when it is free. The lock goes to whoever came first (`UIPubli
 that is ready to publish counts as 150 s earlier than it came, so it passes page releases that came shortly before it and never one that waited longer; the wait ends early only with a cancel, a revoke, its lease or a broker stop. The
 Builds page names the release it waits for, and past 15 minutes (`STALL_SECONDS`) the monitor and the
 Steward's `stage_stalled` report it with that holder. The snapshots, merges and the merged tree
-(`_stage_draft_base`, built beside the draft) all run outside the broker lock; each draft is then
+(`_stage_draft_base`, built beside the draft in a `.ahead-*` folder of its own, so a rebase sent meanwhile never
+meets it, #719) all run outside the broker lock; each draft is then
 re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no order, no
 install under way, no queued or running release, still the bytes merged; then two renames). A finish, which snapshots and seals
 under that lock, so either seals the swapped tree or makes the swap skip, and a sealed draft never
@@ -5278,8 +5284,9 @@ exited on old install notices while their releases ran). A check with `then_rele
 
 ## Re-merge folders of ended tasks (#414)
 
-Live re-merges work in `coordination/trees/<key>.remerge` and `.premerge`, and an interrupted one can leave them
-behind (36 MB each). `artifact_prune.py --merge-folders` also removes those of ended tasks (abandoned, or closed with
+A rebase builds in `coordination/trees/<key>.remerge` and holds the old draft in `.premerge` during the swap; an interrupted
+one can leave them behind (36 MB each). A re-merge after a release uses `<key>.ahead-*` folders, which the broker removes
+when it starts. `artifact_prune.py --merge-folders` also removes those of ended tasks (abandoned, or closed with
 a finished release) past the same grace age. It removes a folder only when every file is generated `__pycache__`
 output (`.pyc`/`.pyo` in `__pycache__`) or a blob that the checkout's Git object store already holds (known to Git, not necessarily reachable from a commit). Special files (FIFOs, devices) keep the folder and are never opened in a blocking way. A folder with any other file, a link or an unreadable file is
 kept, and listed with the reason (`kept_merge_folders`). Without `--apply` it only prints `would remove` lines.

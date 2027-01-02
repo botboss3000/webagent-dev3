@@ -61,6 +61,16 @@ RESERVE = 512 * 1024 * 1024
 # it and checks every build-service file is either here or named in NOT_INSTALLED, so a new module cannot be left out
 # (12-21: retention.py was missing here and the broker it was installed into could not start).
 INSTALLED_MODULES=("config.py","workspace.py","workspace_support.py","workspace_executor.py","executor_worker.py","lifecycle.py","reconfigure.py","deploy.py","buildctl.py","ownership.py","scheduler.py","retention.py","audit.py","lessons.py","apt_prefetch.py","packaging_cache.py","image_reuse.py","ui_policy.py","ui_publication.py","ui-test.Dockerfile","compiler.Dockerfile","resources.py","resource_control.py","docker_retention.py","docker_guard_dispatch.py","executor.py","engine_components.py","monitoring_component.py","source_status.py","boot_host.py","board_host.py","artifact_prune.py","supply_chain_scan.py","operator_shell.py","host_helper.py","host_files.py","sidekick.py","production.py","docs_index.py","live_preview.py","scheduler-defaults.json")
+
+
+def listed_modules(text):
+    """The INSTALLED_MODULES that an install.py's own text lists, read without running it."""
+    for node in ast.parse(text).body:
+        if isinstance(node,ast.Assign) and any(isinstance(t,ast.Name) and t.id=="INSTALLED_MODULES" for t in node.targets):
+            return ast.literal_eval(node.value)
+    raise ValueError("The source's install.py has no INSTALLED_MODULES list")
+
+
 class Privileges:
     def uid(self): return os.geteuid()
     def owner(self, info): return info.st_uid
@@ -222,7 +232,10 @@ def install(tree=None, merged=None, staged=None):
         publish(service, "performance.py", performance, 0o644)
         extra={}
         for name in INSTALLED_MODULES:
-            body=read_regular(source,name,MAX_MODULE_FILE,owner=owner)
+            try:body=read_regular(source,name,MAX_MODULE_FILE,owner=owner)
+            except FileNotFoundError:
+                if name in listed_modules(bootstrap):raise
+                continue  # the source deleted it and took it off its own list (#727)
             if name.endswith(".py"):compile(body,name,"exec")
             elif name.endswith(".json"):json.loads(body)
             elif name in {"ui-test.Dockerfile","compiler.Dockerfile"}:body.decode("utf-8","strict")

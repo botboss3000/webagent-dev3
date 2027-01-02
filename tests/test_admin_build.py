@@ -759,7 +759,9 @@ class BuildTests(unittest.TestCase):
                 Path(installed, name).write_text(text)
             task = self.call("v3_build_work", {"action":"begin", "task_id":task_id, "summary":task_id, "mode":"isolated"})
             for name, text in task_files.items():
-                Path(task["workspace_path"], name).write_text(text)
+                path = Path(task["workspace_path"], name)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.unlink() if text is None else path.write_text(text)
             digest = self.call("v3_build_work", {"action":"status", "task_id":task_id})["own"][0]["workspace_inputs_sha256"]
             plan = self.call("v3_build_work", {"action":"preflight", "task_id":task_id}, trusted=admin)["release_plan"]
             try:
@@ -786,6 +788,24 @@ class BuildTests(unittest.TestCase):
                 self.assertIn("Broker code is not installed", refused)
                 self.assertIn("build-service/%s differs" % name, refused)
                 self.assertEqual(refused, plan["refusal"])
+
+    def test_a_deleted_broker_module_releases_once_the_installed_broker_has_dropped_it(self):
+        """#727: after the install the module is missing from the broker and from the task alike, which read as "differs",
+        so finish asked for an install that had already happened. Before the install it is still refused, beside app
+        files too."""
+        base = {"v3/build-service/oldmod.py": "old = 1\n"}
+        gone = {"build-service/oldmod.py": None, "build-service/host.py": "h = 1\n"}
+        for label, files, lane in (("alone", gone, "host_service_deploy"),
+                                   ("beside", {**gone, "src/main.rs": "fn main() { let _removed = 1; }\n"}, "build_deploy")):
+            with self.subTest(label, installed="dropped"):
+                plan, job = self.installed_app_input("dropped-" + label, files, {"host.py": "h = 1\n"}, base=base)
+                self.assertEqual((plan["operation"], plan["refusal"], plan["broker_install_required"]), (lane, None, False))
+                self.assertIsInstance(job, dict)
+            with self.subTest(label, installed="still there"):
+                plan, refused = self.installed_app_input("kept-" + label, files, {"host.py": "h = 1\n", "oldmod.py": "old = 1\n"}, base=base)
+                self.assertIsInstance(refused, str)
+                self.assertIn("oldmod.py", refused)
+                self.assertTrue(plan["broker_install_required"])
 
     def test_an_installed_app_input_case_never_changes_the_next_cases_source(self):
         """12-27 incident 392: the first case's release ran in the background and could promote its files into the

@@ -15959,8 +15959,10 @@ class Broker:
                         if self._remerge_still_open(other, tree, fingerprint):
                             other["base_inputs_sha256"] = context_digest(live)[0]
                     continue
-                # Built beside the tree, unlocked; only the re-check and the two renames take the broker lock.
-                staged, previous = self._stage_draft_base(tree, merged, live, checkout), None
+                # Built beside the tree, unlocked; only the re-check and the renames take the broker lock. In a folder of its
+                # own: a rebase of this draft sent meanwhile uses .remerge under the lock and failed on it (Errno 39, #719).
+                spare = lambda: tree.parent / (tree.name + ".ahead-" + uuid.uuid4().hex)
+                staged, previous = self._stage_draft_base(tree, merged, live, checkout, spare()), None
                 # #451/#474: the merged draft's digest, computed here so the lock never reads the task tree. A wrong
                 # value only ends a moved check as stale (_restore_queued_check snapshots the draft at its turn).
                 merged_draft = self.scheduler_preserve_inspection(merged, tree)
@@ -15985,6 +15987,8 @@ class Broker:
                             other["broker_moves"] = (other.get("broker_moves") or [])[-19:] + [
                                 {"from": draft_digest, "to": merged_digest, "at": time.time(), "release_task": item["task_id"]}]
                             self._move_queued_checks(other, tree, item, new=merged_digest)
+                            # Removed after the lock, so under a name no rebase uses (a .premerge refuses the next one).
+                            previous = previous.rename(spare())
                         finally:
                             holds.append(time.monotonic() - held)
                 finally:
@@ -18586,16 +18590,17 @@ class Broker:
 
     def _release_plan(self,changed,current_changed,candidate,base_blob,trusted,mixed_check=True):
         """Select the release lane once for finish and preflight; reads only, no reservation."""
-        # Broker files that already match the installed broker need no app build: the
-        # task's other files pick the lane, so a broker+UI task publishes as ui_deploy.
-        host_part=[p for p in current_changed if self.in_host_scope(p)]
-        host_split=(bool(host_part)and any(not self.in_host_scope(p) for p in changed)
-                    and self.host_source_only(host_part,candidate,trusted))
-        all_changed=changed
-        if host_split:changed=[p for p in changed if not self.in_host_scope(p)]
         # Read each archive once: release.entries hashes all ~40 MB on every call, and this ran up to six times per
         # changed file under the broker lock (#563).
         files=release.entries(candidate,context_digest);base_files=release.entries(base_blob,context_digest)
+        in_scope=lambda path:self.in_host_scope(path)or self.removed_module(path,files)
+        # Broker files that already match the installed broker need no app build: the
+        # task's other files pick the lane, so a broker+UI task publishes as ui_deploy.
+        host_part=[p for p in current_changed if in_scope(p)]
+        host_split=(bool(host_part)and any(not in_scope(p) for p in changed)
+                    and self.host_source_only(host_part,candidate,trusted))
+        all_changed=changed
+        if host_split:changed=[p for p in changed if not in_scope(p)]
         packaged=lambda path:generic_package_path(path,candidate,files)or generic_package_path(path,base_blob,base_files)
         package_changed=[path for path in changed if not hot_source_path(path) and packaged(path)]
         docs_changed=any(path.startswith("v3/docs/")and path.endswith(".md")for path in changed)
@@ -18655,15 +18660,15 @@ class Broker:
         # deploy.py are BROKER_APP_INPUTS, never host-lane, so a refusal that ignored the installed bytes looped forever).
         # Only top-level files the installer copies can be installed: a hand-installed file (HAND_INSTALLED) or one in a
         # subfolder never reaches the running broker by broker_install, so asking for one would refuse forever (12-25).
-        unlaned=[p for p in broker_code if (not host_split or not self.in_host_scope(p))
+        unlaned=[p for p in broker_code if (not host_split or not in_scope(p))
                  and "/" not in p.removeprefix("v3/build-service/") and p.removeprefix("v3/build-service/") not in HAND_INSTALLED]
         installed_ok=bool(broker_code) and not unlaned;differs=None
-        if (not host_only and unlaned and (host_split or not all(self.in_host_scope(p) for p in current_changed))
+        if (not host_only and unlaned and (host_split or not all(in_scope(p) for p in current_changed))
                 and self.administrator(trusted)):
             try:differs=self._installed_differs([p.removeprefix("v3/build-service/") for p in unlaned],files)
             except PermissionError:differs=unlaned[0].removeprefix("v3/build-service/")
             installed_ok=differs is None
-        if not host_only and unlaned and not installed_ok and (host_split or not all(self.in_host_scope(p) for p in current_changed)):
+        if not host_only and unlaned and not installed_ok and (host_split or not all(in_scope(p) for p in current_changed)):
             # 12-18: a mixed release committed host.py without installing it, so the running broker never had it.
             refusal=("Broker code is not installed: this release would commit "+", ".join(p.removeprefix("v3/") for p in unlaned[:5])
                      +" while the old broker keeps running"+(" (the running broker's build-service/"+differs+" differs; if it is new, list it in install.py INSTALLED_MODULES, or in host.py HAND_INSTALLED and the tests' NOT_INSTALLED)" if differs else "")+". "
@@ -18674,7 +18679,7 @@ class Broker:
         # The lane is the release plan's own choice for the task's other files (docs and tests aside): warn only when that
         # part needs an app build. Before the broker part is installed this call's own lane counts the broker files too,
         # so plan the other files alone.
-        app_part=[p for p in current_changed if not self.in_host_scope(p) and not p.startswith("v3/tests/")
+        app_part=[p for p in current_changed if not in_scope(p) and not p.startswith("v3/tests/")
                   and not (p.startswith("v3/docs/") and p.endswith(".md"))]
         mixed=None
         if mixed_check and broker_code and app_part:
@@ -18682,7 +18687,7 @@ class Broker:
             if lane=="build_deploy":
                 mixed=("This task changes both the broker and the app: its broker install holds every other release and check until "
                        "the full app build is done. Release the broker part in its own task first.")
-        if not host_only and broker_paths and all(self.in_host_scope(p) for p in current_changed):
+        if not host_only and broker_paths and all(in_scope(p) for p in current_changed):
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
                      +self._install_mismatch(current_changed,candidate)
@@ -18741,13 +18746,24 @@ class Broker:
         installed=Path(CONFIG["service_dir"])/("bootstrap.py" if broker=="install.py" else broker)
         return installed.is_file() and not installed.is_symlink()
 
+    @staticmethod
+    def removed_module(path,files):
+        """A top-level broker module this change deletes stays broker-only once an install has removed it too: the
+        installed file in_host_scope looks for is gone by then (#727). files: release.entries of the candidate."""
+        name=path.removeprefix("v3/build-service/")
+        return (name!=path and "/" not in name and name.endswith(".py") and path not in files
+                and name not in BROKER_APP_INPUTS and name not in HAND_INSTALLED)
+
     def _install_mismatch(self,changed,blob):
         """Which changed broker file the running broker does not carry, so a re-merge after broker_install is named (#230)."""
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return ""
         for path in sorted(changed):
             name=path.removeprefix("v3/build-service/")
-            if name==path or "/" in name or not name.endswith(".py") or path not in files:continue
+            if name==path or "/" in name or not name.endswith(".py"):continue
+            if path not in files:
+                if (Path(CONFIG["service_dir"])/name).exists():return "The running broker still has "+name+", which this task deletes. "
+                continue
             try:installed=(Path(CONFIG["service_dir"])/("bootstrap.py"if name=="install.py"else name)).read_bytes()
             except OSError:return "The running broker has no "+name+". "
             if installed!=files[path][1]:
@@ -18766,9 +18782,11 @@ class Broker:
         broker_change=any(p.startswith("v3/build-service/") for p in changed)
         def in_scope(p):
             return self.in_host_scope(p,to_install) or (broker_change and p.startswith("v3/docs/") and p.endswith(".md"))
-        if not self.administrator(trusted) or not changed or not all(in_scope(p) for p in changed):return False
+        others=[p for p in changed if not in_scope(p)]
+        if not self.administrator(trusted) or not changed or not all(p.startswith("v3/build-service/") for p in others):return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False
+        if not all(self.removed_module(p,files) for p in others):return False
         if to_install:return True  # its broker files are not installed yet; finish compares their bytes
         # Every changed broker file (listed or admitted by in_host_scope's installed-file rule) must equal the installed bytes.
         selected=sorted({p.removeprefix("v3/build-service/") for p in changed if p.startswith("v3/build-service/")
@@ -18784,7 +18802,9 @@ class Broker:
             path=Path(CONFIG["service_dir"])/("bootstrap.py"if name=="install.py"else name)
             # A module never installed yet is not "already installed": take the full path.
             try:fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
-            except FileNotFoundError:return name
+            except FileNotFoundError:
+                if "v3/build-service/"+name not in files:continue  # deleted by this change and gone from the broker
+                return name
             try:
                 meta=os.fstat(fd)
                 if not stat.S_ISREG(meta.st_mode)or meta.st_uid!=0 or meta.st_mode&0o022 or meta.st_nlink!=1:raise PermissionError("Protected installed broker code required")

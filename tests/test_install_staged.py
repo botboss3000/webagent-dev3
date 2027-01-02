@@ -821,6 +821,22 @@ class InstallerStagedTests(unittest.TestCase):
                 self.assertEqual((self.install_root / "releases/new/host.py").read_bytes(), b"# approved host.py\n")
                 self.assertEqual(manifest["host_sha256"], hashlib.sha256(b"# approved host.py\n").hexdigest())
 
+    def test_a_module_the_tree_deleted_and_unlisted_is_left_out(self):
+        """#727: the running installer's own list still names it, so the install that drops it failed after the drain."""
+        gone = "docs_index.py"
+        (self.copy / gone).unlink()
+        kept = tuple(name for name in installer.INSTALLED_MODULES if name != gone)
+        (self.copy / "install.py").write_text("INSTALLED_MODULES=%r\n" % (kept,))
+        manifest = installer.install(TREE, staged=str(self.copy))
+        self.assertEqual(set(kept), set(manifest["modules"]))
+        self.assertFalse((self.install_root / "releases/new" / gone).exists())
+
+    def test_a_missing_module_the_tree_still_lists_refuses(self):
+        (self.copy / "docs_index.py").unlink()
+        (self.copy / "install.py").write_text("INSTALLED_MODULES=%r\n" % (installer.INSTALLED_MODULES,))
+        with self.assertRaises(FileNotFoundError):
+            installer.install(TREE, staged=str(self.copy))
+
     def test_a_file_not_owned_by_root_refuses(self):
         self.fake.owners[(self.copy / "release.py").stat().st_ino] = 1000
         with self.assertRaisesRegex(PermissionError, "file ownership changed"):

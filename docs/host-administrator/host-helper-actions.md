@@ -14,16 +14,17 @@ Agents call `host_admin` with `status` (runs at once), `request` (files a host a
 approval), `check` (reads one request) or `cancel` (stops an approved install that has not started). Every change runs only after a recorded decision or
 inside a live allow window (HOSTACT-1).
 
-A local operator session can withdraw its own `broker_install` that is approved and has not started (it waits behind
-another install, or its trial told it to wait): `buildctl host withdraw REQUEST_ID --task TASK --session SESSION`
+A local operator session can withdraw its own `broker_install` until it stops other work: `buildctl host withdraw REQUEST_ID --task TASK --session SESSION`
 (#407). `buildctl` then asks the broker to drop the release order recorded for that request and, when
 the task has no other approved or running install, the tree's place in the install queue; if the broker refuses it says so
 and exits 1, and the same command may be repeated. SESSION is the id given to `host request --session`; a request without one cannot be withdrawn this way. The
 helper takes this only from the operator account, for an install asked for over SSH with the same task and
-session, and refuses anything pending, started or finished, and helper updates. A start and a withdrawal exclude each
-other through `transition.lock`, so exactly one wins. All local sessions use one operator account: matching task and session
-prevents mistakes, it does not prove which session calls. An install that already runs, even one still waiting for a gap,
-cannot be withdrawn.
+session, and refuses anything pending, draining or finished, and helper updates. One that has not started (it waits behind
+another install, or its trial told it to wait) ends at once. One that runs but has drained nothing is marked
+(`withdrawn_by`) and ends at its next look: within seconds while it waits for a gap, which also lifts its hold on new
+checks and releases (#714), otherwise when its trial ends. A withdrawal excludes a start and the beginning of a drain
+through `transition.lock`, so exactly one wins. All local sessions use one operator account: matching task and session
+prevents mistakes, it does not prove which session calls.
 
 | Action | Root-equivalent | Undo | Notes |
 | --- | --- | --- | --- |
