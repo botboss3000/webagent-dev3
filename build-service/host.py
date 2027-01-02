@@ -25736,14 +25736,14 @@ class Broker:
                 return True
             def clears_only(j):
                 """A pass that is no release evidence because of what it ran, but clears an older failure of the same
-                check (#1023): a lint, single-package or broker test check, another compile profile, test parts alone."""
+                check (#1023, #1033): every kind but a test or page-test check and a default or live compile check, whose
+                pass counts only as evidence. covers() still asks for the same profile and at least the same parts."""
                 if (j.get("status") != "completed" or j.get("check_source") == "published" or j.get("probe")
                         or not check_counts(j, item, current, task_blob)):
                     return False
                 kind = j.get("check_task")
-                return (kind in ("crate", "fmt", "clippy", "python_test")
-                        or kind == "check" and j.get("feature_profile") not in (None, "default", "live")
-                        or kind == "combined" and not {"compile:default", "compile:live"} & set(j.get("check_parts") or ()))
+                return kind not in ("test", "ui_test") and not (
+                    kind == "check" and j.get("feature_profile") in (None, "default", "live"))
             def wider(passed, failed):
                 """A pass's selection covers the failure's: a full run (none) covers any; lists by superset;
                 anything else only when equal. Unknown shapes do not cover."""
@@ -25763,6 +25763,10 @@ class Broker:
                 if passed.get("check_task") != failed.get("check_task"):
                     return False
                 if (passed.get("feature_profile") or "default") != (failed.get("feature_profile") or "default"):
+                    return False
+                # An opt-in test group clears only the same group, run at least as often.
+                if (passed.get("test_group") != failed.get("test_group")
+                        or (passed.get("test_repeat") or 1) < (failed.get("test_repeat") or 1)):
                     return False
                 try:
                     if not set(passed.get("check_parts") or ()) >= set(failed.get("check_parts") or ()):

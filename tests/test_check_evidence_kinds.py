@@ -104,13 +104,18 @@ class EvidencePerKindTests(unittest.TestCase):
         self.assertEqual(["wd-red01"], self.broker.jobs[result["job_id"]]["evidence_choice"]["outweighed_failed"])
 
     def test_a_newer_pass_clears_a_failed_check_that_is_no_evidence_itself(self):
-        """#1023: a lint or single-package failure blocked the release although the same check passed afterwards."""
+        """#1023, #1033: a lint, single-package, ability or combined failure blocked the release although the same check passed afterwards."""
         red = {"status": "failed", "failure_kind": "contract", "failing_tests": []}
         cases = (("crate", {}), ("fmt", {}), ("clippy", {}), ("check", {"feature_profile": "core"}),
-                 ("combined", {"check_parts": ["test:shop"]}), ("python_test", {"python_test_selection": ["test_a"]}))
-        for kind, ran in cases:
-            failed, passed = (40, "r-" + kind[:6], kind, {**ran, **red}), (20, "p-" + kind[:6], kind, ran)
-            full = (30, "f-" + kind[:6], "test", self.GREEN)
+                 ("combined", {"check_parts": ["test:shop"]}), ("python_test", {"python_test_selection": ["test_a"]}),
+                 ("plugin", {}), ("dependencies", {}), ("test_group", {"test_group": "multi_loop", "test_repeat": 3}),
+                 # A compile part that passed, but not the core-features part the release runs too.
+                 ("combined", {"check_parts": ["compile:default"], "core_part_required": True, "check_parts_result": [
+                     {"part": "compile:default", "status": "passed", "tests_compiled": True}]}))
+        for number, (check, ran) in enumerate(cases):
+            kind, tag = f"{check}-{number}", f"{number}-{check[:4]}"
+            failed, passed = (40, "r-" + tag, check, {**ran, **red}), (20, "p-" + tag, check, ran)
+            full = (30, "f-" + tag, "test", self.GREEN)
             with self.subTest(kind=kind, case="cleared"):
                 choice = self.broker.jobs[self.finish("clear-" + kind, failed, full, passed)()["job_id"]]["evidence_choice"]
                 self.assertEqual((full[1], [failed[1]]), (choice["job_id"], choice["outweighed_failed"]))
@@ -124,6 +129,11 @@ class EvidencePerKindTests(unittest.TestCase):
         for label, failed, passed in (("lint", ("clippy", {}), ("fmt", {})),
                                       ("profile", ("check", {"feature_profile": "core"}), ("check", {"feature_profile": "stable"})),
                                       ("parts", ("combined", {"check_parts": ["test:a", "test:b"]}), ("combined", {"check_parts": ["test:a"]})),
+                                      ("core-part", ("combined", {"check_parts": ["compile:default", "compile:core"]}),
+                                       ("combined", {"check_parts": ["compile:default"], "core_part_required": True})),
+                                      ("group", ("test_group", {"test_group": "multi_loop"}), ("test_group", {"test_group": "browser"})),
+                                      ("repeats", ("test_group", {"test_group": "multi_loop", "test_repeat": 30}),
+                                       ("test_group", {"test_group": "multi_loop", "test_repeat": 1})),
                                       ("source", ("crate", {}), ("crate", {"check_source": "published"}))):
             with self.subTest(label), self.assertRaisesRegex(ValueError, "the-fail .*failed on these inputs"):
                 self.finish("other-" + label, (40, "the-fail", failed[0], {**failed[1], **red}), full, (5, "the-pass", *passed))()

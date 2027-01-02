@@ -4747,9 +4747,11 @@ neither, and so does a setup or infrastructure failure that named no failing tes
 authority with `failing_tests` empty), older or newer than the pass. `contract` (the catch-all, where a clippy or
 unmarked compile error lands) and `dependency` (a change's own new crate can cause it) stay red. `evidence_choice`
 names the check relied on (`job_id`) and any older red checks a newer pass outweighed (`outweighed_failed`).
-A pass that is no release evidence because of what it ran still clears an older failure of the same check (#1023,
-`clears_only`): `crate`, `fmt`, `clippy`, `python_test`, a `check` of another profile (core, stable, light) and a `combined`
-check of test parts alone. The release then still needs a check that is evidence.
+A pass that is no release evidence because of what it ran still clears an older failure of the same check (#1023, #1033,
+`clears_only`): `crate`, `fmt`, `clippy`, `python_test`, `plugin`, `dependencies` and the other operator checks, a `check` of
+another profile (core, stable, light) and every `combined` check, also one without `compile:core`. The release then still
+needs a check that is evidence. An opt-in test group's pass clears only the same group, run at least as often.
+Only a `test`, `ui_test` and default or live `check` pass must be evidence itself to clear one.
 A passed `python_test` check counts only when the release is nothing but installed broker files (`host_service_deploy`)
 and the check ran every file of the broker test gate on these exact inputs (#618), or no broker test reaches the changed
 files, on the check (`not_applicable`) and on the release alike (#813). A refusal for such a release names the gate check as the next step.
