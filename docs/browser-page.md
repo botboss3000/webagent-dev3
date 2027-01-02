@@ -96,7 +96,7 @@ window or on another device, which has a browser of its own, it opens the addres
   those of its chat. The person sees and may use them all; what they press or open there is theirs, and on a website the agent may not use it sees nothing.
 - The page shows the tabs of one chat, or those the person opened. A menu leads to the others. Going to another chat brings that chat's tabs
   forward. The view does not change to the agent's tab within 10 seconds of the person using the browser, nor for a chat they are not in.
-- When all 20 are in use, the agent's tab that was unused for longest closes, never one used in a run still at work, that shows, that the person opened, acted in last or has control of, or in which a question waits; with none left, no new tab opens.
+- When all 20 are in use, the agent's tab that was unused for longest closes, never one used in a run still at work (or in the last 30 minutes, when the page does not know whether its run is), that shows, that the person opened, acted in last or has control of, or in which a question waits; with none left, no new tab opens.
 - When a tab closes without its agent (to make room, by the person, by the page itself), the agent's next result says which and why once, in `closed_tabs`; a call for that tab says it too. A restart of the browser forgets these reasons.
 - At most 6 tabs have their page loaded: the engine has room for 8 pages and needs one to change websites. The tab unused for longest sleeps, the agent's
   before the person's, and loads its page again when it is selected or the agent uses it; what was typed there is gone.

@@ -11,11 +11,11 @@ use webagent_access as access;
 /// The tool result when the access check of a call could not be read (#605).
 const ACCESS_UNREAD: &str = "Not run: the app's own database could not be read, so this call's permission could not be checked; no operation dispatched. Try again in a minute.";
 
-/// Whether the call `pending` of `name` was decided for the browser inside the app. It runs only
-/// there (`foreground_check`), so it touches nothing the execution permit protects.
-fn on_persons_page(name: &str, pending: &Value) -> bool {
+/// Whether the call `pending` of `name` was decided for a browser on the person's device: the one
+/// inside the app, or their own with the extension. It runs only there (`foreground_check`), so it touches nothing the execution permit protects.
+fn on_persons_device(name: &str, pending: &Value) -> bool {
     use access::browser_choice::{own_name, recorded, Browser};
-    own_name(name).is_some() && recorded(pending) == Some(Browser::Page)
+    own_name(name).is_some() && matches!(recorded(pending), Some(Browser::Page | Browser::Own))
 }
 
 impl<
@@ -478,9 +478,9 @@ impl<
             let result=async {
         // A session script holds no permit itself: each of its steps takes its own, and
         // holding an exclusive one here would block them. Nor does a call for the browser inside
-        // the app: it runs on the person's device and may wait minutes for them, and an exclusive
+        // the app or the person's own: it runs on the person's device and may wait minutes for them, and an exclusive
         // permit would hold up everybody's tools meanwhile.
-        let _permit=if name=="script_run" || on_persons_page(&name,&pending) {None} else {
+        let _permit=if name=="script_run" || on_persons_device(&name,&pending) {None} else {
             Some(tool_execution::acquire_with_budget::<A>(&app.runtime_path,app.store.current_user_id(),&agent_id,&name,&settings,&cancel,total_budget).await.context(failure::Step::ExecutionSlot)?)
         };
         if config::Config::<C>::read(&app.runtime_path)?.tools.max_parallel_calls!=total_budget
@@ -706,16 +706,18 @@ fn designer_tool(name: &str, judged: &str) -> bool {
 
 #[cfg(test)]
 mod designer_tests {
-    use super::{designer_tool, on_persons_page};
+    use super::{designer_tool, on_persons_device};
     use serde_json::{json, Value};
 
     /// A hidden Chat designer run calls only the Designer's list, also when a call is judged as
     /// another tool.
     #[test]
-    fn only_a_call_for_the_persons_page_takes_no_permit() {
-        let free = |name: &str, browser: Value| on_persons_page(name, &json!({"browser":browser}));
+    fn only_a_call_for_a_browser_of_the_person_takes_no_permit() {
+        let free =
+            |name: &str, browser: Value| on_persons_device(name, &json!({"browser":browser}));
         assert!(free("browser_read", json!("page")) && free("browser_input", json!("page")));
-        for browser in [Value::Null, json!("server"), json!("own"), json!("unknown")] {
+        assert!(free("browser_input", json!("own")));
+        for browser in [Value::Null, json!("server"), json!("unknown")] {
             assert!(!free("browser_input", browser));
         }
         assert!(!free("shell", json!("page")));

@@ -57,6 +57,7 @@ self.onmessage = ({ data }) => {
     post('state', { state });
   }
   if (name === 'agent') return post('done', { id, value: call.ask_sites && !agreed.length ? { ask: { site: 'site.example', title: 'Let the agent use site.example?', text: '', yes: 'Allow', no: 'No' } }
+    : call.args.ref === 3 && !yes ? { output: { did: 'click' }, ask: { mark: 'question', title: 'The website asks', text: 'Sure?', yes: 'Yes', no: 'No' } }
     : call.args.ref === 1 && yes !== 'mark' ? { ask: { mark: 'mark', title: 'Press “Pay”?', text: 'On site.example.', yes: 'Allow once', no: 'No' } } : { output: { did: call.args.action, ...(call.args.url ? { url: call.args.url, tab: 2 } : {}) } } });
   const value = { open: { ok: !args?.url?.includes('blocked'), reason: 'navigation-failed', problem: 'blocked' }, back: { ok: true }, save: { storage: { cookies: [] }, asChrome: [] }, file: { name: 'a.pdf', bytes: new Uint8Array([1, 2]) }, selection: 'marked text' }[name] ?? true;
   post('done', { id, value });
@@ -329,6 +330,13 @@ try {
     const away = await result();
     assert.match(away.error, /could not be reached/);
     assert.deepEqual([away.started, away.kind, work.busy, await pressed()], [false, 'page_failed', 0, presses]);
+    // The same after a website's own question: the press before it was done, and the agent hears that.
+    call({ action: 'click', ref: 3 });
+    await card.getByText('The website asks').waitFor();
+    work.busy = 5;
+    await card.getByRole('button', { name: 'Yes', exact: true }).click();
+    await page.waitForTimeout(4500);
+    assert.deepEqual([(await result()).output, work.busy], [{ did: 'click' }, 0]);
     // On somebody else's agent each website is agreed to once, and kept.
     call({ action: 'navigate' }, { ask_sites: true });
     await card.getByRole('button', { name: 'Allow', exact: true }).click();

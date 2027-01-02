@@ -63,6 +63,10 @@ impl Item {
         }
     }
 
+    fn expired(&self) -> bool {
+        now() >= self.lease.lock().unwrap_or_else(PoisonError::into_inner).0
+    }
+
     /// Whether the lease has expired, or the browser sat idle past `idle`; a browser busy
     /// with a call is never idle, but its lease still expires.
     fn stale(&self, idle: Duration) -> bool {
@@ -130,6 +134,8 @@ struct Inner {
     /// new process for the chat (a sign-in or agent change starts one), so the page size
     /// and media survive the switch.
     display: HashMap<String, BTreeMap<String, Value>>,
+    /// Chats whose browser was closed for not being used, with what their next call says of it.
+    unused: HashMap<String, String>,
 }
 
 impl Inner {
@@ -230,12 +236,35 @@ impl Browsers {
         }
     }
 
+    /// The waiting chat `sid` gets the place of each of `resting`, chats the app just said have no run
+    /// at work, whose browser was not used for `queued_idle_seconds`. Acted on at once and never
+    /// kept: such a chat may go to work again a moment later, and then its browser stays.
+    async fn give_up_places(inner: &mut Inner, sid: &str, resting: &Value) {
+        let wait = Running::live().queued_idle_seconds;
+        for other in resting.as_array().into_iter().flatten() {
+            let Some(other) = other.as_str().filter(|other| *other != sid) else {
+                continue;
+            };
+            let Some(item) = inner.sessions.get(other).cloned() else {
+                continue;
+            };
+            if item.stale(Duration::from_secs(wait)) {
+                if !item.expired() {
+                    let why = closed_unused(wait, true);
+                    inner.unused.insert(other.to_owned(), why);
+                }
+                Self::drop_locked(inner, other, Some(&item)).await;
+            }
+        }
+    }
+
     /// Ends the session's browser process and its place in the queue: a run stop,
     /// cancellation and revocation.
     pub async fn close(&self, sid: &str) {
         let mut inner = self.inner.lock().await;
         inner.queue.retain(|waiter| waiter.sid != sid);
         inner.display.remove(sid);
+        inner.unused.remove(sid);
         Self::drop_locked(&mut inner, sid, None).await;
     }
 
@@ -357,19 +386,19 @@ impl Browsers {
                 return;
             }
             inner.forget_stale_waiters();
-            // A waiting session gets an idle browser's place sooner.
-            let idle = Duration::from_secs(if inner.queue.is_empty() {
-                limits.idle_seconds
-            } else {
-                limits.queued_idle_seconds
-            });
             let items: Vec<(String, Arc<Item>)> = inner
                 .sessions
                 .iter()
                 .map(|(sid, item)| (sid.clone(), Arc::clone(item)))
                 .collect();
+            let idle = Duration::from_secs(limits.idle_seconds);
             for (sid, item) in items {
-                if item.exited().await || item.stale(idle) {
+                let exited = item.exited().await;
+                if exited || item.stale(idle) {
+                    if !exited && !item.expired() {
+                        let why = closed_unused(idle.as_secs(), false);
+                        inner.unused.insert(sid.clone(), why);
+                    }
                     Self::drop_locked(&mut inner, &sid, Some(&item)).await;
                 }
             }
@@ -470,10 +499,12 @@ impl Browsers {
             return invalid("Browser authorization expired");
         }
         let artifact = name == "administrator_artifact_get";
+        let mut closed = None;
         let mut replay = Vec::new();
         let item = {
             let mut inner = self.inner.lock().await;
             let identity = authority(trusted);
+            Self::give_up_places(&mut inner, &sid, &trusted["resting"]).await;
             if let Some(old) = inner.sessions.get(&sid).cloned() {
                 if old.authority != identity || old.exited().await {
                     Self::drop_locked(&mut inner, &sid, Some(&old)).await;
@@ -490,7 +521,14 @@ impl Browsers {
                 let limits = Running::live();
                 let user = trusted["user_id"].as_str().unwrap_or_default();
                 if let Err(position) = inner.admit(&sid, user, &limits) {
-                    return queued(position, limits.queued_idle_seconds);
+                    let mut wait = queued(position, limits.queued_idle_seconds);
+                    // For the app, which tells whose run is over; no model gets this.
+                    wait["holders"] = inner
+                        .sessions
+                        .iter()
+                        .map(|(sid, item)| json!({"session_id":sid,"user_id":item.user}))
+                        .collect();
+                    return wait;
                 }
                 match self.start(supervisor, trusted).await {
                     Ok(item) => {
@@ -502,6 +540,7 @@ impl Browsers {
                                 .unwrap_or_default();
                         }
                         inner.sessions.insert(sid.clone(), Arc::clone(&item));
+                        closed = inner.unused.remove(&sid);
                         if !inner.reaping {
                             inner.reaping = true;
                             tokio::spawn(Arc::clone(self).reap());
@@ -515,6 +554,12 @@ impl Browsers {
         let Some(item) = item else {
             return self.artifact(args, base, trusted).await;
         };
+        // Other chats are none of the browser process's business.
+        let mut trusted = trusted.clone();
+        if let Some(fields) = trusted.as_object_mut() {
+            fields.remove("resting");
+        }
+        let trusted = &trusted;
         let mut io = item.io.lock().await;
         // The API renews a signed-in session's lease on each call; the process lives as
         // long as it.
@@ -545,7 +590,10 @@ impl Browsers {
         drop(io);
         self.recount(&sid).await;
         match exchanged {
-            Ok(Some(result)) => {
+            Ok(Some(mut result)) => {
+                if let Some(why) = closed {
+                    result["browser_closed"] = json!(why);
+                }
                 let action = args["action"].as_str().unwrap_or_default();
                 if name == "browser_read" {
                     let mut inner = self.inner.lock().await;
@@ -611,6 +659,16 @@ impl Browsers {
             _ => transport_failed("administrator_artifact_get", args),
         }
     }
+}
+
+/// What a chat hears once after its browser was closed for not being used for `seconds`.
+fn closed_unused(seconds: u64, waited_for: bool) -> String {
+    let why = if waited_for {
+        " while another chat waited for one"
+    } else {
+        ""
+    };
+    format!("This chat's earlier browser was closed because it was not used for {seconds} seconds{why}. Its page and what was typed there are gone: navigate to the address again.")
 }
 
 /// The reply to a session waiting for a browser: nothing ran, so retrying is safe.
@@ -935,5 +993,118 @@ mod queue_tests {
         std::fs::write(folder.path().join("owner.json"), b"{}").unwrap();
         assert_eq!(folder_bytes(folder.path()), 12);
         assert_eq!(session_name("not-a-uuid"), None);
+    }
+}
+
+#[cfg(test)]
+mod closing_tests {
+    use super::*;
+
+    /// A pool in front of a browser host whose browsers answer every call; what else the host is
+    /// asked ends at once.
+    fn pool(dir: &Path) -> Arc<Browsers> {
+        let socket = dir.join("host.sock");
+        let listener = tokio::net::UnixListener::bind(&socket).unwrap();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(async move {
+                    let (read, mut write) = stream.into_split();
+                    let mut lines = BufReader::new(read).lines();
+                    while let Ok(Some(line)) = lines.next_line().await {
+                        let asked: Value = serde_json::from_str(&line).unwrap();
+                        if asked["op"] == "session" {
+                            continue;
+                        }
+                        if asked["invocation_id"].is_null() {
+                            return;
+                        }
+                        let reply = json!({"protocol":1,"invocation_id":asked["invocation_id"],
+                            "result":{"status":"success"}});
+                        let _ = write.write_all(format!("{reply}\n").as_bytes()).await;
+                    }
+                });
+            }
+        });
+        Arc::new(Browsers::new(Settings {
+            root: dir.join("browser"),
+            origin: "https://app.example".into(),
+            host: Some(socket),
+            sandbox: false,
+        }))
+    }
+
+    async fn read(browsers: &Arc<Browsers>, sid: &str) -> Value {
+        // The pool takes a sign-in of at most 601 seconds.
+        let trusted = json!({"session_id":sid,"user_id":sid,"allowed_session_ids":[sid],
+            "expires_at":now() + 500.0});
+        let args = json!({"action":"read"});
+        let base = Path::new("/nowhere").join(sid);
+        browsers
+            .call("", "browser_read", &args, &base, &trusted)
+            .await
+    }
+
+    /// As if the last call of `sid` ended `seconds` ago.
+    async fn unused_for(browsers: &Browsers, sid: &str, seconds: u64) {
+        let item = Arc::clone(&browsers.inner.lock().await.sessions[sid]);
+        let then = Instant::now().checked_sub(Duration::from_secs(seconds));
+        item.lease.lock().unwrap().1 = then.unwrap();
+    }
+
+    /// A browser closed for not being used says so once, with the chat's next call.
+    #[tokio::test]
+    async fn a_chat_hears_once_why_its_browser_was_closed() {
+        const SID: &str = "4f0b7c2e-9d1a-4c3b-8e5f-6a7b8c9d0e1f";
+        let dir = tempfile::tempdir().unwrap();
+        let browsers = pool(dir.path());
+        assert!(read(&browsers, SID).await["browser_closed"].is_null());
+        unused_for(&browsers, SID, 200).await;
+        while browsers.count().await > 0 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        let told = read(&browsers, SID).await;
+        let why = told["browser_closed"].as_str().unwrap();
+        assert!(why.contains("not used for"), "{told}");
+        assert!(
+            read(&browsers, SID).await["browser_closed"].is_null(),
+            "once"
+        );
+        // Closed by a stop or by the agent itself: nothing to explain.
+        browsers.close(SID).await;
+        assert!(read(&browsers, SID).await["browser_closed"].is_null());
+    }
+
+    /// Only a chat the app names gives up its place, only when idle long enough at that moment, and
+    /// its next call hears why. What the app said is not kept: the chat may be at work again.
+    #[tokio::test]
+    async fn only_a_chat_whose_run_is_over_gives_up_its_place() {
+        let chats = [1, 2, 3, 4].map(|n| format!("{n}f0b7c2e-9d1a-4c3b-8e5f-6a7b8c9d0e1f"));
+        let [works, rests, fresh, asks] = &chats;
+        let dir = tempfile::tempdir().unwrap();
+        let browsers = pool(dir.path());
+        for (sid, idle) in [(works, 40), (rests, 40), (fresh, 0), (asks, 40)] {
+            assert_eq!(read(&browsers, sid).await["status"], "success");
+            unused_for(&browsers, sid, idle).await;
+        }
+        let told = json!([rests, fresh, asks, "unknown"]);
+        {
+            let mut inner = browsers.inner.lock().await;
+            Browsers::give_up_places(&mut inner, asks, &told).await;
+            assert!(!inner.sessions.contains_key(rests));
+            for sid in [works, fresh, asks] {
+                assert!(inner.sessions.contains_key(sid), "{sid}");
+            }
+            assert!(inner.unused[rests].contains("while another chat waited"));
+            assert_eq!(inner.unused.len(), 1);
+        }
+        // Said while it was in use; it is idle longer now, and nobody says it again.
+        unused_for(&browsers, fresh, 40).await;
+        {
+            let mut inner = browsers.inner.lock().await;
+            Browsers::give_up_places(&mut inner, asks, &Value::Null).await;
+            assert!(inner.sessions.contains_key(fresh));
+        }
+        let back = read(&browsers, rests).await;
+        assert!(back["browser_closed"].is_string(), "{back}");
     }
 }

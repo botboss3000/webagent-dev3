@@ -203,6 +203,32 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
     Ok(args)
 }
 
+/// What a call says that the person's linked browser did not take although it is open.
+pub const NOT_TAKEN: &str = "The person's browser is open, but its extension did not take this action, so nothing was done. If the browser was closed meanwhile, its earlier tabs are not yours any more: call tabs, or open the address again";
+
+/// What the agent hears when the person's browser stayed away; `waited` minutes, or `None` when an
+/// earlier call of its run did the waiting.
+#[must_use]
+pub fn away(waited: Option<u64>) -> String {
+    let waited = match waited {
+        Some(1) => " for 1 minute".to_owned(),
+        Some(minutes) => format!(" for {minutes} minutes"),
+        None => String::new(),
+    };
+    format!("The browser you use is the person's own, with the extension, and it did not answer{waited}: they closed it, their computer sleeps or the connection is lost. Nothing was done. Do not call the browser again now. First finish what needs no browser. Then end your turn: say what is done, what is left, that they should open their browser (Chrome or Firefox) again, and that you go on when they press Continue or send a message.")
+}
+
+/// What the agent is asked with the first result of a chat in the person's own browser.
+#[must_use]
+pub fn keep_open(minutes: u64) -> String {
+    let wait = if minutes == 1 {
+        "a minute".to_owned()
+    } else {
+        format!("{minutes} minutes")
+    };
+    format!("Tell the person now, once in this chat, in one short sentence of your own beside your next step: you work in their own browser, so they should keep it open until you are done; if it is closed for more than {wait}, you stop there. Do not wait for an answer.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

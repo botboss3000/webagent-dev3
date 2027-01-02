@@ -62,6 +62,8 @@ export function createControl({ tabs, now = Date.now }) {
 
   return {
     works, holder, back,
+    /** Whether this page was told if a run of the chat is at work. */
+    knows: (chat) => told.has(chat),
     holds: (entry) => Boolean(holder(entry)),
 
     /** The person did something in the tab: `how` is 'scroll' or 'act'. Nothing is taken from an agent that is not at work. */

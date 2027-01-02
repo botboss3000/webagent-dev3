@@ -133,7 +133,12 @@ async function perform(agentId, userId, call, life) {
     view.answered();
     if (!answer) return got.output ? { output: got.output } : { error: answer === null ? BUSY : NOT_AGREED, started: false, kind: answer === null ? 'page_busy' : 'page_not_agreed' };
     // The run may have been stopped while the person thought about it.
-    if ((await ack(agentId, call, life)).status !== 200) return null;
+    try { if ((await ack(agentId, call, life)).status !== 200) return null; }
+    catch (error) {
+      // What was already done is told as it is, as after a No.
+      if (got.output && !life.signal.aborted) return { output: got.output };
+      throw error;
+    }
     if (got.ask.site) { agreed = [...agreed, got.ask.site]; await keep(key, agreed); } else yes = got.ask.mark;
   }
   return { error: 'The page kept changing while the person was asked. Read the page again.', started: false, kind: 'page_changing' };

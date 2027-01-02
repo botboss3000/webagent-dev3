@@ -15,9 +15,12 @@ export const toClose = (tabs, active, busy) => tabs
   .sort((a, b) => a.used - b.used)[0];
 
 /** Whether the tab was used in the run its chat is at work on (`runs`: chat → that run's id). Either run may
- *  be unknown (''), for example after a reload or while the person is in another chat: then the tab counts as used. */
-export const inUse = (entry, runs, works) => {
+ *  be unknown (''), for example after a reload or while the person is in another chat: then the tab counts as used. So does one
+ *  used lately for a chat this page heard nothing about (`knows`): its run may go on. */
+const LATELY_MS = 30 * 60_000;
+export const inUse = (entry, runs, works, knows = () => true) => {
   const now = runs.get(entry.chat);
+  if (entry.run && !knows(entry.chat)) return Date.now() - (entry.run.at ?? 0) < LATELY_MS;
   return Boolean(entry.run) && works(entry.chat) && (!now || !entry.run.id || now === entry.run.id);
 };
 

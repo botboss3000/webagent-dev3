@@ -45,18 +45,16 @@
       },
       {
         "key": "app_wait_minutes",
-        "label": "Wait for the app",
+        "label": "Wait when closed",
         "type": "number",
         "default": 2,
         "min": 1,
         "max": 10,
         "step": 1,
-        "hint": "Minutes the agent waits when the person closes the app. Then it goes on in the server browser, if set so, or stops and says what is left.",
+        "hint": "Minutes the agent waits when the person closes the app, or their own browser, while it works there. Then it goes on in the server browser, if set so, or stops and says what is left.",
         "hidden_when": {
           "browser": [
-            "server",
-            "own",
-            "both"
+            "server"
           ]
         }
       },

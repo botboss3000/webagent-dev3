@@ -48,6 +48,8 @@ test('a tab of the run at work never closes to make room; one of an earlier run 
   runs.set('d', d);
   assert.equal(inUse({ chat: 'd', run: { id: '' } }, runs, () => true), true, 'the run that opened the tab was not known');
   assert.equal(inUse({ chat: 'd', run: { id: 'older' } }, runs, () => true), false);
+  const lately = (minutes, knows) => inUse({ chat: 'f', run: { id: 'R', at: Date.now() - minutes * 60_000 } }, runs, () => false, () => knows);
+  assert.deepEqual([lately(5, false), lately(5, true), lately(40, false)], [true, false, false], 'a chat the page heard nothing about');
 });
 
 test('the agent hears once which of its tabs closed and why, and no address of the person’s', () => {

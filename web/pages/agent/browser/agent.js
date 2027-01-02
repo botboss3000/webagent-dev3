@@ -747,7 +747,7 @@ export function createAgent(host) {
   const busy = (entry) => entry === acting || Date.now() - (entry.asked ?? 0) < ASKED_MS;
 
   return {
-    run, began, byPerson, mayVisit, offered, busy, inUse: (entry) => inUse(entry, runs, host.control.works), sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
+    run, began, byPerson, mayVisit, offered, busy, inUse: (entry) => inUse(entry, runs, host.control.works, host.control.knows), sitesOf: (entry) => (entry?.chat ? rulesOf(entry).sites : []),
     about, numberOf, isControl: (role) => CONTROLS.has(role), isEditor: (role) => EDITORS.has(role),
   };
 }

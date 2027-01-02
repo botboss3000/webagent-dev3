@@ -579,6 +579,12 @@ pub fn pin_admits(pin: &Value, device: &str, boot: Option<&str>) -> bool {
             && boot.is_some_and(|boot| pin["boot"].as_str() == Some(boot)))
 }
 
+/// Whether a call pinned to `pin` is for an earlier run of the browser `device`, which now polls as
+/// `boot`: its tab is gone, and no other browser may take the call.
+pub fn pin_lapsed(pin: &Value, device: &str, boot: Option<&str>) -> bool {
+    pin["device"].as_str() == Some(device) && boot.is_some() && !pin_admits(pin, device, boot)
+}
+
 /// The extension's `major.minor.patch` version, as it sends it with every poll.
 pub fn extension_version(text: &str) -> Option<(u32, u32, u32)> {
     let mut parts = text.trim().split('.').map(|part| {

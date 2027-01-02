@@ -72,7 +72,7 @@
     },
     {
       "id": "browser.limits.queued_idle_seconds",
-      "description": "Seconds an unused private browser stays open while another session is queued for one.",
+      "description": "Seconds an unused private browser stays open while another session is queued for one. Only when its own chat has no run at work; otherwise the ordinary idle time holds.",
       "type": "integer",
       "pointer": "/queued_idle_seconds",
       "layers": [
