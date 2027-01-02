@@ -182,7 +182,7 @@ the top when it would cover what the agent works on. Without a run there is no b
   and, when they differ, the words painted on the control. It shows wherever the person is in the app and counts as No after 90 seconds. If the
   control changed meanwhile, it asks again.
 - When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.
-- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read for it. What the person signs in with can be saved after their **Save** only ([browser-sign-ins.md](browser-sign-ins.md)).
+- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read for it. A field is known by its type, name or label, also inside a name like `otp_code` (`isSecret` in `agent-rules.js`), and a doubtful one counts as secret: a "PIN code" may be a postal code, and then the person fills it in. A code field named without such a word, or a row of single boxes that says nothing, is not recognised. What the person signs in with can be saved after their **Save** only ([browser-sign-ins.md](browser-sign-ins.md)).
 - A robot check is not worked around: the agent is told to give the person the tab (`your_turn`). After "too many requests" it waits 30 seconds.
 
 Not available here: signing in from the vault, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.

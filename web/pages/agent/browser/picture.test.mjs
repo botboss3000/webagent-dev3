@@ -16,6 +16,7 @@ test('a filled password, code or card field is a secret, an empty one is not', (
   assert.equal(holdsSecret(tab([input('password', ''), input('text', 'Paris')])), false);
   assert.equal(holdsSecret(tab([input('text', 'x', { autocomplete: 'current-password' })])), true, 'a password shown in plain text');
   assert.equal(holdsSecret(tab([input('text', '4111', { name: 'card-number' })])), true);
+  assert.equal(holdsSecret(tab([input('text', '123456', { name: 'otp_code' })])), true);
   assert.equal(holdsSecret(tab([input('hidden', 'x', { name: 'otp' })])), false);
   assert.equal(holdsSecret(tab([], [null, [input('password', 'x')]])), true, 'in a frame');
   assert.equal(holdsSecret(tab([], [], [input('password', 'x')])), true, 'in a shadow root');
@@ -32,6 +33,7 @@ test('a page that cannot be asked counts as one with a secret', () => {
 test('an empty field for a secret that shows is one the person has to fill in', () => {
   const shows = { matches: () => false, closest: () => null, checkVisibility: () => true, getBoundingClientRect: () => ({ height: 20 }) };
   assert.equal(asksSecret(tab([input('password', '', shows)])), true);
+  assert.equal(asksSecret(tab([input('text', '', { ...shows, id: 'userOtp' })])), true);
   assert.equal(asksSecret(tab([input('text', '', { ...shows, labels: [{ textContent: 'Verification code' }] })])), true);
   for (const field of [input('password', 'x', shows), input('password', '', { ...shows, checkVisibility: () => false }), input('password', '', { ...shows, matches: () => true }), input('password', '', { ...shows, closest: () => ({}) }), input('email', '', { ...shows, name: 'forgot_password_email' }), input('text', '', shows)]) assert.equal(asksSecret(tab([field])), false);
   assert.equal(asksSecret({ evaluate: () => { throw Error('busy'); } }), false);

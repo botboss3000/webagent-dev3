@@ -1,6 +1,6 @@
 // The person's own sign-in on a website, until they say whether it is saved (docs/browser-sign-ins.md). Runs in the
 // worker: what they typed stays in its memory and leaves it only through `take`, after their Save. Nothing here sends.
-import { siteName } from './agent-rules.js';
+import { JOINED, ONCE, PIN_OR_CARD, siteName } from './agent-rules.js';
 
 /** How long typed values and a card last. */
 export const HOLD_MS = 5 * 60_000;
@@ -10,10 +10,8 @@ const MAX_COOKIES = 150;
 const MAX_TEXT = 1000;
 const MAX_URL = 2048;
 
-/** A code to type once, also inside a name such as `otp_code`. */
-const ONCE = '(one|1).?time|(^|[^a-z])otp([^a-z]|$)|(verification|security|authentication|log.?in|sms|2fa|pass|otp).?code';
 /** In a password field also a PIN; in a text field that is a postal code in India. */
-const CODE = new RegExp(ONCE + String.raw`|(^|[^a-z])pin([^a-z]|$)|pin.?code|\bcc-|card.?(number|no\b)|\b(cvc|cvv|csc)\d?\b`, 'i');
+const CODE = new RegExp(`${ONCE}|${PIN_OR_CARD}`, 'i');
 /** Digits alone may be a code, or the start of one that is still typed. */
 const DIGITS = /^\d{1,8}$/;
 const NEW = /new.?pass|confirm|repeat|again/i;
@@ -26,7 +24,7 @@ export const LOOK = `JSON.stringify((() => {
   const shows = (e) => e.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && e.getBoundingClientRect().height > 0;
   const only = (s, e) => { try { const all = document.querySelectorAll(s); return all.length === 1 && all[0] === e; } catch { return false; } };
   const named = (e) => [e.id && '#' + CSS.escape(e.id), e.name && 'input[name="' + CSS.escape(e.name) + '"]', e.autocomplete && 'input[autocomplete="' + CSS.escape(e.autocomplete) + '"]', e.type && 'input[type="' + e.type + '"]'].find((s) => s && s.length < 300 && only(s, e)) || '';
-  const hint = (e) => [e.getAttribute('autocomplete'), e.name, e.id, e.placeholder, e.getAttribute('aria-label'), ...[...(e.labels || [])].map((l) => l.textContent.slice(0, 200))].filter(Boolean).join(' ').replace(/[a-z](?=[A-Z])|[A-Z](?=[A-Z](?!code)[a-z])/g, '$& ').slice(0, 600);
+  const hint = (e) => [e.getAttribute('autocomplete'), e.name, e.id, e.placeholder, e.getAttribute('aria-label'), ...[...(e.labels || [])].map((l) => l.textContent.slice(0, 200))].filter(Boolean).join(' ').replace(${JOINED}, '$& ').slice(0, 600);
   const digits = (e) => e.type === 'number' || e.getAttribute('inputmode') === 'numeric' || /^\\^?(\\[0-9\\]|\\\\d)([*+]|\\{[\\d,]+\\})?\\$?$/.test(e.getAttribute('pattern') || '');
   const most = (e) => Number(e.getAttribute('maxlength')) || 0;
   const field = (e) => ({ selector: named(e), value: e.value, hint: hint(e), digits: digits(e) });
