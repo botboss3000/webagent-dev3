@@ -150,6 +150,13 @@ pub fn away_run(record: &Value) -> Option<&str> {
     record["run"].as_str().filter(|_| moved_away(record))
 }
 
+/// Whether the chat record `record` says anything about the browser in use now: one of a run that
+/// moved does not once that run has ended or the setting changed.
+pub fn tells(visibility: &Value, record: &Value) -> bool {
+    away_run(record).is_none()
+        || (home(visibility).is_some() && effective(visibility) == Browser::Server)
+}
+
 /// Whether `record` lets `run` work in the server browser once it moved: only the run it
 /// was made for.
 pub fn went(record: &Value, run: &str) -> bool {
@@ -511,7 +518,12 @@ mod tests {
     fn a_run_whose_app_was_closed_has_the_server_browser() {
         let moved = |setting: &str| {
             let mut v = with(Some(setting), None);
-            decorate(&mut v, Some(away_record("r", 5)));
+            let record = away_record("r", 5);
+            assert!(!tells(&v, &record), "{setting}: the run that moved ended");
+            assert!(tells(&v, &back_record("r", Browser::Own, 6)));
+            decorate(&mut v, Some(record.clone()));
+            let moves = [PAGE_SERVER, OWN_SERVER].contains(&setting);
+            assert_eq!(tells(&v, &record), moves, "{setting}");
             effective(&v)
         };
         assert_eq!(moved(PAGE_SERVER), Browser::Server);

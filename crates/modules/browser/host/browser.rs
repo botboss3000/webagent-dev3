@@ -2466,9 +2466,10 @@ async fn browser_status(
         return Ok(json!({"status":"success","output":output}));
     }
     let record = app.store.get(&key).await?.unwrap_or(Value::Null);
-    let record = match choice::away_run(&record) {
-        Some(_) if choice::home(&visibility).is_none() => Value::Null,
-        _ => record,
+    let record = if choice::tells(&visibility, &record) {
+        record
+    } else {
+        Value::Null
     };
     let devices = device_list(&app.store, host.actor()).await?;
     let online: Vec<&Value> = devices.iter().filter(|d| d["online"] == true).collect();
