@@ -23,7 +23,7 @@ const server=http.createServer(async(req,res)=>{
 });
 await new Promise(r=>server.listen(0,'127.0.0.1',r));let browser;
 
-async function mount({owned=false,isPrivate=false,accounts=null}={}){
+async function mount({owned=false,isPrivate=false,accounts=null,named=null}={}){
  const {renderMembers}=await import('/web/pages/agent/members/page.js');
  const level=(id,name,more={})=>({id,name,revision:1,...more});
  const agent={id:'one',short_name:'basil',revision:3,private:isPrivate,can_manage:true,owner_limits:{agent_users:50,agent_users_at_once:3,visitor_daily_turns:30},
@@ -47,6 +47,7 @@ async function mount({owned=false,isPrivate=false,accounts=null}={}){
   if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==embed.revision)refuse();embed.config=structuredClone(body.config);embed.revision++;}return structuredClone(embed);}
   if(url==='/agents/one/capability-ladder'){if(body.expected_revision!==agent.capability_levels.revision)refuse();agent.capability_levels={...structuredClone(body.ladder),revision:body.expected_revision+1};return {capability_levels:agent.capability_levels};}
   if(url==='/agents/one/members')return {costs:true,capability_levels:structuredClone(agent.capability_levels),owner_id:'owner',members:[
+   ...(named?[{user_id:'named',username:'client-1',display_name:named,capability_level_id:'member',relationship:'caller',access_origin:'explicit',revision:1}]:[]),
    {user_id:'owner',username:'owner',capability_level_id:'operator',relationship:'owner'},{user_id:'ann',username:'ann',capability_level_id:'member',relationship:'caller',access_origin:'explicit',revision:4,session_count:2,
     usage:{input_tokens:12000,output_tokens:500,compute_ms:900,cost_micros:2500000,messages:{day:12,week:30,month:41}}},
    {user_id:'gone',username:'gone',capability_level_id:'visitor',relationship:'caller',access_origin:'none'},
@@ -163,7 +164,7 @@ try{
   await fits();
 
   // The agent's own accounts: what it means, a refusal that is read again, the change, and back.
-  const again=async accounts=>{await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});await page.evaluate(mount,{owned:true,accounts});};
+  const again=async(accounts,named=null)=>{await page.evaluate(()=>{document.querySelector('#host').replaceChildren();document.querySelectorAll('.save-pill').forEach(n=>n.remove());});await page.evaluate(mount,{owned:true,accounts,named});};
   assert.equal(await card('Accounts').count(),0,'no card where nothing can be changed');
   await again({accounts:'app',can_change:true,revision:3,who:{people:4,guests:1,unreadable:1,stay:[{username:'owner'},{username:'<b>ann</b>'}]}});
   const accounts=card('Accounts');
@@ -188,6 +189,15 @@ try{
   await again({accounts:'own',can_change:false,revision:9});
   await accounts.getByText('It keeps them, because somebody, or a guest, already has one.',{exact:false}).waitFor();
   assert.equal(await accounts.getByRole('button').count(),0);
+  await fits();
+  // A name that a client's website sent is text wherever it stands, and turns nothing around.
+  const named='<b>@x</b><img src=x onerror="window.ran=1"><script>window.ran=1</script>\u202Egnp.exe';
+  await again(null,named);
+  const shown=card('People').getByRole('button',{name:'<b>@x</b>'});
+  await shown.waitFor();
+  assert.ok((await shown.textContent()).includes(named.slice(0,20)));
+  await shown.click();await card('People').getByText('client-1',{exact:false}).waitFor();
+  assert.deepEqual(await page.evaluate(()=>[window.ran,document.querySelectorAll('#host script,#host img,#host .datatable b').length]),[undefined,0]);
   await fits();
   assert.deepEqual(errors,[],where);
   await context.close();

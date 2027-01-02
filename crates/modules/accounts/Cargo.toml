@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+# The rules of the website pass: a signing key and the person a pass vouches for.
+appcore-client-pass = { path = "../client_pass" }
 webagent-gate = { path = "../../gate" }
 # SecretBytes: passwords, hashes and lookup keys wiped when dropped.
 webagent-platform = { path = "../../platform" }
@@ -31,3 +33,5 @@ tracing = "0.1"
 tokio = { version = "1", features = ["full"] }
 tempfile = "3"
 aes-gcm = "0.10"
+# Signs website passes as a client's server does.
+base64 = "=0.22.1"

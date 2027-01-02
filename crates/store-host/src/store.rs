@@ -381,9 +381,13 @@ impl StoreExt for Store {
         webagent_engine::due::schema(&store.app_pool).await?;
         webagent_engine::balance_wait::schema(&store.app_pool).await?;
         // Website widget resume tokens: a plain index (key, owner, expiry) so expired tokens and a
-        // removed account's tokens are found without decrypting every record.
+        // removed account's tokens are found without decrypting every record. `embed_pass` lists the
+        // credentials given for a website's pass: one without its row opens nothing.
         sqlx::raw_sql("CREATE TABLE IF NOT EXISTS embed_resume(key TEXT PRIMARY KEY,user_id TEXT NOT NULL,expires_at INTEGER NOT NULL);
-            CREATE INDEX IF NOT EXISTS embed_resume_expiry ON embed_resume(expires_at);")
+            CREATE INDEX IF NOT EXISTS embed_resume_expiry ON embed_resume(expires_at);
+            CREATE TABLE IF NOT EXISTS embed_pass(id INTEGER PRIMARY KEY AUTOINCREMENT,credential_key TEXT NOT NULL UNIQUE,user_id TEXT NOT NULL,expires_at INTEGER NOT NULL);
+            CREATE INDEX IF NOT EXISTS embed_pass_user ON embed_pass(user_id);
+            CREATE INDEX IF NOT EXISTS embed_pass_expiry ON embed_pass(expires_at);")
             .execute(&store.app_pool)
             .await?;
         webagent_engine::usage_ledger::schema(&store.app_pool).await?;

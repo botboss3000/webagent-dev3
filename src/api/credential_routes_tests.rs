@@ -284,6 +284,12 @@ const MOUNTS: &[(&str, &str, Option<&str>, bool)] = &[
         true,
     ),
     (
+        "crates/modules/client_pass/host/src/connection.rs",
+        "pub fn router()",
+        Some("/api/v3"),
+        true,
+    ),
+    (
         "crates/modules/outside_agents/host/src/handover.rs",
         "pub(crate) fn router()",
         Some(""),
@@ -629,13 +635,14 @@ fn the_widget_allowlist_stays_inside_the_chat() {
         .iter()
         .filter(|route| !route.widget.is_empty())
         .collect();
+    // 59: sign-out, which ends only the credential it is called with (website pass, plan accepted 2026-12-28). Before it
     // 58: the browser in the chat for signed-in people (user decision 2026-12-31). Before it 51: unarchive follows archive for widget visitors (Action::Archive). Before it 50: links,
     // people and the answer to the agent's request for help, as in the app. Before them
     // 42: Report an issue follows the member level too (the same decision). Before it 41: the chat actions a level may hold (user decision 2026-12-23), checked per level in
     // embed::website_action. Before that 34: a person answers their own "Send this issue report?" card in the widget too.
     assert_eq!(
         allowed.len(),
-        58,
+        59,
         "a change to the widget allowlist needs a decision"
     );
     for route in allowed {
@@ -651,7 +658,8 @@ fn the_widget_allowlist_stays_inside_the_chat() {
                 // Decided 2026-12-11: a widget visitor has their own Main Chat with the bound
                 // agent (embed::scope_request refuses any other agent).
                 || path == "/api/v3/models/agents/{id}/main-chat/open"
-                || path == "/api/v3/models/agents/{id}/main-notes",
+                || path == "/api/v3/models/agents/{id}/main-notes"
+                || path == "/api/v3/embed/{id}/sign-out",
             "{path}"
         );
         for refused in [

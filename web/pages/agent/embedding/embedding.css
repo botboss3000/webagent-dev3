@@ -30,3 +30,14 @@
   font-family: var(--font-mono, monospace);
   font-size: 12px;
 }
+/* Sign-in From Your Website (website-sign-in.js) */
+.site-sign-in-part {
+  margin-top: 16px;
+}
+.site-sign-in-part > summary {
+  min-height: 32px;
+  cursor: pointer;
+}
+.site-sign-in-part :is(.list-title, .list-hint) {
+  overflow-wrap: anywhere;
+}

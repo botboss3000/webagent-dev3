@@ -47,6 +47,9 @@ offered. The share-link switch is unrelated and off by default.
 A visitor has one guest per website, shared by the agents on that website; unrelated websites never
 share a guest.
 
+A website can also let in people who are signed in on it ([website-sign-in.md](website-sign-in.md)): somebody new keeps the
+chats of their guest here, and the browser forgets the guest's tokens.
+
 - **The app is one website.** The app guest is the `v3_session` cookie on the app's own site, so
   every agent the visitor chats with in the app (the onboarding agent, another agent's app link)
   uses that one guest. `POST /auth/guest-login` from a browser whose cookie still names a guest

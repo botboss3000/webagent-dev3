@@ -308,3 +308,40 @@ impl<C: RecordCodec> Repository<'_, C> {
         self.write_access_policy(&value)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_edit_keeps_the_last_limits_of_the_website_pass() {
+        let root = tempfile::tempdir().unwrap();
+        let file = "config/access/policy.json";
+        let path = root.path().join(file);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let roots = [root.path().to_owned()];
+        let passes_after = |section: Value| {
+            let policy = json!({"registration":"open","revision":1,"client_pass":section});
+            std::fs::write(&path, policy.to_string()).unwrap();
+            let (policy, _) =
+                webagent_configuration::live::parsed_from(&roots, file, POLICY_LIMIT, parse_policy)
+                    .unwrap();
+            let limits = appcore_client_pass::Limits::from_policy(&policy).unwrap();
+            (
+                limits.passes_per_person_per_minute,
+                limits.clock_allowance_seconds,
+            )
+        };
+        assert_eq!(
+            passes_after(json!({"passes_per_person_per_minute":7})),
+            (7, 60)
+        );
+        let refused = json!({"passes_per_person_per_minute":8,
+            "clock_allowance_seconds":4_000_000_000_u64});
+        assert_eq!(passes_after(refused), (7, 60));
+        assert_eq!(
+            passes_after(json!({"passes_per_person_per_minute":9})),
+            (9, 60)
+        );
+    }
+}

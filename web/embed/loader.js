@@ -44,6 +44,25 @@
   notify('layout',{layout:state.panel?'panel':'floating',open:state.open,...(state.panel?{side:state.side,width:state.width,pushes:state.pushes}:{})});
  }
  const requests=new Map(),listeners=new Map();
+ // Sign-in with the website's own account (docs/website-sign-in.md): the page's function that fetches a fresh pass, by
+ // name from data-identify or from identify(). A pass goes from it to the chat and is kept nowhere here.
+ const PASS_MS=10000;
+ let getPass=null,passName=script.dataset.identify||'';
+ async function answerPass(id){
+  let answer={failed:true};
+  try{
+   const fetchPass=getPass||(passName?window[passName]:null);
+   if(!getPass&&!passName)answer={pass:null};
+   else if(typeof fetchPass!=='function')throw Error('data-identify names no function: '+passName);
+   else{
+    let limit;const late=new Promise((_,reject)=>{limit=setTimeout(()=>reject(Error('The website gave no pass in time.')),PASS_MS)});
+    const pass=await Promise.race([Promise.resolve().then(()=>fetchPass()),late]).finally(()=>clearTimeout(limit));
+    if(pass!==null&&typeof pass!=='string')throw Error('The pass must be text, or null when nobody is signed in.');
+    answer={pass};
+   }
+  }catch(error){console.error('Chat sign-in:',error?.message||error)}
+  if(!destroyed)iframe.contentWindow?.postMessage({namespace,version,type:'pass',channel,id,...answer},origin);
+ }
  let resolveReady,rejectReady;
  const ready=new Promise((resolve,reject)=>{resolveReady=resolve;rejectReady=reject});
  ready.catch(()=>{});
@@ -57,15 +76,18 @@
   if(!message||message.namespace!==namespace||message.version!==version)return;
   if(message.type==='ready'){
    vibrationConfig=null;
+   // Loaded again, for somebody else: what stood around the chat belonged to the one before.
+   if(channel&&channel!==message.channel){attention=null;bubbles?.clearAttention();showBubbles([]);shell?.setExtraWidth(0);restoreFrame()}
    if(typeof message.channel!=='string'||message.channel.length<16)return;
    if(channel&&channel!==message.channel){for(const request of requests.values()){clearTimeout(request.timer);request.reject(new Error('Chat reloaded. Retry the action.'))}requests.clear()}
    channel=message.channel;clearTimeout(timer);resolveReady();if(shell)command('layout',{panel:panelSide}).catch(()=>{});command('visibility',{visible:shell?.isOpen()||false}).catch(()=>{});notify('ready',{});return;
   }
   if(!channel||message.channel!==channel)return;
+  if(message.type==='pass-request'){if(typeof message.id==='string')void answerPass(message.id);return}
   if(message.type==='result'){
    const request=requests.get(message.id);if(!request)return;requests.delete(message.id);clearTimeout(request.timer);
    if(message.ok)request.resolve(message.result);else request.reject(new Error(typeof message.error==='string'?message.error:'Chat action failed.'));
-  }else if(message.type==='event'&&typeof message.event==='string'){if(message.event==='vibration-config'){const value=message.data?.config;vibrationConfig=typeof value?.enabled==='boolean'&&Number.isSafeInteger(value.duration_ms)&&value.duration_ms>=0?{enabled:value.enabled,duration_ms:value.duration_ms}:null;}else if(message.event==='theme'&&['light','dark'].includes(message.data?.theme)){host.dataset.theme=message.data.theme;iframe.style.colorScheme=message.data.theme;onTheme?.(message.data.theme)}else if(message.event==='minimize')shell?.minimize();else if(message.event==='reader')shell?.setExtraWidth(message.data?.open===true?READER_WIDTH:0);else if(message.event==='close')shell?.close();else if(message.event==='window'){if(shell)shell.handle(message.data||{});else earlyWindow.push(message.data||{})}else if(message.event==='frame')setFrameGrown(message.data?.grow===true);else if(message.event==='suggestions')showBubbles(message.data?.items);else if(message.event==='attention')showAttention(message.data);notify(message.event,message.data);}
+  }else if(message.type==='event'&&typeof message.event==='string'){if(message.event==='vibration-config'){const value=message.data?.config;vibrationConfig=typeof value?.enabled==='boolean'&&Number.isSafeInteger(value.duration_ms)&&value.duration_ms>=0?{enabled:value.enabled,duration_ms:value.duration_ms}:null;}else if(message.event==='theme'&&['light','dark'].includes(message.data?.theme)){host.dataset.theme=message.data.theme;iframe.style.colorScheme=message.data.theme;onTheme?.(message.data.theme)}else if(message.event==='minimize')shell?.minimize();else if(message.event==='reader')shell?.setExtraWidth(message.data?.open===true?READER_WIDTH:0);else if(message.event==='close')shell?.close();else if(message.event==='window'){if(shell)shell.handle(message.data||{});else earlyWindow.push(message.data||{})}else if(message.event==='frame')setFrameGrown(message.data?.grow===true);else if(message.event==='suggestions')showBubbles(message.data?.items);else if(message.event==='attention')showAttention(message.data);else if(message.event==='attention-clear'){attention=null;bubbles?.clearAttention()}notify(message.event,message.data);}
  }
  window.addEventListener('message',onMessage);
  // Panels past the chat's edge: while a panel is open the iframe grows to the visible screen (minus a margin),
@@ -88,9 +110,10 @@
    grown=false;
    await command('frame',{rect:null}).catch(()=>{});
    if(grown)return;
-   for(const key of ['position','left','top','width','height','z-index'])iframe.style.removeProperty(key);
+   restoreFrame();
   }
  }
+ function restoreFrame(){grown=false;for(const key of ['position','left','top','width','height','z-index'])iframe.style.removeProperty(key)}
  window.addEventListener('resize',()=>{if(grown)setFrameGrown(false)});
  // Page triggers (docs/widget-triggers.md): the iframe's newest suggestions and a finished run's
  // note show as bubbles by the closed launcher (window.js createLauncherBubbles); the page's
@@ -99,7 +122,8 @@
  function showBubbles(items){bubbleItems=items;bubbles?.setItems(items)}
  function showAttention(data){if(shell?.isOpen())return;attention=data;bubbles?.setAttention(data)}
  // Purpose: Send a correlated command after readiness; requests time out after 30 seconds and advise reconciling uncertain effects before retry.
- async function command(name,args={}){
+ function command(name,args={}){return ask({type:'command',command:name,args})}
+ async function ask(message){
   if(destroyed)throw new Error('Widget has been destroyed.');
   if(failed)throw failed;
   await ready;
@@ -108,7 +132,7 @@
   return new Promise((resolve,reject)=>{
    const timer=setTimeout(()=>{requests.delete(id);reject(new Error('Chat action timed out. Check its result before retrying.'))},30000);
    requests.set(id,{resolve,reject,timer});
-   iframe.contentWindow.postMessage({namespace,version,type:'command',channel,id,command:name,args},origin);
+   iframe.contentWindow.postMessage({namespace,version,channel,id,...message},origin);
   });
  }
  // Opens the shell and tells the chat it can be seen; a panel that opens by itself leaves the page's focus alone.
@@ -118,6 +142,10 @@
   async open(){await initialized;await show()},
   async minimize(){await initialized;shell.minimize()},
   async close(){await initialized;shell.close()},
+  // The person signed in on this website: a function that answers with a fresh pass, or null when nobody is signed in.
+  identify(fn){if(typeof fn!=='function')return Promise.reject(new TypeError('identify needs a function that returns a pass.'));getPass=fn;return ask({type:'identify'})},
+  // Signed out on this website: the chat ends, and nothing of it stays in this browser.
+  signOut(){getPass=null;passName='';return ask({type:'sign-out'})},
   setTheme:theme=>command('setTheme',{theme}),
   // A page event for the agent owner's trigger rules: a name (a-z 0-9 _ - .) and plain data.
   trigger(event,data={}){

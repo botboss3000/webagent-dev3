@@ -42,6 +42,7 @@ try{
    const request=async(url,method='GET',body)=>{
     if(url==='/agents/one/embed'){if(method==='PUT'){if(body.expected_revision!==stub.embed.revision)throw Object.assign(Error('changed'),{status:409});stub.puts.push({url,body:structuredClone(body)});stub.embed={...stub.embed,revision:stub.embed.revision+1,config:structuredClone(body.config)};}return structuredClone(stub.embed);}
     if(url==='/agents/one/embed/triggers'){if(method==='PUT'){stub.puts.push({url,body:structuredClone(body)});stub.triggers={revision:stub.triggers.revision+1,rules:body.rules};}return structuredClone(stub.triggers);}
+    if(url==='/agents/one/client-pass')return {accounts:'app',own_possible:false};
     if(url!=='/agents/one/chat-config/web')throw Error('Unscoped route '+url);
     if(method==='GET')return view();
     if(body.expected_revision!==stub.revision)throw Object.assign(Error('changed'),{status:409});
@@ -89,6 +90,7 @@ try{
   await layout.getByRole('combobox',{name:'Panel width unit',exact:true}).selectOption('%');
   assert.equal(await field('Panel width').inputValue(),'30');
   await field('Panel width').fill('250');await field('Panel width').blur();
+  assert.equal(await card('Sign-in From Your Website').isVisible(),false,'nothing to set up with the accounts of the app');
   await save();
   await page.getByText('Panel width must be 10 to 100%.').first().waitFor();
   assert.equal(await page.evaluate(()=>stub.patches.length+stub.puts.length),0,'an impossible size is not sent');

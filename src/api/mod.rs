@@ -751,6 +751,9 @@ pub(super) fn router(app: App) -> Router {
         .merge(webagent_browser_relay::router())
         // The Shop ability's connection page (docs/shop.md).
         .merge(webagent_shop_host::router())
+        // Sign-in from a client's own website (docs/website-sign-in.md).
+        .merge(appcore_client_pass_host::connection::router())
+        .route("/embed/{id}/sign-out", post(embed::sign_out))
         .merge(agent_members::router())
         .merge(issues_admin::script_errors_router())
         .merge(self::shared_chat::router())
@@ -793,6 +796,10 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/embed/{id}/guest", post(embed::guest))
         .route("/api/v3/embed/{id}/resume", post(embed::resume))
         .route("/api/v3/embed/redeem", post(embed::redeem))
+        .route(
+            "/api/v3/embed/{id}/identify",
+            post(embed::identify).layer(DefaultBodyLimit::max(MAX_IDENTIFY_BODY)),
+        )
         .route(
             "/api/v3/core/webhook-receive/{id}",
             post(tools::core_webhooks::receive).layer(DefaultBodyLimit::max(16384)),
@@ -1103,6 +1110,9 @@ mod cache_policy_tests {
         assert_eq!(headers["strict-transport-security"], "max-age=31536000");
     }
 }
+
+/// A pass of 4 KB, the website's address and a guest's token.
+const MAX_IDENTIFY_BODY: usize = 6 * 1024;
 
 /// #462: a read that calls a provider with a saved credential moved from GET to POST.
 async fn replaced_by_post() -> ApiError {

@@ -20,6 +20,14 @@
       "window_seconds": 300
     }
   },
+  "client_pass": {
+    "max_lifetime_seconds": 600,
+    "clock_allowance_seconds": 60,
+    "credential_seconds": 3600,
+    "live_credentials_per_person": 4,
+    "passes_per_person_per_minute": 20,
+    "new_people_per_day": 500
+  },
   "outside_agents": {
     "enabled": true
   },

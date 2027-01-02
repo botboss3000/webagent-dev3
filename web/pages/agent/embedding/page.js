@@ -8,6 +8,7 @@ import {mountSavePill} from '../../../components/save-pill/save-pill.js';
 import {linkPill, recordCard, recordFoot, recordsPage, settingCard} from '../../shared/settings-look/records.js';
 import {createRowDraft} from '../../shared/settings-look/row-draft.js';
 import {createWidgetLayout} from './widget-layout.js';
+import {createWebsiteSignIn} from './website-sign-in.js';
 
 const node = (tag, className = '', text = '') => Object.assign(document.createElement(tag), {className, textContent: text});
 // A list of addresses as the rows hold it: one per line.
@@ -80,7 +81,8 @@ export async function renderEmbedding(host, request, {agentId}) {
   const only = [origins.row, pages.row, snippetCard(stack, agentId)];
   const layout = settingCard(stack, 'Layout & Size', 'A website can choose its own in the tag.');
   const events = settingCard(stack, 'Page Triggers', 'Website events that become suggestions next to the chat.');
-  only.push(layout.card, events.card);
+  const signIn = createWebsiteSignIn(stack, request, {agentId});
+  only.push(layout.card, events.card, signIn.card);
   const pill = mountSavePill(host, {
     leavePrompt: 'The embedding options have unsaved changes. Leave them?',
     onReset: async () => { for (const part of parts) part.reset(); },
@@ -109,9 +111,12 @@ export async function renderEmbedding(host, request, {agentId}) {
   }
   function show() {
     for (const element of only) element.hidden = !own.now.enabled;
+    if (signIn.absent) signIn.card.hidden = true;
     pill.set({problems: problems(), changes: parts.flatMap(part => part.changes()).map(({label, undo}) => ({label, undo: async () => undo()}))});
   }
   show();
+  // Saved at once and by itself, so it ends no other visitor's chat the way the settings above do.
+  signIn.ready.then(show);
   const drawn = await createWidgetLayout(layout, request, {agentId, changed});
   if (!host.isConnected) return;
   if (drawn) parts.push(drawn);

@@ -3003,6 +3003,7 @@ async fn address_lookup_is_keyed_stable_and_ignores_case() {
         .unwrap();
 }
 
+mod client_pass;
 mod guest_log_flows;
 mod two_groups;
 

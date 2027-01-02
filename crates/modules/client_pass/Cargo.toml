@@ -1,0 +1,20 @@
+[package]
+name = "appcore-client-pass"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The rules of the website pass: a client's own server signs a short statement of who is signed
+# in on its website. Rules only: no database, no routes, no clock (callers pass the time in).
+[dependencies]
+appcore-signed-token = { path = "../../signed-token" }
+base64 = "=0.22.1"
+# HMAC in constant time and the random key bytes; already locked through rustls.
+ring = "0.17"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# SecretBytes: the key, wiped when dropped. ring's own copy, made for each check, is not.
+webagent-platform = { path = "../../platform" }
+
+[lints]
+workspace = true

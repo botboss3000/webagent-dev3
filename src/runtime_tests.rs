@@ -39,6 +39,7 @@ mod accounts_move_tests;
 mod approvals_tests;
 pub(crate) mod catalog_calls_tests;
 mod catalog_switch_tests;
+mod client_pass_tests;
 mod context_tests;
 mod gate_window_tests;
 mod handover_tests;

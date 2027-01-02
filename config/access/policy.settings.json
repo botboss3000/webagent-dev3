@@ -1510,6 +1510,120 @@
       "bounds": "validator"
     },
     {
+      "id": "access.client_pass.max_lifetime_seconds",
+      "description": "How long a pass from a client's website may be valid at most, in seconds (60 to 600). A longer one is refused.",
+      "type": "integer",
+      "pointer": "/client_pass/max_lifetime_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "a website pass may last at most 5 minutes",
+        "shorten how long sign-in passes from websites are valid"
+      ],
+      "areas": [
+        "accounts",
+        "widget",
+        "security"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "access.client_pass.clock_allowance_seconds",
+      "description": "How far the clock of a client's server may differ from this one when a website pass is checked, in seconds (0 to 60).",
+      "type": "integer",
+      "pointer": "/client_pass/clock_allowance_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "allow less clock difference for website passes",
+        "website passes are refused because of the clock"
+      ],
+      "areas": [
+        "accounts",
+        "widget",
+        "security"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "access.client_pass.credential_seconds",
+      "description": "How long somebody who came in with a website pass stays signed in before the website has to give a new pass, in seconds (300 to 3600). Shorter means people the website removed lose access sooner.",
+      "type": "integer",
+      "pointer": "/client_pass/credential_seconds",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "people from a website must be confirmed again every 30 minutes",
+        "how long does a sign-in from a website last"
+      ],
+      "areas": [
+        "accounts",
+        "widget",
+        "security"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "access.client_pass.live_credentials_per_person",
+      "description": "On how many pages or devices at once one person from a client's website can be signed in (1 to 16). One more ends the oldest.",
+      "type": "integer",
+      "pointer": "/client_pass/live_credentials_per_person",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let website customers use the chat on 8 devices",
+        "how many tabs can a website customer have open"
+      ],
+      "areas": [
+        "accounts",
+        "widget",
+        "security"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "access.client_pass.passes_per_person_per_minute",
+      "description": "Most website passes accepted for one person per minute (1 to 120).",
+      "type": "integer",
+      "pointer": "/client_pass/passes_per_person_per_minute",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "limit sign-ins per website customer",
+        "a website customer gets try again in one minute"
+      ],
+      "areas": [
+        "accounts",
+        "widget",
+        "security"
+      ],
+      "bounds": "validator"
+    },
+    {
+      "id": "access.client_pass.new_people_per_day",
+      "description": "Most new people who can come in from one client's website per day (1 to 100000). People who were here before always can.",
+      "type": "integer",
+      "pointer": "/client_pass/new_people_per_day",
+      "layers": [
+        "app"
+      ],
+      "examples": [
+        "let more new website customers in per day",
+        "limit new people from a client's website to 100 a day"
+      ],
+      "areas": [
+        "accounts",
+        "widget",
+        "security"
+      ],
+      "bounds": "validator"
+    },
+    {
       "id": "access.outside_agents.enabled",
       "description": "Outside agents: people may connect assistants such as Claude or ChatGPT to an agent (MCP and A2A), where the agent's own switches on its Abilities page allow it. Off: every connection is paused, for all agents, and works again when this is switched on.",
       "type": "boolean",

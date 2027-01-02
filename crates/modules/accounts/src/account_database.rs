@@ -3,6 +3,7 @@
 //!
 //! The files, locks and keys are `webagent_accounts_host::place`; `docs/account-databases.md`
 //! describes the whole.
+use crate::client_connections::CLIENT_TABLES;
 use crate::groups::{self, AccountsId};
 use crate::{RecordCodec, Repository};
 use anyhow::{ensure, Result};
@@ -39,9 +40,10 @@ pub const EVENT_KINDS: &[&str] = &[
     "second_factors_removed",
     "second_factors_removed_by_administrator",
     "second_factors_removed_by_reset",
+    "client_pass_changed",
 ];
 
-/// Every table of the file.
+/// Every table of the file; a client group has [`CLIENT_TABLES`] too.
 pub(crate) const TABLES: [&str; 15] = [
     "user_accounts",
     "user_profiles",
@@ -188,7 +190,8 @@ pub async fn description(file: &mut SqliteConnection, group: &AccountsId) -> Res
         row.try_get::<&str, _>("accounts_id")? == group.as_str(),
         "The file holds another group's accounts"
     );
-    for table in TABLES {
+    let of_clients = CLIENT_TABLES.iter().filter(|_| !group.is_app());
+    for table in TABLES.iter().chain(of_clients) {
         ensure!(is_there(file, table).await?, "Table {table} is missing");
     }
     Ok(Description {
@@ -220,13 +223,14 @@ const SIGN_INS: [(&str, &str); 3] = [
 ];
 /// The same in the application database only: website widgets, event readers, and notification
 /// devices with their messages and the key they were made for.
-const APP_SIGN_INS: [(&str, &str); 4] = [
+const APP_SIGN_INS: [(&str, &str); 5] = [
     (
         DOCS,
-        "key GLOB 'embed:credential:*' OR key GLOB 'embed:challenge:*'
+        "key GLOB 'embed:credential:*' OR key GLOB 'embed:pass:*' OR key GLOB 'embed:challenge:*'
             OR key GLOB 'embed:resume:*' OR key GLOB 'notification_reader:*' OR key='push_server_key'",
     ),
     ("embed_resume", "1"),
+    ("embed_pass", "1"),
     ("push_device", "1"),
     ("push_job", "1"),
 ];

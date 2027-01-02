@@ -138,6 +138,16 @@ pub fn private(agent: &str) -> bool {
         || webagent_configuration::built_in::fixed_name(agent).is_some()
 }
 
+/// Whether the stored membership `raw` is only what the website chat writes when it lets a guest
+/// in. An operator's own choice of Visitor looks the same but for `by_operator`.
+pub(crate) fn is_guest_entry(raw: &Value) -> bool {
+    raw["relationship"] == "caller"
+        && raw["origin"] == "explicit"
+        && raw["capability_level_id"] == VISITOR
+        && raw["revision"] == 1
+        && raw["by_operator"] != true
+}
+
 /// Whether the stored membership `raw` was written by a decision about this person, an operator's
 /// or their own, not by the automatic access every visit re-reads.
 fn decided(raw: &Value) -> bool {

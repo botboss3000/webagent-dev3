@@ -48,7 +48,8 @@ in at (`home_agent` in `/auth/me`).
 
 Limits per internet address are shared by all groups. They are looked at before a client's file is opened, so an address over its
 limit opens none (a guest who comes back with a cookie of that group is no try); the try itself is counted afterwards, as for the app's own accounts. Wrong passwords are counted per group and name. New accounts in a
-client's group have a limit for 24 hours, `client_accounts.new_accounts_per_group_per_day` (200), instead of the app's own.
+client's group have a limit for 24 hours, `client_accounts.new_accounts_per_group_per_day` (200), instead of the app's own. People who come with a
+pass of the client's website have a limit of their own ([website-sign-in.md](website-sign-in.md)).
 
 ## Mail and clean-up
 
@@ -60,7 +61,8 @@ other mails name the app.
 ## Guests
 
 - On a website, the browser keeps its guest under `guest_scope` from the widget's descriptor: one name for all agents with the
-  same accounts, a different one for every other group. The widget of an agent with accounts of its own has guests only; signing in to those accounts is for the agent's chat in the app.
+  same accounts, a different one for every other group. The widget of an agent with accounts of its own has guests, and with the sign-in from the
+  client's website switched on the people signed in there ([website-sign-in.md](website-sign-in.md)); a sign-in with name and password is for the agent's chat in the app.
 - Visitors of outside agents are made in the agent's group.
 - An expired guest is deleted in its own group. While that cannot be opened, the guest stays and is visited again in an hour.
 - The administrator's list of new guests shows those of client groups without details.

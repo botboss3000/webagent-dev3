@@ -104,6 +104,11 @@ export function createSuggestionStore(agentId, { session = globalThis.sessionSto
       save();
       return made;
     },
+    /** Nothing is kept of this visitor. */
+    forget() {
+      list = [];
+      for (const [storage, key] of [[session, keys.visit], [local, keys.days], [local, keys.history]]) try { storage?.removeItem(key); } catch { /* storage blocked: page only */ }
+    },
     /** Remove and return the suggestion of rule `id` (undefined when none). */
     take(id) {
       const item = list.find((entry) => entry.id === id);

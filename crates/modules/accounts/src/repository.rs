@@ -43,7 +43,7 @@ pub enum GuestDeletion {
 }
 /// The account record of `id` when it is a plain guest: role guest, not a test account and
 /// never upgraded (its username is still its id); read inside the caller's write transaction.
-async fn plain_guest(
+pub(crate) async fn plain_guest(
     tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
     store: &Repository<'_, impl RecordCodec>,
     id: &str,

@@ -9,6 +9,8 @@ mod address_lookup;
 mod auth_ceremonies;
 mod authentication;
 mod cbor;
+pub mod client_connections;
+pub mod client_people;
 pub mod group_making;
 pub mod groups;
 pub mod guest_archive;
@@ -158,6 +160,9 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         guest_log::detail_schema(self.accounts).await?;
         password_reset::schema(self.accounts).await?;
         mail_stage::schema(self.accounts).await?;
+        if !self.group.is_app() {
+            client_connections::schema(self.accounts).await?;
+        }
         account_rows::ensure_auth_epoch_column(self.accounts).await
     }
     /// The account's plain `auth_epoch`, raised by every change to its row. `None` (no row, or

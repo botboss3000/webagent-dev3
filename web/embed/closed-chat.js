@@ -132,6 +132,8 @@ export function createClosedChat({ key, read, tell, doc = document, store = () =
       if (record) { record.shown = null; record.watching = false; }
       keep();
     },
+    /** Nothing of this visit is kept: somebody else may use the browser next. */
+    forget() { stop(); record = null; keep(); },
     /** A run of the chat ended behind the closed window, as the chat's own updates say. */
     ran(id) {
       if (record?.id !== id) record = { id, open: false, seen: null, shown: null };
