@@ -1318,7 +1318,7 @@ pub(crate) async fn sites(
             let id = site["id"].as_str().unwrap_or(&own);
             Some(json!({"id":id,"origin":origin,"saved_at":site["saved_at"],
                 "last_used":site["last_used"],"status":site["status"],"vault":site["vault"],
-                "other_owner":id != own,
+                "other_owner":id != own,"saved_in":rules::sign_ins::saved_in(site),
                 "steps":site["steps"].as_array().map_or(0, Vec::len)}))
         })
         .collect();
@@ -1447,7 +1447,7 @@ async fn save_site(
             "output":"This site's sign-in is too large to save"}),
         );
     }
-    store.put(&site_key(origin, reach), &record).await?;
+    sign_ins::keep(store, &site_key(origin, reach), record).await?;
     Ok(Value::Null)
 }
 
@@ -3736,6 +3736,16 @@ mod tests {
             })
             .collect();
         rows.sort();
+        // Both saves say where they were made, and each one told its person.
+        for row in listed["sites"].as_array().unwrap() {
+            assert_eq!(row["saved_in"], "the server browser, by an agent");
+        }
+        let told = webagent_notifications_host_storage::UserNotices::notices(&*store)
+            .await
+            .unwrap();
+        assert_eq!(told["unread"], 2, "{told}");
+        let newest = told["notices"][0]["message"].as_str().unwrap();
+        assert!(newest.contains(site) && newest.contains("replaced"));
         let mut expected = vec![
             (site_id(site, &PersonalReach::All), false),
             (site_id(site, &bob), true),

@@ -10,7 +10,7 @@ export const KINDS = {
   message: ['Messages from the team', 'An answer to something you wrote'],
   announce: ['Announcements', 'News for everyone who uses the app'],
   model: ['Model problems', 'A model stopped working or works again, with the agents it affects'],
-  security: ['Account security', 'Sign-in changes, new devices, connected agents'],
+  security: ['Account security', 'Sign-in changes, new devices, connected agents, saved website sign-ins'],
   billing: ['Plan and billing', 'Payments, credit and plan changes'],
   storage: ['Storage', 'Nearly full, full, or cleaned up'],
 };

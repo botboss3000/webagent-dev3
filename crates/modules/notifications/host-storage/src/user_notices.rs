@@ -1,6 +1,6 @@
 use anyhow::{bail, Result};
 use serde_json::{json, Value};
-use sqlx::Row;
+use sqlx::{Row, SqliteConnection};
 use webagent_storage_host::StorageStore;
 
 const KEEP_SECONDS: i64 = 30 * 86_400;
@@ -84,12 +84,50 @@ async fn add(
     severity: &str,
     message: &str,
 ) -> Result<()> {
+    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
+    insert(store, &mut tx, reference, kind, severity, message).await?;
+    tx.commit().await?;
+    Ok(())
+}
+
+/// [`UserNotices::add_notice`] inside the caller's transaction on the account's own database
+/// (`store.pool`), so that what happened and the word about it are kept together or not at all. It
+/// takes the place of an earlier one with the same `reference`, as a new and unread one; when that
+/// one was still unread, `unread` is said too.
+pub fn add_notice_in<'a>(
+    store: &'a StorageStore,
+    conn: &'a mut SqliteConnection,
+    reference: &'a str,
+    kind: &'a str,
+    severity: &'a str,
+    message: &'a str,
+    unread: &'a str,
+) -> impl std::future::Future<Output = Result<()>> + Send + 'a {
+    webagent_boundary::future(async move {
+        let read: Option<Option<i64>> =
+            sqlx::query_scalar("DELETE FROM user_notices WHERE reference=? RETURNING read_at")
+                .bind(reference)
+                .fetch_optional(&mut *conn)
+                .await?;
+        let missed = if read == Some(None) { unread } else { "" };
+        let message = format!("{message}{missed}");
+        insert(store, conn, Some(reference), kind, severity, &message).await
+    })
+}
+
+async fn insert(
+    store: &StorageStore,
+    conn: &mut SqliteConnection,
+    reference: Option<&str>,
+    kind: &str,
+    severity: &str,
+    message: &str,
+) -> Result<()> {
     if !SEVERITIES.contains(&severity) || kind.is_empty() || kind.len() > 64 {
         bail!("Invalid notification");
     }
     let message: String = message.chars().take(MAX_MESSAGE_CHARS).collect();
     let now = webagent_host_core::now() as i64;
-    let mut tx = store.pool.begin_with("BEGIN IMMEDIATE").await?;
     sqlx::query(
         "INSERT INTO user_notices(kind,severity,body,created_at,reference) VALUES(?,?,?,?,?)
         ON CONFLICT(reference) WHERE reference IS NOT NULL DO NOTHING",
@@ -99,7 +137,7 @@ async fn add(
     .bind(store.encode_user_record(&json!({"message": message}))?)
     .bind(now)
     .bind(reference)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
     sqlx::query(
         "DELETE FROM user_notices WHERE created_at<? OR id NOT IN
@@ -107,9 +145,8 @@ async fn add(
     )
     .bind(now - KEEP_SECONDS)
     .bind(KEEP_ROWS)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    tx.commit().await?;
     Ok(())
 }
 

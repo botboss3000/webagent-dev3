@@ -26,7 +26,7 @@ the open app, and the phone (every device with notifications on).
 | `message` messages from the team | the app | always | on | on |
 | `announce` announcements | the app | always | on | never |
 | `model` model problems | the app | on | on | on |
-| `security` account security and devices | the app | always | on | never |
+| `security` account security, devices and saved website sign-ins | the app | always | on | never |
 | `billing` | the app | on | on | never |
 | `storage` | the app | on | off | never |
 

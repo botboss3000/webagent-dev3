@@ -19,7 +19,7 @@ export function wording({ origin, password, update, ownerOnly }) {
       `Saved in your account, encrypted: ${what}.`,
       'It is kept up to date while you use the website here, where the page shows that you are signed in.',
       `Used only at ${site}, ${ownerOnly ? 'by agents of this agent’s owner and your own' : 'by your agents and the app’s'}.`,
-      'You can remove it under Browser Control, Signed-in sites.',
+      'You can remove it under Manage account, Signed-in Sites.',
     ].join(' '),
   };
 }
@@ -81,7 +81,7 @@ export function createSignInCard(answer) {
     now = null;
     if (!yes) { away(); return; }
     if (got?.saved) timer = setTimeout(away, GONE_MS);
-    draw(got?.saved ? { title: `Saved for ${siteOf(origin)}.`, text: 'You find it under Browser Control, Signed-in sites.' } : { title: 'Not saved', text: got?.problem || 'The browser was closed meanwhile.' }, false);
+    draw(got?.saved ? { title: `Saved for ${siteOf(origin)}.`, text: 'You find it under Manage account, Signed-in Sites.' } : { title: 'Not saved', text: got?.problem || 'The browser was closed meanwhile.' }, false);
   }
   // A press leaves the keyboard with the website.
   element.addEventListener('mousedown', (event) => { if (event.target.closest('button')) event.preventDefault(); });

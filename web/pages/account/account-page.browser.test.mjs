@@ -102,6 +102,8 @@ function answer(s, method, route, body) {
     case 'GET /push': return ok({ available: false, account: guest });
     case 'GET /browser/devices': return ok({ devices: [] });
     case 'GET /browser/consents': return ok({ consents: [] });
+    case 'GET /browser/sites': return ok({ sites: s.sites || [] });
+    case 'DELETE /browser/sites/a': s.sites = s.sites.filter((one) => one.id !== 'a'); return ok({ removed: true });
     case 'GET /outside-connections': return ok(s.outside);
     case 'GET /models/agents': return ok({ agents: [{ name: 'Helper', short_name: 'helper', status: 'active' }, { name: 'Second', short_name: 'second', status: 'active' }] });
     case 'GET /outside-tokens/ways/helper': return ok({ ways: ['mcp_tools', 'mcp_agent'] });
@@ -141,7 +143,7 @@ for (const width of [PHONE, COMPUTER]) {
   test(`rows show their state and open one at a time at ${width}px`, { timeout: 30000 }, async () => {
     const p = await open(width);
     // Notifications answers "not available" here, so its row is left out.
-    assert.deepEqual(await p.shown(), [['You', 'profile', 'security', 'zone'], ['Account', 'plan', 'own'], ['Devices', 'browsers', 'linked']]);
+    assert.deepEqual(await p.shown(), [['You', 'profile', 'security', 'zone'], ['Account', 'plan', 'own', 'sites'], ['Devices', 'browsers', 'linked']]);
     assert.equal(await p.row('profile').locator('.account-state').textContent(), 'mira@example.com');
     assert.equal(await p.row('browsers').locator('.account-state').textContent(), '3 browsers');
     await p.toggle('zone'); await p.says('zone', 'Your agents use it');
@@ -228,6 +230,25 @@ test('Signed-in browsers: sign out everywhere else asks once and keeps this brow
 });
 
 for (const width of [PHONE, COMPUTER]) {
+  test(`Signed-in sites: each says where it was saved, an old one does not, and Remove asks first, at ${width}px`, { timeout: 30000 }, async () => {
+    const site = (id, over) => ({ id, origin: `https://${id}.example.com`, saved_at: NOW, last_used: NOW, status: 'signed_in', steps: 2, vault: [], ...over });
+    const p = await open(width, { sites: [site('a', { saved_in: 'your linked browser \u201cChrome on the laptop in the office upstairs\u201d' }), site('b', { saved_in: null })] });
+    assert.equal(await p.row('sites').locator('.account-state').textContent(), '2 sites');
+    await p.toggle('sites'); await p.says('sites', 'a.example.com');
+    const lines = await p.row('sites').locator('.list-hint').allInnerTexts();
+    assert.match(lines[0], /\nSaved .+ from your linked browser \u201cChrome on the laptop in the office upstairs\u201d \u00b7 last used/);
+    assert.match(lines[1], /Saved [^\u00b7]+ \u00b7 last used/); assert.ok(!lines[1].includes(' from '));
+    const wide = await p.page.evaluate(() => [document.documentElement.scrollWidth, innerWidth]);
+    assert.ok(wide[0] <= wide[1], `nothing sticks out sideways (${wide})`);
+    await p.row('sites').getByRole('button', { name: 'Remove' }).first().click();
+    assert.deepEqual(p.writes(), [], 'nothing is sent before the answer');
+    await p.page.getByRole('dialog').getByRole('button', { name: 'Remove', exact: true }).click();
+    await p.says('sites', 'The sign-in for https://a.example.com is removed.');
+    assert.deepEqual(p.writes().map((c) => c.key), ['DELETE /browser/sites/a']);
+    await p.page.waitForFunction(() => document.querySelector('[data-row="sites"] .account-state').textContent === '1 site');
+    await p.done();
+  });
+
   test(`a guest gets the sign-in form, and nothing is asked that the server refuses guests, at ${width}px`, { timeout: 30000 }, async () => {
     const p = await open(width, GUEST);
     assert.deepEqual(await p.shown(), [['Account', 'zone', 'plan'], ['Devices', 'browsers', 'push', 'linked']]);
@@ -249,7 +270,7 @@ for (const width of [PHONE, COMPUTER]) {
 for (const width of [PHONE, COMPUTER]) {
   test(`Connected agents: who, what, until when and why it is paused, at ${width}px in both themes`, { timeout: 30000 }, async () => {
     const p = await open(width, { outside: connected() }), body = p.row('connected').locator('.account-body');
-    assert.deepEqual((await p.shown())[1], ['Account', 'plan', 'own', 'connected']);
+    assert.deepEqual((await p.shown())[1], ['Account', 'plan', 'own', 'connected', 'sites']);
     assert.equal(await p.row('connected').locator('.account-state.is-warn').textContent(), '2 stopped');
     await p.toggle('connected'); await p.says('connected', 'Asks Helper (MCP)');
     for (const text of ['claude.ai', 'Used just now', 'Uses Helper’s tools (MCP)', 'localhost (not checked)', 'Not used yet', 'Asks an agent you can’t use now (A2A)',

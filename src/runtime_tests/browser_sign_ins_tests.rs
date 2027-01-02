@@ -7,6 +7,7 @@ use super::*;
 use crate::personal_reach_moved_tests::people;
 use webagent_access_host_storage::{AccessRepositoryStore, AccountsInit, CapabilityStore};
 use webagent_browser::SITE_PREFIX;
+use webagent_notifications_host_storage::UserNotices;
 
 const SHOP: &str = "https://shop.invalid";
 /// Typed by nobody else, so it can be looked for everywhere.
@@ -95,6 +96,16 @@ async fn kept(app: &App, user: &str, prefix: &str) -> Vec<Value> {
     store.list(prefix).await.unwrap()
 }
 
+/// What `user` was told about their account, newest first.
+async fn told(app: &App, user: &str) -> Vec<String> {
+    let store = app.store.for_user(user).await.unwrap();
+    let page = store.notices().await.unwrap();
+    let notices = page["notices"].as_array().unwrap();
+    assert!(notices.iter().all(|it| it["kind"] == "account_security"));
+    let text = |it: &Value| it["message"].as_str().unwrap().to_owned();
+    notices.iter().map(text).collect()
+}
+
 #[tokio::test]
 async fn a_saved_sign_in_is_kept_whole_renewed_and_removed_whole() {
     let (_root, app) = fixture().await;
@@ -129,6 +140,14 @@ async fn a_saved_sign_in_is_kept_whole_renewed_and_removed_whole() {
     assert_eq!(password.unwrap()["origin"], SHOP);
     assert_eq!(site["vault"].as_array().unwrap().len(), 2);
     assert_eq!(site["steps"][0]["selector"], "#user");
+
+    assert_eq!(site["saved_by"], json!({"kind":"app"}));
+    let word = told(&app, "admin").await;
+    assert_eq!(word.len(), 1);
+    assert!(
+        word[0].contains(SHOP) && word[0].contains("was saved from the browser inside the app")
+    );
+    assert!(!word[0].contains(TYPED) && !word[0].contains("ann"));
 
     // A newer session goes in; one of another version does not.
     let (_, done) = ask(&app, &admin, AGENT, renew(&saved["version"], "two")).await;
@@ -504,6 +523,24 @@ async fn the_persons_own_browser_saves_a_login_and_never_a_session() {
     assert_eq!(site["cookies"], json!([]));
     assert_eq!(site["steps"][0]["selector"], "#user");
     assert_eq!(kept(&app, "admin", "core_vault:").await.len(), 2);
+
+    assert_eq!(site["saved_by"]["kind"], "linked");
+    let name = site["saved_by"]["name"].as_str().unwrap().to_owned();
+    assert!(!name.is_empty());
+    let first = told(&app, "admin").await;
+    assert_eq!(first.len(), 1, "what was refused tells nothing");
+    assert!(first[0].contains(&name) && first[0].contains(SHOP));
+    assert!(!first[0].contains(TYPED) && !first[0].contains("ann"));
+    let (status, _) = extension(&app, &secret, "sign-in", save(SHOP, &saved["version"])).await;
+    assert_eq!(status, StatusCode::OK);
+    let both = told(&app, "admin").await;
+    // One for each website and browser: many saves push nothing else out.
+    assert!(
+        both.len() == 1 && both[0].contains("was replaced"),
+        "{both:?}"
+    );
+    assert!(both[0].contains("an earlier save from that browser"));
+    let saved = json!({"version":kept(&app, "admin", SITE_PREFIX).await[0]["version"]});
 
     // A card that spoke of an older one changes nothing.
     let (status, _) = extension(&app, &secret, "sign-in", save(SHOP, &Value::Null)).await;

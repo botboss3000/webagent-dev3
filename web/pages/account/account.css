@@ -95,3 +95,6 @@
 @media (prefers-reduced-motion: reduce) {
   .account-chevron { transition: none; }
 }
+
+/* Several lines about one thing. */
+.account-section .account-lines { white-space: pre-line; overflow-wrap: anywhere; }

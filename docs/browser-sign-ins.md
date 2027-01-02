@@ -1,7 +1,7 @@
 ---
 status: living
 summary: Saving a sign-in the person made in the browser inside the app, so that the agent can go on there in the server browser - when the card appears, what is kept after Save and where, how the session is renewed, what ends it, and why the agent, the chat and the website never see it
-covers: web/pages/agent/browser/signin.js, web/pages/agent/browser/signin-watch.js, web/pages/agent/browser/sign-in-card.js, crates/modules/browser/host/sign_ins.rs, crates/modules/browser/src/sign_ins.rs
+covers: web/pages/shared/saved-sites.js, web/pages/account/saved-sites.js, web/pages/agent/browser/signin.js, web/pages/agent/browser/signin-watch.js, web/pages/agent/browser/sign-in-card.js, crates/modules/browser/host/sign_ins.rs, crates/modules/browser/src/sign_ins.rs
 ---
 
 # Saving a sign-in from the browser inside the app
@@ -48,6 +48,16 @@ One save is one step in the person's own store: all of it or nothing.
 - A password saved this way is typed only into a password field (`password_only`), by the agent's `browser_sign_in` and by the saved steps alike; anywhere else the server browser refuses. The Git tools, Cloudflare and plugins refuse an entry with this `purpose`, and no credential form or token page can replace it.
 - On an agent of another owner the sign-in is kept apart, beside the person's own, and opens for that owner's agents only (PERSONAL-REACH). The person's own agents don't open it, but can type its vault entries on that website, as they can all of the person's.
 
+## Who saved it
+
+The record says in which browser it was saved (`saved_by`): the browser inside the app, a linked browser with the name it had then, or the server browser when an agent
+saved it with `save_login`. **Signed-in sites** shows that with the time. A sign-in saved before 2027-01-02 has no `saved_by`, and the page then names no browser. Keeping a session up to date changes neither.
+When only a session is saved and an earlier login stays, the record keeps that login's browser too (`login_by`), and the page names both. A sign-in an agent saves with entries of such a login says only "the server browser".
+
+Every save, also one that replaces an older sign-in, adds an entry of the type Account security to the person's notifications ([agent-notifications.md](agent-notifications.md)):
+the website, the browser and how to undo it, never the user name or the password. Each website and browser has one entry: the next save there replaces it as a new, unread one, which says so when the earlier one was not read yet. So repeated saves push nothing else out. It is written in the same step as the sign-in (`write` in `host/sign_ins.rs`), so there is none without the other. Somebody who got hold
+of a linked browser's secret could save a login of their own, but not unseen. The browser's name is the one given when it was linked; it stands in quotes, without characters that could change the words around it.
+
 ## From the person's own browser
 
 The extension shows the card from version 0.22.0 on (`docs/browser-extension-takeover.md`, "Saving a sign-in"). It needs the agent's Browser setting **My browser, then server** (`own_server`, [browser-page-away.md](browser-page-away.md)); with any other, no login is offered or taken.
@@ -73,7 +83,7 @@ The server browser renews the cookies as before when it signs in again. It too w
 
 ## Removing it
 
-Browser Control, **Signed-in sites** lists it. **Remove sign-in** deletes the record with the two vault entries the card made; entries saved in another way stay. It does not sign the
+**Signed-in Sites** in Manage account lists it with the browser it was saved in, for everybody. Browser Control on an agent's Abilities page lists the same ones for those who manage the agent. **Remove sign-in** deletes the record with the two vault entries the card made; entries saved in another way stay. It does not sign the
 person out at the website, and a renewal that arrives later changes nothing. Clearing the browsing data in the app removes nothing from the account.
 
 ## Limits
@@ -87,5 +97,5 @@ person out at the website, and a renewal that arrives later changes nothing. Cle
 
 ## Tests
 
-`src/runtime_tests/browser_sign_ins_tests.rs` (who may, what is kept, removal, renewal, another owner), `a_password_from_the_apps_browser_goes_only_into_a_password_field`
+`src/runtime_tests/browser_sign_ins_tests.rs` (who may, what is kept, removal, renewal, another owner, what the person is told), `a_password_from_the_apps_browser_goes_only_into_a_password_field`
 (`crates/modules/worker/src/browser/tests.rs`), `signin.test.mjs`, `signin-watch.test.mjs` and `sign-in.browser.test.mjs` in `web/pages/agent/browser/`.

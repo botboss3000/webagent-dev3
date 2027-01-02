@@ -8,7 +8,9 @@ use axum::{http::HeaderMap, Extension};
 use webagent_access::personal_reach::PersonalReach;
 use webagent_access_host_storage::AccessPolicyStore;
 use webagent_browser as rules;
+use webagent_browser::sign_ins::SavedBy;
 use webagent_browser_relay::{app_person, page_opens};
+use webagent_notifications_host_storage::add_notice_in;
 use webagent_storage::docs;
 
 const VAULT: &str = "core_vault:";
@@ -22,6 +24,8 @@ struct Keeper {
     store: Store,
     reach: PersonalReach,
     owner: String,
+    /// The linked browser that asks, its id and name; `None` for the browser inside the app.
+    linked: Option<(String, String)>,
 }
 
 /// What a Save leaves for the page: nothing of what it sent.
@@ -192,9 +196,12 @@ async fn extension_keeper(
     };
     let agent = place.agent_id;
     let moves = access::browser_choice::own_may_move;
-    let Some(keeper) = keeper(app, &device.user, &agent, moves).await? else {
+    let Some(mut keeper) = keeper(app, &device.user, &agent, moves).await? else {
         return Ok(None);
     };
+    let linked = format!("{}{}:{}", super::DEVICES, device.user, device.id);
+    let linked = store.get(&linked).await?.unwrap_or_default();
+    keeper.linked = Some((device.id.clone(), text(&linked["name"])));
     if !page_opens(app, &device.user, &agent, &[sid], origin).await? {
         return Ok(None);
     }
@@ -244,6 +251,7 @@ async fn keeper(
         store: app.store.for_user(user).await?,
         reach: access.personal_reach(),
         owner: access.agent_owner_id.clone(),
+        linked: None,
     }))
 }
 
@@ -280,11 +288,16 @@ async fn save(
             return Ok(Kept::Better);
         }
     }
+    let replaced = before.is_some();
     let mut changed = Vec::new();
+    let mut login_by = Value::Null;
     let (steps, login_url) = match &login {
         // The way to sign in again stays: this session has no better one.
         None => match before.filter(rules::sign_ins::has_steps) {
-            Some(before) => (before["steps"].clone(), text(&before["login_url"])),
+            Some(before) => {
+                login_by = rules::sign_ins::login_by(&before);
+                (before["steps"].clone(), text(&before["login_url"]))
+            }
             None => (json!([]), format!("{origin}/")),
         },
         Some(login) => {
@@ -305,19 +318,57 @@ async fn save(
         }
     };
     let version = Uuid::new_v4().to_string();
+    let saved_by = match &keeper.linked {
+        Some((device, name)) => SavedBy::Linked { device, name },
+        None => SavedBy::App,
+    };
     let record = json!({"origin":origin,"cookies":cookies,"vault":rules::step_vaults(&steps),
         "steps":steps,"login_url":login_url,"saved_at":now(),"last_used":now(),
-        "status":"signed_in","owner":keeper.owner,"id":id,"version":version});
+        "status":"signed_in","owner":keeper.owner,"id":id,"version":version,
+        "saved_by":saved_by.record(),"login_by":login_by});
     if serde_json::to_vec(&record)?.len() > rules::SITE_MAX_BYTES {
         return Ok(Kept::TooLarge);
     }
-    store.write_document(&mut tx, &key, &record).await?;
+    write(store, &mut tx, &key, &record, replaced).await?;
     tx.commit().await?;
     changed.push(key);
     for key in &changed {
         store.invalidate_document(key);
     }
     Ok(Kept::Saved(version))
+}
+
+/// Writes a sign-in that was just saved, with the notification its person gets about it: both or
+/// neither, as somebody else may have saved it in their name.
+async fn write(
+    store: &Store,
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    key: &str,
+    record: &Value,
+    replaced: bool,
+) -> Result<()> {
+    store.write_document(tx, key, record).await?;
+    let told = rules::sign_ins::saved_notice(record, replaced);
+    let reference = rules::sign_ins::notice_reference(record);
+    let severity = if rules::sign_ins::from_linked(record) {
+        "warning"
+    } else {
+        "info"
+    };
+    let kind = "account_security";
+    let unread = rules::sign_ins::SAVED_BEFORE;
+    add_notice_in(store, tx, &reference, kind, severity, &told, unread).await
+}
+
+/// Keeps `record`, which an agent's approved `save_login` made in the server browser.
+pub(super) async fn keep(store: &Store, key: &str, mut record: Value) -> Result<()> {
+    record["saved_by"] = SavedBy::Server.record();
+    let mut tx = store.pool_for(key).begin_with("BEGIN IMMEDIATE").await?;
+    let replaced = docs::read(&mut tx, key).await?.is_some();
+    write(store, &mut tx, key, &record, replaced).await?;
+    tx.commit().await?;
+    store.invalidate_document(key);
+    Ok(())
 }
 
 /// Newer cookies for the sign-in `version`, as long as it is the one that is kept.

@@ -93,6 +93,9 @@ const ROWS = {
       return connections.length ? connections.length + (more ? '+' : '') + (connections.length === 1 ? ' connection' : ' connections') : 'None';
     },
     mount: (host, page) => import('../../components/connected-agents/connected-agents.js').then((m) => m.mountConnectedAgents(host, page.request)) },
+  sites: { icon: 'globe', title: 'Signed-in Sites', watch: /^\/browser\/sites/,
+    state: async (read) => { const n = (await read('/browser/sites')).sites.length; return n ? count(n, 'site') : 'None'; },
+    mount: (host, page) => import('./saved-sites.js').then((m) => m.mountSavedSites(host, page.request)) },
   own: { icon: 'server', title: 'My Models', watch: /^\/models\/(me|bridge)/,
     state: async (read) => { const n = Object.keys((await read('/models/me/models')).entries).length; return n ? count(n, 'model') : 'None'; },
     mount: (host, page) => import('./my-models.js').then((m) => m.mountMyModels(host, page.request)) },
@@ -100,7 +103,7 @@ const ROWS = {
 
 const GROUPS = [
   ['You', ['profile', 'security', 'zone']],
-  ['Account', ['plan', 'own', 'connected']],
+  ['Account', ['plan', 'own', 'connected', 'sites']],
   ['Devices', ['browsers', 'push', 'linked']],
 ];
 // A guest gets the sign-in form on top of Account; what needs an account is left out.

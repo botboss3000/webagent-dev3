@@ -101,7 +101,7 @@ async function check(phone) {
   for (const card of [over, inChat]) {
     await card.getByText('Save this sign-in for shop.example?').waitFor();
     const text = await card.innerText();
-    for (const part of ['when you close the app', 'encrypted: your user name, your password', 'kept up to date', 'Used only at shop.example, by your agents', 'Signed-in sites']) assert.ok(text.includes(part), part);
+    for (const part of ['when you close the app', 'encrypted: your user name, your password', 'kept up to date', 'Used only at shop.example, by your agents', 'Signed-in Sites']) assert.ok(text.includes(part), part);
     assert.equal(await button(card, 'Close').isVisible(), false);
   }
   await shot('offer');

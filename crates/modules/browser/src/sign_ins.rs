@@ -166,6 +166,121 @@ pub fn made_for(entry: &Value, site: &str) -> bool {
     entry["purpose"] == PURPOSE && entry["site"] == site
 }
 
+/// The browser a sign-in was saved in, as the record's `saved_by` keeps it.
+#[derive(Clone, Copy, Debug)]
+pub enum SavedBy<'a> {
+    /// The browser inside the app.
+    App,
+    /// A linked browser, with the name it had then; empty when it is not known.
+    Linked { device: &'a str, name: &'a str },
+    /// The server browser, when an agent saved it with the person's approval.
+    Server,
+}
+
+impl SavedBy<'_> {
+    #[must_use]
+    pub fn record(self) -> Value {
+        match self {
+            Self::App => json!({"kind":"app"}),
+            Self::Linked { device, name } => json!({"kind":"linked","device":device,"name":name}),
+            Self::Server => json!({"kind":"server"}),
+        }
+    }
+}
+
+/// Where the way to sign in came from that a save without a login leaves as it was: `before` is the
+/// record it had. Somebody else may have typed that login.
+#[must_use]
+pub fn login_by(before: &Value) -> Value {
+    [&before["login_by"], &before["saved_by"]]
+        .into_iter()
+        .find(|by| by.is_object())
+        .cloned()
+        .unwrap_or_else(|| json!({}))
+}
+
+/// The browser `record` was saved in, in words, and that of an earlier login it still uses; `None`
+/// for one saved before this was kept.
+#[must_use]
+pub fn saved_in(record: &Value) -> Option<String> {
+    let browser = words(&record["saved_by"])?;
+    let login = &record["login_by"];
+    if !login.is_object() {
+        return Some(browser);
+    }
+    let from = words(login).map_or_else(String::new, |by| format!(" from {by}"));
+    Some(format!("{browser}, with the login saved earlier{from}"))
+}
+
+fn words(by: &Value) -> Option<String> {
+    Some(match by["kind"].as_str()? {
+        "app" => "the browser inside the app".to_owned(),
+        "server" => "the server browser, by an agent".to_owned(),
+        "linked" => match plain_name(by["name"].as_str().unwrap_or_default()) {
+            name if name.is_empty() => "a linked browser".to_owned(),
+            name => format!("your linked browser \u{201c}{name}\u{201d}"),
+        },
+        _ => return None,
+    })
+}
+
+/// A browser's name without what could make the words around it read differently: quotes, line
+/// breaks and characters that are not seen or turn the reading direction.
+fn plain_name(name: &str) -> String {
+    let hidden = |c: char| {
+        c.is_control()
+            || matches!(
+                c,
+                '"' | '\u{201c}'..='\u{201f}' | '\u{ad}' | '\u{61c}' | '\u{feff}'
+            )
+            || matches!(c, '\u{180e}' | '\u{e0000}'..='\u{e007f}')
+            || matches!(c, '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}')
+    };
+    let name: String = name.chars().filter(|c| !hidden(*c)).take(80).collect();
+    name.trim().to_owned()
+}
+
+/// What the person is told about the save of `record`: the website and the browser, never what was
+/// typed. `replaced`: there was one for this website before.
+#[must_use]
+pub fn saved_notice(record: &Value, replaced: bool) -> String {
+    let website = record["origin"].as_str().unwrap_or_default();
+    let browser = saved_in(record).unwrap_or_else(|| "a browser".to_owned());
+    let done = if replaced { "replaced" } else { "saved" };
+    let unlink = if from_linked(record) {
+        " and unlink that browser under Linked Browsers"
+    } else {
+        ""
+    };
+    format!(
+        "The sign-in for {website} was {done} from {browser}. If this wasn't you, open Manage \
+         account, remove it under Signed-in Sites{unlink}."
+    )
+}
+
+/// Said too when the person had not read about the save before this one from the same browser.
+pub const SAVED_BEFORE: &str =
+    " There was an earlier save from that browser that you had not read about.";
+
+/// Whether `record` was saved in a linked browser, or still uses a login from one: somebody else
+/// may have got hold of it.
+#[must_use]
+pub fn from_linked(record: &Value) -> bool {
+    ["saved_by", "login_by"]
+        .iter()
+        .any(|by| record[*by]["kind"] == "linked")
+}
+
+/// Names what is told about a website and a browser: the next save there takes the place of the
+/// word before, so that many saves can't push other notifications out.
+#[must_use]
+pub fn notice_reference(record: &Value) -> String {
+    let part = |value: &Value| value.as_str().unwrap_or_default().to_owned();
+    let by = &record["saved_by"];
+    let (id, kind, device) = (part(&record["id"]), part(&by["kind"]), part(&by["device"]));
+    format!("site_sign_in:{id}:{kind}:{device}")
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]
@@ -260,5 +375,48 @@ mod tests {
         ] {
             assert_eq!(origin(&json!(other)), None, "{other}");
         }
+    }
+
+    #[test]
+    fn a_save_says_which_browser_made_it_and_old_ones_say_nothing() {
+        let of = |by: SavedBy<'_>| json!({"origin":SHOP,"saved_by":by.record()});
+        let linked = |name| SavedBy::Linked { device: "d1", name };
+        assert_eq!(saved_in(&json!({"origin":SHOP})), None);
+        assert_eq!(
+            saved_in(&of(SavedBy::App)).unwrap(),
+            "the browser inside the app"
+        );
+        assert_eq!(saved_in(&of(linked(""))).unwrap(), "a linked browser");
+        // A name can't end its quotes, start a line or turn the words round.
+        let named = of(linked("Work\u{201d}\n laptop\u{202e}"));
+        assert_eq!(
+            saved_in(&named).unwrap(),
+            "your linked browser \u{201c}Work laptop\u{201d}"
+        );
+        let told = saved_notice(&named, true);
+        assert!(told.contains(SHOP) && told.contains("replaced") && told.contains("unlink"));
+        let told = saved_notice(&of(SavedBy::Server), false);
+        assert!(
+            told.contains("was saved") && !told.contains("unlink"),
+            "{told}"
+        );
+    }
+
+    /// A session saved later never stands for the login that somebody else may have typed.
+    #[test]
+    fn an_earlier_login_keeps_its_own_browser() {
+        let stolen = SavedBy::Linked {
+            device: "d1",
+            name: "Old phone",
+        };
+        let first = json!({"saved_by":stolen.record()});
+        let second = json!({"saved_by":SavedBy::App.record(),"login_by":login_by(&first)});
+        let said = "the browser inside the app, with the login saved earlier";
+        let whole = format!("{said} from your linked browser \u{201c}Old phone\u{201d}");
+        assert_eq!(saved_in(&second).unwrap(), whole);
+        assert_eq!(login_by(&second), first["saved_by"]);
+        // One of an unknown browser says so much.
+        let old = json!({"saved_by":SavedBy::App.record(),"login_by":login_by(&json!({}))});
+        assert_eq!(saved_in(&old).unwrap(), said);
     }
 }
