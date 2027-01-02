@@ -8,7 +8,7 @@ export const BUILD_AUDITOR = 'build_auditor';
 export const AUDIT_MODES = [
   ['off', 'Off', 'No release is judged.'],
   ['report', 'Report only', 'Every release is judged and the verdict recorded. No release waits.'],
-  ['blocking', 'Blocking', 'A proven fault holds the release until it is fixed, withdrawn or allowed by you. Access, payment and deletion changes also wait when no verdict came.']
+  ['blocking', 'Blocking', 'A proven fault holds the release until it is fixed, withdrawn or allowed by you. Changes to access, payment and deletion, and releases the audit sent back before, also wait when no verdict came.']
 ];
 const id = value => typeof value === 'string' ? value : '';
 
