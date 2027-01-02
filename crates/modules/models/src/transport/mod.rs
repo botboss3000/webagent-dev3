@@ -110,6 +110,10 @@ pub fn typed_failure(
     }
     .into()
 }
+/// The model ended its answer as a refusal: the provider worked, and asking again gives the same.
+pub const ANSWER_REFUSED: &str = "The model refused to answer";
+/// Start of the error for an answer that ended for another reason the app does not know.
+pub const ANSWER_ENDED: &str = "Provider completion was not successful";
 /// The model's provider has no client running: unavailable now, safe to resume once one returns.
 pub fn offline_failure(detail: impl Into<String>) -> anyhow::Error {
     ProviderFailure {

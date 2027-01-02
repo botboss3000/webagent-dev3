@@ -6,6 +6,7 @@
 //! the per-step message, which is not saved between calls.
 use super::{
     required, response_failure, transport_failure, typed_failure, CallMeter, Frames, Provider,
+    ANSWER_ENDED, ANSWER_REFUSED,
 };
 use crate::model_selection::FailureKind;
 use anyhow::{anyhow, bail, Result};
@@ -207,6 +208,31 @@ fn assistant_blocks(message: &Value) -> Result<Vec<Value>> {
     Ok(blocks)
 }
 
+/// The failure for an answer with a stop reason the app does not know, naming the reason when it
+/// is one plain word.
+fn ended_as(reason: &str) -> String {
+    let word = !reason.is_empty()
+        && reason.len() <= 40
+        && reason.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
+    if word {
+        format!("{ANSWER_ENDED}: it stopped with {reason}")
+    } else {
+        ANSWER_ENDED.to_owned()
+    }
+}
+
+/// The typed failure for a stream event [`Reply::push`] refused. A refusal by the model is no
+/// fault of the provider's protocol.
+fn reply_failure(error: &anyhow::Error, started: bool) -> anyhow::Error {
+    let detail = error.to_string();
+    let kind = if detail == ANSWER_REFUSED {
+        FailureKind::PolicyRejected
+    } else {
+        FailureKind::Protocol
+    };
+    typed_failure(kind, started, detail)
+}
+
 #[derive(Default)]
 struct Reply {
     text: String,
@@ -275,7 +301,8 @@ impl Reply {
                     None => {}
                     Some("end_turn" | "tool_use" | "stop_sequence") => self.finished = true,
                     Some("max_tokens") => bail!("Provider response reached token limit"),
-                    Some(_) => bail!("Provider completion was not successful"),
+                    Some("refusal") => bail!(ANSWER_REFUSED),
+                    Some(other) => bail!("{}", ended_as(other)),
                 }
             }
             Some("error") => bail!("Provider stream reported an error"),
@@ -423,8 +450,7 @@ impl Provider {
                 let pushed = reply.push(&event);
                 // Also when it fails: a refusal and the output limit come with their usage.
                 reply.measure(&event, meter);
-                let text = pushed
-                    .map_err(|e| typed_failure(FailureKind::Protocol, started, e.to_string()))?;
+                let text = pushed.map_err(|e| reply_failure(&e, started))?;
                 if !text.is_empty() {
                     tokio::select! {
                         biased;
@@ -577,9 +603,29 @@ mod tests {
         assert!(reply
             .push(&json!({"type":"message_delta","delta":{"stop_reason":"max_tokens"}}))
             .is_err());
-        assert!(reply
-            .push(&json!({"type":"message_delta","delta":{"stop_reason":"refusal"}}))
-            .is_err());
+        let mut ends = |reason: &str| {
+            let error = reply
+                .push(&json!({"type":"message_delta","delta":{"stop_reason":reason}}))
+                .unwrap_err();
+            let failure = reply_failure(&error, true);
+            let failure = failure
+                .downcast_ref::<crate::provider::ProviderFailure>()
+                .unwrap();
+            (failure.kind, failure.to_string())
+        };
+        assert_eq!(
+            ends("refusal"),
+            (FailureKind::PolicyRejected, ANSWER_REFUSED.to_owned())
+        );
+        // #795: an unknown reason is named, and only when it is a plain word.
+        assert_eq!(
+            ends("pause_turn"),
+            (
+                FailureKind::Protocol,
+                format!("{ANSWER_ENDED}: it stopped with pause_turn")
+            )
+        );
+        assert_eq!(ends("See <b>https://x").1, ANSWER_ENDED);
     }
 
     /// Dispatch sends only the API key as `x-api-key` to the Messages route and parses its stream.

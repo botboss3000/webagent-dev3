@@ -1017,7 +1017,7 @@ fn parse_routes(input: &Value) -> Result<Vec<Route>, ApiError> {
                 .iter()
                 .map(|a| {
                     a.as_str()
-                        .filter(|a| webagent_access::valid_id(a))
+                        .filter(|a| webagent_access::valid_agent_id(a))
                         .map(str::to_owned)
                 })
                 .collect::<Option<Vec<_>>>()
@@ -2567,6 +2567,12 @@ mod route_tests {
         assert_eq!(
             parsed[0].json()["models"],
             json!(["opencode/big-pickle", "deepseek/deepseek-flash"])
+        );
+        // #916: a created agent's id has a hyphen.
+        let created = json!({"routes":[{"id":"w","provider":"claude_bridge","sandbox":"on","agents":["agent-92666dc1"]}]});
+        assert_eq!(
+            super::parse_routes(&created).unwrap()[0].agents,
+            ["agent-92666dc1"]
         );
         assert!(super::parse_routes(&json!({})).unwrap().is_empty());
         let muse = json!({"id":"m","provider":"muse_bridge","sandbox":"off-acknowledged"});

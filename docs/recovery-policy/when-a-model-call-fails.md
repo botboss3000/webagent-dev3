@@ -22,7 +22,7 @@ composer or All Settings).
 | Quota used up | Provider usage limit reached | Switched to the backup model at once |
 | Key rejected | Provider refused the credentials | Switched to the backup model at once |
 | Model unavailable | Provider says the model does not exist; bridge with no client running | Switched to the backup model at once |
-| Not retried | Malformed request, cancelled by the user, refused by policy, protocol error | The run fails |
+| Not retried | Malformed request, cancelled by the user, refused by policy, protocol error | The run fails. An answer the model itself declined (stop reason `refusal`) reads "The model declined to answer"; an unknown stop reason is named in the operator detail |
 
 The order of steps for one call:
 

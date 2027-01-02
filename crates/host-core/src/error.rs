@@ -55,6 +55,8 @@ pub fn retryable_capacity(error: &anyhow::Error) -> bool {
 }
 
 impl From<anyhow::Error> for ApiError {
+    /// The log line names the code line of the `?` that gave up, so a 500 can be traced.
+    #[track_caller]
     fn from(error: anyhow::Error) -> Self {
         if error
             .downcast_ref::<webagent_chat::session::ArchivedSession>()
@@ -75,7 +77,12 @@ impl From<anyhow::Error> for ApiError {
         let cause = storage_cause(&error);
         // The request's 500 is filed by route with this type (file_server_errors).
         webagent_issue_reporting::system::note_error_type(&cause);
-        tracing::error!(%cause, "Request storage or execution operation failed");
+        // In the message, not a field: the filed issue is keyed by the event's field names.
+        tracing::error!(
+            %cause,
+            "Request storage or execution operation failed at {}",
+            std::panic::Location::caller()
+        );
         Self(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Operation failed; check development logs".into(),

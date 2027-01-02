@@ -125,14 +125,14 @@ instead of pausing the run.
 then each backup is asked. When none is left, `role_model_failure` (`runtime/failure.rs`) queues the
 run at once with `compaction_takeover`, instead of waiting for the same models to come back:
 - `pieces`, when the request was refused for its size ("Prompt is too long" from Claude Code or
-  Anthropic included) or its answer was cut off, empty, or still too long after its retries (the
+  Anthropic included), the model declined to answer, or its answer was cut off, empty, or still too long after its retries (the
   last two in `apply_fold`, without queueing): block compaction on the same
   Compaction models, each block at most half of the failed request, then on the running model;
 - `running`, for a model that cannot be reached, is over its usage limit or has a rejected key:
   the running model (the one the chat's mode uses) writes the summary, in blocks when it must.
 
 The run pauses naming Compaction only when the running model fails too or is one of the models
-that failed, or when the call was refused by policy. A fold made only because the cache was lost
+that failed, or when the provider refused the call itself by policy. A fold made only because the cache was lost
 never pauses it (`skip_optional_fold`): the chat goes on with its history as it is, and folds only
 if that is over the limit. A catalog model stopped by its payer's switch
 still waits for that ([billing.md](billing.md)).

@@ -179,6 +179,15 @@ fn only_what_the_provider_or_its_file_causes_has_a_cause() {
     let long =
         crate::transport::typed_failure(Protocol, true, "Provider response reached token limit");
     assert_eq!(cause(&long, false, Listing::Offered), None);
+    // So do a model that declines and an answer that ended for an unknown reason.
+    let ended = format!("{}: it stopped with other", crate::transport::ANSWER_ENDED);
+    for (kind, detail) in [
+        (PolicyRejected, crate::transport::ANSWER_REFUSED),
+        (Protocol, ended.as_str()),
+    ] {
+        let early = crate::transport::typed_failure(kind, true, detail);
+        assert_eq!(cause(&early, false, Listing::Offered), None, "{detail}");
+    }
 }
 
 fn failed(cause: Cause) -> Outcome {

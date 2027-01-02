@@ -109,6 +109,10 @@ impl Cause {
     }
     /// `None`: the tester's account or model, or an outage.
     fn of(failure: &ProviderFailure, tool: bool, listing: Listing) -> Option<Self> {
+        let detail = failure.to_string();
+        if detail == crate::transport::ANSWER_REFUSED {
+            return None;
+        }
         match failure.kind {
             FailureKind::QuotaExhausted
             | FailureKind::ContextLimit
@@ -126,10 +130,8 @@ impl Cause {
             FailureKind::MalformedRequest | FailureKind::Protocol => {}
         }
         // The model thought past the reply limit, or the provider's filter stopped it.
-        let ended_early = matches!(
-            failure.to_string().as_str(),
-            "Provider response reached token limit" | "Provider completion was not successful"
-        );
+        let ended_early = detail == "Provider response reached token limit"
+            || detail.starts_with(crate::transport::ANSWER_ENDED);
         match failure.http_status {
             _ if ended_early || listing == Listing::Other => None,
             // The list came from the same address, so this model takes no chat calls.

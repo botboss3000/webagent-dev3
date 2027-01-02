@@ -159,7 +159,15 @@ pub async fn call<H: Host + Sync>(host: &H, call: Call<'_>) -> Result<Value, Str
                 .await
         }
         "manage_agent_skills" => skills(host, &args).await,
-        "manage_agent_chat_config" => bounded(chat_config(host, &args).await?, args.path()?),
+        "manage_agent_chat_config" => {
+            let path = args.path()?;
+            let result = chat_config(host, &args).await?;
+            // A change is saved by now: a path that fits nothing must not read as a refusal.
+            let path = path.filter(|path| {
+                args.text("action") == Some("read") || result.pointer(path).is_some()
+            });
+            bounded(result, path)
+        }
         "manage_widget_triggers" => {
             let params = json!({"agent_id": args.agent()?});
             match args.text("action") {
@@ -383,7 +391,7 @@ fn bounded(value: Value, path: Option<&str>) -> Result<Value, String> {
     let base = path.unwrap_or("");
     let value = match path {
         Some(pointer) => value.pointer(pointer).cloned().ok_or_else(|| {
-            format!("No result part at path {pointer}; call without path to see the summary")
+            format!("invalid_arguments: No result part at path {pointer}; call without path to see the summary")
         })?,
         None => value,
     };
@@ -509,7 +517,7 @@ impl<'a> Arguments<'a> {
             None => Ok(None),
             Some(path) if path.starts_with('/') && path.len() <= MAX_PATH => Ok(Some(path)),
             Some(_) => {
-                Err("path must be a JSON pointer starting with / (at most 512 bytes)".into())
+                Err("invalid_arguments: path must be a JSON pointer starting with / (at most 512 bytes)".into())
             }
         }
     }
@@ -754,6 +762,28 @@ mod tests {
         );
         let more = json!([{"id": "cart"}, {"id": "exit"}, {"id": "new"}]);
         assert!(save(json!({"expected_revision": 1, "rules": more})).is_ok());
+    }
+
+    /// #692, #799: the engine shows a refusal that starts with `invalid_arguments: ` as it is;
+    /// without it the caller reads an internal error.
+    #[test]
+    fn a_wrong_path_is_refused_by_name() {
+        let host = Fake::new();
+        for tool in ["get_agent", "list_agent_tools", "manage_agent_chat_config"] {
+            for path in ["Web/browser_control", "/none"] {
+                let arguments =
+                    json!({"agent_id":"a","document":"web","action":"read","path":path});
+                let refused = run(&host, tool, arguments).unwrap_err();
+                assert!(
+                    refused.starts_with("invalid_arguments: "),
+                    "{tool}: {refused}"
+                );
+            }
+        }
+        // A saved change answers with its result, whatever the path.
+        let saved = json!({"agent_id":"a","document":"web","action":"reset",
+            "expected_revision":1,"path":"/none"});
+        assert!(run(&host, "manage_agent_chat_config", saved).is_ok());
     }
 
     #[test]

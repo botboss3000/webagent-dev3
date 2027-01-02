@@ -328,6 +328,16 @@ pub(super) async fn save(
     let mut check = model_draft::with_details(&live.view, &draft);
     let mut roster = draft.roster.clone();
     roster.revision = roster.revision.max(1);
+    if roster
+        .entry_ids
+        .iter()
+        .any(|id| !check.entries.contains_key(id))
+    {
+        return Err(crate::bad(
+            "The draft names a model this agent does not have. Add a shared catalog model first \
+             (POST /api/v3/models/agents/{id}/adoptions), then save the draft again",
+        ));
+    }
     check.agent_models.insert(agent.clone(), roster);
     check.validate().map_err(|_| {
         crate::bad("Invalid draft: check its models, roles, backups, mode models and limits")
@@ -955,6 +965,19 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    /// #801: a model the agent does not have is refused naming the step that adds it.
+    #[tokio::test]
+    async fn a_draft_naming_a_model_the_agent_lacks_says_to_add_it() {
+        let (_root, app) = fixture().await;
+        windowed(&app).await;
+        let mut draft = get(&app).await["draft"].clone();
+        let ids = draft["roster"]["entry_ids"].as_array_mut().unwrap();
+        ids.push(json!("platform:model_not_added"));
+        let refused = put(&app, 0, &draft).await.unwrap_err();
+        assert_eq!(refused.0, StatusCode::BAD_REQUEST);
+        assert!(refused.1.contains("/adoptions"), "{}", refused.1);
     }
 
     async fn key(app: &App, revision: u64, api_key: &str) -> Result<Value, ApiError> {

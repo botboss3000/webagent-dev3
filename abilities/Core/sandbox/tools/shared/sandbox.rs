@@ -413,7 +413,13 @@ async fn execute_body(
         }
         "sandbox_elements" => element_list::run(&owner),
         "sandbox_present" => {
-            let (id, body) = present::artifact(&owner, &request, &config()?)?;
+            let (id, body) = present::artifact(&owner, &request, &config()?).map_err(|error| {
+                // Only read so far, so the outcome is certain (#808).
+                anyhow::anyhow!(
+                    "invalid_arguments: {error}. Nothing changed; sandbox_elements lists the \
+                         saved elements."
+                )
+            })?;
             host.write_session_artifact(call, "ui_element", &id, &body)
                 .await?;
             Ok(serde_json::json!({"status":"success","output":format!(

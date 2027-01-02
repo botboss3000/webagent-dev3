@@ -33,6 +33,11 @@ fn read_only(name: &str, arguments: &Value) -> bool {
             && arguments["action"] == "lesson_admin"
             && arguments["op"] == "list")
         || (name == "v3_production" && arguments["action"] == "list")
+        || (name == "v3_build_scheduler"
+            && matches!(
+                arguments["action"].as_str(),
+                Some("reservations" | "resources" | "resource_history" | "takeover_preview")
+            ))
 }
 
 fn unavailable_read(name: &str, arguments: &Value, error: anyhow::Error) -> ApiError {
@@ -538,10 +543,24 @@ mod unreachable_tests {
             unreachable(),
         );
         assert_eq!(pending.0, StatusCode::SERVICE_UNAVAILABLE);
+        for action in [
+            "reservations",
+            "resources",
+            "resource_history",
+            "takeover_preview",
+        ] {
+            let claims = unavailable_read(
+                "v3_build_scheduler",
+                &json!({"action":action}),
+                unreachable(),
+            );
+            assert_eq!(claims.0, StatusCode::SERVICE_UNAVAILABLE, "{action}");
+        }
         // A change's outcome is unknown: it keeps the error it had.
         for (name, args) in [
             ("v3_build_cancel", json!({})),
             ("v3_build_audit", json!({"action":"acknowledge"})),
+            ("v3_build_scheduler", json!({"action":"takeover"})),
         ] {
             assert_eq!(
                 unavailable_read(name, &args, unreachable()).0,

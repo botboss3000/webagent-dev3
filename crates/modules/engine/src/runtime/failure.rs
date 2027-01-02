@@ -258,9 +258,6 @@ fn unavailable_reason(failure: Option<&provider::ProviderFailure>) -> &'static s
     let Some(failure) = failure else {
         return "";
     };
-    if failure.offline {
-        return "no bridge client online";
-    }
     let text = failure.to_string();
     for (start, reason) in [
         (
@@ -364,9 +361,11 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
     // Provider failures become detected issues for the run's owner, counted when it is an
     // administrator or has Issue Reporting on (docs/issue-reporting.md, "System failures"):
     // model unavailable and real protocol errors at once, temporary errors past their hourly
-    // limit; quota and the rest are not filed.
+    // limit; quota and the rest are not filed. Nor is a bridge whose own program is not running:
+    // that is a computer switched off, which nobody could repair here (#670).
     if let Some(owner) = webagent_issue_reporting::system::run_owner(run) {
         let filed = match kind {
+            FailureKind::ModelUnavailable if failure.is_some_and(|f| f.offline) => None,
             FailureKind::ModelUnavailable => Some("model_unavailable"),
             FailureKind::Protocol if failure.is_some() => Some("protocol"),
             FailureKind::Transient => Some("temporary"),
@@ -563,7 +562,8 @@ pub fn model_failure(run: &mut Value, error: &anyhow::Error) -> Result<()> {
         NextAction::Terminal if resumable => "stopped",
         NextAction::Terminal => "failed",
     });
-    if own_provider && run["status"] == "failed" {
+    // Nor is a computer that is switched off a fault of the app (#670).
+    if (own_provider || offline) && run["status"] == "failed" {
         // As if already filed, so saving the run files nothing (`failure_to_file`).
         run["failure_filed"] = json!(true);
     }
@@ -704,6 +704,10 @@ pub const PROVIDER_CREDENTIALS: &str = "The provider rejected the stored credent
 /// The model is not available from its provider.
 pub const MODEL_UNAVAILABLE: &str = "The model is not available from its provider";
 
+/// The model answered and declined: its provider ended the answer as a refusal.
+pub const MODEL_REFUSED: &str =
+    "The model declined to answer. Rephrase the request, or use another model";
+
 /// The notice's next step, naming the agent administrator's contact email when one is set.
 pub fn model_unreachable_guidance(contact: Option<&str>) -> String {
     match contact {
@@ -758,7 +762,7 @@ pub fn refused_run(
 }
 
 /// Run errors a chat user can act on, or that name nothing internal, shown as written.
-const USER_ERRORS: [&str; 32] = [
+const USER_ERRORS: [&str; 33] = [
     MODEL_UNREACHABLE,
     DATABASE_BUSY,
     DATABASE_FAILED,
@@ -769,6 +773,7 @@ const USER_ERRORS: [&str; 32] = [
     PROVIDER_QUOTA,
     PROVIDER_CREDENTIALS,
     MODEL_UNAVAILABLE,
+    MODEL_REFUSED,
     "Cancelled by user",
     "Stopped by global shutoff",
     "Approval withdrawn",
@@ -894,6 +899,7 @@ pub fn unreachable_class(error: &str) -> bool {
             | PROVIDER_QUOTA
             | PROVIDER_CREDENTIALS
             | MODEL_UNAVAILABLE
+            | MODEL_REFUSED
     )
 }
 
@@ -971,6 +977,11 @@ pub fn model_unreachable(run: &mut Value, stopped_by: &str, kind: model_selectio
         model_selection::FailureKind::QuotaExhausted => PROVIDER_QUOTA,
         model_selection::FailureKind::InvalidCredentials => PROVIDER_CREDENTIALS,
         model_selection::FailureKind::ModelUnavailable => MODEL_UNAVAILABLE,
+        model_selection::FailureKind::PolicyRejected
+            if run["last_model_error"] == webagent_models::transport::ANSWER_REFUSED =>
+        {
+            MODEL_REFUSED
+        }
         _ => MODEL_UNREACHABLE,
     });
     // The chat notice shows this to agent operators only.
@@ -1186,6 +1197,8 @@ pub fn role_model_failure(
     {
         let kind = error
             .downcast_ref::<provider::ProviderFailure>()
+            // A summary the model declined may still work in smaller blocks or on another model.
+            .filter(|failure| failure.to_string() != webagent_models::transport::ANSWER_REFUSED)
             .map_or(model_selection::FailureKind::Protocol, |failure| {
                 failure.kind
             });
@@ -1698,6 +1711,16 @@ mod tests {
             assert_eq!(run["status"], status, "{kind:?}");
             assert_eq!(run["compaction_failover_state"]["candidate_index"], 0);
         }
+        // A summary the model declined to write goes on in pieces too.
+        let mut run = with_chat_model("chat");
+        let declined = webagent_models::transport::typed_failure(
+            PolicyRejected,
+            true,
+            webagent_models::transport::ANSWER_REFUSED,
+        );
+        role_model_failure(&mut run, compaction, &declined).unwrap();
+        assert_eq!(run["compaction_takeover"], TAKEOVER_PIECES);
+        assert_eq!(run["status"], "queued");
         // A temporary failure keeps its retries and the backup, but not the wait after them.
         let mut run = with_chat_model("chat");
         let mut calls = 0;
@@ -1993,6 +2016,36 @@ mod tests {
         assert!(item["elapsed_seconds"].as_u64().unwrap() >= 700);
     }
 
+    /// #795: an answer the model declined says so, never that the model is unreachable; the
+    /// operator's row stays. Another policy refusal (a key without rights) keeps its text.
+    #[test]
+    fn a_declined_answer_says_so() {
+        let stopped = |detail: &str| {
+            let mut run = json!({"id":"r","session_id":"s","agent_id":"a","status":"running",
+                "provider_selection":{"provider":"anthropic_api","model":"m"},
+                "selection_plan":{"version":2,"agent_id":"a","owner_id":"o",
+                    "candidates":[{"entry_id":"e","entry_revision":1,"connection_id":"c",
+                        "connection_revision":1,"credential_ref":"cred",
+                        "transport":"anthropic_api","upstream_model":"m"}]},
+                "failover_state":model_selection::FailoverState::default()});
+            let error = webagent_models::transport::typed_failure(
+                model_selection::FailureKind::PolicyRejected,
+                true,
+                detail,
+            );
+            model_failure(&mut run, &error).unwrap();
+            assert_eq!(run["status"], "failed", "{run}");
+            assert!(run["unreachable_detail"].is_string());
+            run["error"].as_str().unwrap().to_owned()
+        };
+        let declined = stopped(webagent_models::transport::ANSWER_REFUSED);
+        assert_eq!(declined, MODEL_REFUSED);
+        assert_eq!(public_error(&declined), MODEL_REFUSED);
+        assert!(!needs_admin(&declined));
+        assert!(unreachable_class(&declined));
+        assert_eq!(stopped("Provider HTTP 403"), MODEL_UNREACHABLE);
+    }
+
     /// A hidden Chat designer chat never waits for a bridge client to come back: its run ends at
     /// once, so the person's page unlocks and keeps their text.
     #[test]
@@ -2013,6 +2066,7 @@ mod tests {
         assert!(run["provider_retry_at"].is_null());
         assert!(run["offline_resumes"].is_null());
         assert!(run["auto_resumes"].is_null());
+        assert_eq!(run["failure_filed"], true, "nothing for the tracker");
     }
 
     /// A pinned bridge model whose client went offline resumes on its own short schedule

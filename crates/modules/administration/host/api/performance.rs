@@ -139,10 +139,12 @@ pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>)
         audits.truncate(SUMMARY_AUDITS);
     }
     only_digested(&mut snapshot);
+    let text = summary_request(days, &snapshot);
+    let key = summary_key(&agent, &text);
     let created = crate::api::chat_sessions::create_session(
         State(app.clone()),
         Json(json!({
-            "client_request_id": format!("tracker-summary-{days}-{}", &digest[..24]),
+            "client_request_id": format!("tracker-summary-{days}-{key}"),
             "title": format!("Performance summary, last {days} days"),
             "agent_id": agent,
         })),
@@ -161,8 +163,8 @@ pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>)
         app.clone(),
         sid.clone(),
         json!({
-            "text": summary_request(days, &snapshot),
-            "client_message_id": format!("tracker-summary-message-{}", &digest[..24]),
+            "text": text,
+            "client_message_id": format!("tracker-summary-message-{key}"),
         }),
     )
     .await?;
@@ -175,6 +177,12 @@ pub(crate) async fn summarize(State(app): State<App>, Json(query): Json<Window>)
     Ok(Json(
         json!({"session_id": sid, "summary": recorded["summary"]}),
     ))
+}
+
+/// Names the summary's chat and message: the same agent and text reuse them, anything else starts
+/// a new chat instead of being refused as a changed repeat (#1014).
+fn summary_key(agent: &str, text: &str) -> String {
+    crate::digest(&json!(["tracker-summary", agent, text]))[..24].to_owned()
 }
 
 /// Leaves out what the digest does not cover. `report_only`: a reused summary chat would quote old
@@ -208,6 +216,15 @@ fn summary_request(days: u64, snapshot: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn another_agent_or_text_starts_another_summary_chat() {
+        let key = summary_key("auditor", "numbers");
+        assert_eq!(key.len(), 24);
+        assert_eq!(key, summary_key("auditor", "numbers"));
+        assert_ne!(key, summary_key("other", "numbers"));
+        assert_ne!(key, summary_key("auditor", "new numbers"));
+    }
 
     #[test]
     fn only_the_broker_windows_are_accepted() {

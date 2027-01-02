@@ -16,12 +16,16 @@ impl Handle {
     fn reports(&self) -> &impl UsageReports {
         &self.0
     }
+    /// A linked module cannot go away.
+    fn gone(&self) -> bool {
+        false
+    }
 }
 
 /// Holding the process keeps an admitted call on the generation it started on.
 #[cfg(feature = "live-context")]
 struct Handle(
-    #[allow(dead_code)] std::sync::Arc<webagent_module_service::Process>,
+    std::sync::Arc<webagent_module_service::Process>,
     webagent_usage::UsageReportsClient,
 );
 #[cfg(feature = "live-context")]
@@ -36,6 +40,25 @@ impl Handle {
     fn reports(&self) -> &impl UsageReports {
         &self.1
     }
+    /// Whether the process ended: its connection is lost.
+    fn gone(&self) -> bool {
+        self.0.peer().is_closed()
+    }
+}
+
+/// One report, asked once more of a fresh process when the process ended during the call (a
+/// release replaced it). Reports only compute from their arguments, so a repeat changes nothing.
+macro_rules! report {
+    ($method:ident($($argument:expr),*)) => {{
+        let handle = Handle::open().await?;
+        match handle.reports().$method($($argument),*).await {
+            Err(_) if handle.gone() => {
+                tracing::warn!("The usage reports process ended during a report; asking a new one");
+                Handle::open().await?.reports().$method($($argument),*).await
+            }
+            answer => answer,
+        }
+    }};
 }
 
 pub(crate) async fn totals_after_resets(
@@ -43,11 +66,7 @@ pub(crate) async fn totals_after_resets(
     resets: &HashMap<String, Value>,
     items: &[webagent_usage::TotalsItem],
 ) -> Result<Vec<Value>> {
-    Handle::open()
-        .await?
-        .reports()
-        .totals_after_resets(samples, resets, items)
-        .await
+    report!(totals_after_resets(samples, resets, items))
 }
 pub(crate) async fn analytics_after_resets(
     samples: &[Sample],
@@ -57,11 +76,9 @@ pub(crate) async fn analytics_after_resets(
     labels: &HashMap<String, String>,
     now: i64,
 ) -> Result<Option<Value>> {
-    Handle::open()
-        .await?
-        .reports()
-        .analytics_after_resets(samples, resets, interval, group_by, labels, now)
-        .await
+    report!(analytics_after_resets(
+        samples, resets, interval, group_by, labels, now
+    ))
 }
 pub(crate) async fn mark_reset(
     resets: &Value,
@@ -69,9 +86,5 @@ pub(crate) async fn mark_reset(
     model: &str,
     now: i64,
 ) -> Result<Option<Value>> {
-    Handle::open()
-        .await?
-        .reports()
-        .mark_reset(resets, kind, model, now)
-        .await
+    report!(mark_reset(resets, kind, model, now))
 }
