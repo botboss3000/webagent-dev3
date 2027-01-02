@@ -424,27 +424,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "rounded",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#4cc27e",
-                "light": "#2b7a4b"
-              },
-              "ink": {
-                "dark": "#0f1c15",
-                "light": "#ffffff"
-              },
-              "radius_px": 6,
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Month-end, receipts and tasks"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -530,6 +509,23 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "rounded",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#4cc27e",
+                "light": "#2b7a4b"
+              },
+              "ink": {
+                "dark": "#0f1c15",
+                "light": "#ffffff"
+              },
+              "radius_px": 6,
+              "style": "flat"
+            }
           }
         },
         "divider": {
@@ -547,8 +543,7 @@
           {
             "center": [],
             "left": [
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-title"
@@ -583,8 +578,7 @@
             "center": [],
             "left": [
               "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-title"
@@ -613,8 +607,7 @@
             "center": [],
             "left": [
               "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-button",

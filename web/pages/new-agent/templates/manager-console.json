@@ -421,27 +421,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "circle",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#1c2750",
-                "light": "#eef3ff"
-              },
-              "ink": {
-                "dark": "#8ea6ff",
-                "light": "#2f5bff"
-              },
-              "radius_px": "pill",
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Changes and approvals"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -527,6 +506,23 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "circle",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#1c2750",
+                "light": "#eef3ff"
+              },
+              "ink": {
+                "dark": "#8ea6ff",
+                "light": "#2f5bff"
+              },
+              "radius_px": "pill",
+              "style": "flat"
+            }
           }
         },
         "divider": {
@@ -544,8 +540,7 @@
           {
             "center": [],
             "left": [
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-title"
@@ -580,8 +575,7 @@
             "center": [],
             "left": [
               "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-title"
@@ -610,8 +604,7 @@
             "center": [],
             "left": [
               "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-button",

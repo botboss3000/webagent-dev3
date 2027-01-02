@@ -442,10 +442,6 @@
           }
         },
         "controls": {
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Tables, menu and pickup"
-          },
           "session-button": {
             "surface": {
               "border_style": "solid",
@@ -533,6 +529,9 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "avatar": false
           }
         },
         "divider": {
@@ -549,7 +548,7 @@
         "rows": [
           {
             "center": [
-              "agent-name"
+              "agent-details"
             ],
             "left": [],
             "right": [
@@ -584,7 +583,7 @@
         "rows": [
           {
             "center": [
-              "agent-name"
+              "agent-details"
             ],
             "left": [
               "sidebar"
@@ -614,7 +613,7 @@
         "rows": [
           {
             "center": [
-              "agent-name"
+              "agent-details"
             ],
             "left": [
               "window-grip"

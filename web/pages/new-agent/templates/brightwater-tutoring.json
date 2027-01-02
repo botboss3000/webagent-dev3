@@ -426,27 +426,6 @@
           }
         },
         "controls": {
-          "agent-avatar": {
-            "corners": "rounded",
-            "size_px": 36,
-            "surface": {
-              "border_width_px": 0,
-              "fill": {
-                "dark": "#ffd166",
-                "light": "#ffd166"
-              },
-              "ink": {
-                "dark": "#2a1d5c",
-                "light": "#2a1d5c"
-              },
-              "radius_px": 10,
-              "style": "flat"
-            }
-          },
-          "agent-name": {
-            "dot": false,
-            "subtitle": "Math, reading and test prep"
-          },
           "session-button": {
             "surface": {
               "border_width_px": 0,
@@ -536,14 +515,30 @@
               },
               "style": "flat"
             }
+          },
+          "agent-details": {
+            "corners": "rounded",
+            "size_px": 36,
+            "surface": {
+              "border_width_px": 0,
+              "fill": {
+                "dark": "#ffd166",
+                "light": "#ffd166"
+              },
+              "ink": {
+                "dark": "#2a1d5c",
+                "light": "#2a1d5c"
+              },
+              "radius_px": 10,
+              "style": "flat"
+            }
           }
         },
         "rows": [
           {
             "center": [],
             "left": [
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-title"
@@ -578,8 +573,7 @@
             "center": [],
             "left": [
               "sidebar",
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-title"
@@ -608,8 +602,7 @@
             "center": [],
             "left": [
               "window-grip",
-              "agent-avatar",
-              "agent-name"
+              "agent-details"
             ],
             "right": [
               "session-button",

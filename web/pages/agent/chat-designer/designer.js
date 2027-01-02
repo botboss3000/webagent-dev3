@@ -30,7 +30,7 @@ import {requestTouchVibration} from '../../../components/vibrate/vibrate.js';
 import {draftFiles} from './appearance.js';
 import {imageLibrary, imagePicker, imageThumb} from '../../../components/image-picker/image-picker.js';
 import {MAX_LAYERS} from '../../../chat/widget/launcher-look.js';
-import {ART_FIELDS, PARTS, PROFILES, PROFILE_TITLES, parseList, partOf, partOptions,
+import {ART_FIELDS, PARTS, PROFILES, PROFILE_TITLES, parseList, partName, partOf, partOptions,
   resetRow, rowsOf, partAt, setRowValue, themeOptions, tick, titleOf, partTemplates, templateOf, applyTemplate,
   clearPart, chatTemplateOf, asPartSources, STAGES, LAYOUT_IDS, CONTROL_TITLES, HEADER_KEPT, ZONE_TITLES, layoutCells, cellPath, layoutLayer,
   placeControl, removeControl, shiftControl, writeLayout, zoneSettingPath} from './designer-model.js';
@@ -43,7 +43,7 @@ import {createAsk} from './designer-ask.js';
 import {matchRequest} from './designer-matcher.js';
 import {csrf} from '../../../shell/api.js';
 import {destroyCarousels, makeCarousel} from '../../../components/carousel/carousel.js';
-import {accepts, dropArrangement, isFixed, levelHas, lookOnly, move, ownArrangement, pickStyle, places, setLevel, step, warehouse, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
+import {accepts, dropArrangement, isFixed, joinDetails, levelHas, lookOnly, move, OLD_DETAILS, ownArrangement, pickStyle, places, setDetails, setLevel, step, warehouse, whoHas, withArrange, withWidgetLayout} from './arrangement.js';
 import {levelRefusal} from '../visitor-level.js';
 import {createWelcome} from './welcome.js';
 
@@ -59,7 +59,7 @@ const COMPONENT_TITLES = {frame: 'Chat Card', theme: 'Theme', appearance: 'Appea
   'bubble.agent': 'Agent Messages', composer: 'Message Box', controls: 'Message box controls', chips: 'Chips',
   'widget.window': 'Widget Window', 'widget.launcher': 'Widget Launcher', styles: 'Style'};
 // The parts the drop-down over the sample offers, for keyboards and for parts that are hard to hit.
-const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'session-title'], ['sessions', ''], ['bubble-agent', ''], ['bubble-user', ''],
+const PART_LIST = [['frame', ''], ['header', ''], ['header-control', 'agent-details'], ['header-control', 'session-title'], ['sessions', ''], ['bubble-agent', ''], ['bubble-user', ''],
   ['panels', ''], ['chips', ''], ['composer', ''], ['field', ''], ['composer-control', 'send'], ['options', ''], ['launcher', ''], ['window', '']];
 const PLACE_NAMES = {header: 'the header', composer: 'the message box', options: 'Chat Options'};
 const phone = () => window.matchMedia('(max-width: 800px)').matches;
@@ -133,7 +133,10 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   layout.append(preview, side);
   body.append(banner, status, layout, warnings);
 
-  let web = null; // the saved document: overlay, inherited, effective, revision
+  let web = null; // the saved document: overlay, inherited, effective, revision; `start` is the overlay as the draft begins with it
+  // An avatar and a name saved as two controls begin as the one control. That is no change by itself: it is saved with the
+  // next edit. Where a level has one of the two and not the other, they stay two.
+  const startOf = overlay => (OLD_DETAILS.some(id => rightsDraft.who?.['chat.' + id]) ? overlay || {} : joinDetails(overlay || {}));
   let draft = {}; // the overlay as edited here
   let catalogue = null; // config/web/chat-controls.json
   let rights = null; // the saved `controls` document
@@ -177,8 +180,8 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
   function showChanges() {
     const rightsChanges = rights ? diffPaths(rights.overlay, rightsDraft).map(path => ({label: rightsLabel(path),
       undo: async () => { setAt(rightsDraft, path, getAt(rights.overlay, path)); changed(); }})) : [];
-    const lookChanges = web ? diffPaths(web.overlay, draft).map(path => ({label: titled(path),
-      undo: async () => { setAt(draft, path, getAt(web.overlay, path)); memory.clear(); changed(); }})) : [];
+    const lookChanges = web ? diffPaths(web.start, draft).map(path => ({label: titled(path),
+      undo: async () => { setAt(draft, path, getAt(web.start, path)); memory.clear(); changed(); }})) : [];
     pill.set({changes: [...rightsChanges, ...lookChanges,
       ...(welcome?.changes() || []).map(({label, undo}) => ({label: 'Welcome › ' + label, undo: async () => undo()}))]});
   }
@@ -190,7 +193,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
     async onReset() {
       welcome?.reset();
       if (!web) return;
-      draft = structuredClone(web.overlay);
+      draft = structuredClone(web.start);
       rightsDraft = structuredClone(rights?.overlay || {});
       memory.clear();
       changed();
@@ -210,12 +213,13 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         rights = {...rights, overlay: saved.overlay || {}, revision: saved.revision};
         rightsDraft = structuredClone(rights.overlay);
       }
-      if (web && diffPaths(web.overlay, draft).length) {
+      if (web && diffPaths(web.start, draft).length) {
         web = await request(webPath, 'PATCH', {patch: draftPatch(web.overlay, draft), expected_revision: web.revision});
         web.app = web.inherited;
+        web.start = startOf(web.overlay);
       }
       if (!web) return;
-      draft = structuredClone(web.overlay);
+      draft = structuredClone(web.start);
       banner.hidden = true;
       showWarnings(web.warnings);
       changed();
@@ -426,7 +430,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
 
   // ---- which control sits in which row and cell: three rows of Left, Centre and Right, each a
   // comma list of control ids. The header keeps a list of rows, the message box numbered rows.
-  const HEADER_IDS = ['agent-name', 'agent-avatar', 'session-title', 'session-button', 'share', 'request-help', 'people', 'sidebar', 'window-grip', 'window-minimize',
+  const HEADER_IDS = ['agent-details', 'session-title', 'session-button', 'share', 'request-help', 'people', 'sidebar', 'window-grip', 'window-minimize',
     'window-close', 'window-dock'];
   const COMPOSER_IDS = ['input', 'send', 'stop', 'attach', 'mic', 'mode', 'models', 'chat-options', 'run-activity', 'progress'];
   function slotGrid(option, value, commit, name) {
@@ -1398,7 +1402,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       Object.fromEntries(await Promise.all(files.map(async file => [file, await loadChatConfig(file, {agent: agentId, profile, fresh: true})])))]));
     savedFiles = Object.fromEntries(entries);
   }
-  const meta = () => ({name: identity()?.name || agentId, avatar_color: identity()?.avatar_color || '', avatar_image: identity()?.avatar_image || ''});
+  const meta = () => ({name: identity()?.name || agentId, description: identity()?.description || '', avatar_color: identity()?.avatar_color || '', avatar_image: identity()?.avatar_image || ''});
   let previewTimer = 0;
   let drawing = Promise.resolve();
   let drawsQueued = 0;
@@ -1719,7 +1723,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         const open = new Set([...panel.querySelectorAll('details[open]')].map(item => item.dataset.group));
         const bar = BAR_NAMES[componentOf(part)];
         const name = control ? CONTROL_TITLES[control] || titleOf(control)
-          : PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : '');
+          : partName(part, sub);
         const title = whole ? 'Chat configurations' : name;
         panel.setAttribute('aria-label', title);
         panel.dataset.part = part;
@@ -1775,6 +1779,7 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         columns.append(createTickHead(['common', ...PROFILES].map(layer => ({label: PROFILE_TITLES[layer], short: PROFILE_TITLES[layer].charAt(0)}))));
         const scroll = node('div', 'cd-pop-body');
         if (control) scroll.append(controlActions(control));
+        else if (rights && isTop() && (part === 'header' || sub === 'agent-details')) scroll.append(detailsRow());
         if (!groups.length) scroll.append(node('p', 'ac-hint', 'This part has no options of its own: the whole chat’s options set its look.'));
         const addGroup = (group, index) => {
           const {group: section} = createConfigGroup(scroll, {title: group.title, count: group.options.length,
@@ -2414,12 +2419,13 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       const here = all.find(place => place.key === component + '/' + cell.key);
       const more = here ? Object.keys(catalogue.controls.chat).filter(id => id !== 'progress' && accepts(here, id)) : [];
       for (const id of new Set([...LAYOUT_IDS[component], ...more])) {
+        if (OLD_DETAILS.includes(id)) continue;
         if (cell.ids.includes(id)) continue;
         if (component === 'composer' && id === 'input' && cell.zone !== 'bar') continue;
         const from = cells.find(item => item.ids.includes(id));
         // A control sits once in the header, the message box or Chat options, so one from another of them leaves it.
         const other = !from && here && accepts(here, id) && all.find(place => place.group === 'chat' && place.area !== component && place.ids.includes(id));
-        const {element: chip} = createChip({label: '+ ' + controlName(id), onPress: () => (other ? editControls(state => move(draft, state, at, id, 'chat', here.key))
+        const {element: chip} = createChip({label: '+ ' + controlName(id), onPress: () => (other || (here && id === 'agent-details') ? editControls(state => move(draft, state, at, id, 'chat', here.key))
           : editLayout(placeControl(cells, id, cell.key)))});
         chip.classList.add('cd-add-control');
         chip.dataset.control = id;
@@ -2456,6 +2462,14 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
         createToggleRow(list, {title: 'Fold when narrow', hint: 'Under 600 px wide, into the composer’s last row.', value: current('fold') !== false, draft: true, hover: false,
           onSave: on => write('fold', on)});
       }
+      return box;
+    }
+    // The agent's avatar, name and description: one switch puts them in the header of every layout or takes them out.
+    function detailsRow() {
+      const box = node('div', 'cfr-stage cd-details-row');
+      const on = places(effective, view, 'idle').some(place => place.area === 'header' && place.ids.some(id => id === 'agent-details' || OLD_DETAILS.includes(id)));
+      createToggleRow(box, {title: 'Agent details in the header', hint: 'Avatar, name and description.', value: on, hover: false, draft: true,
+        onSave: next => editControls(state => setDetails(draft, state, () => draftEffective(web.inherited, draft, web.effective), next))});
       return box;
     }
     // A control picked on the grid: where it sits, and taking it out.
@@ -2506,8 +2520,8 @@ export function renderChatDesigner(body, request, {agentId, canManage, levels = 
       }
       if (presets) looks = presets.looks || [];
       if (saved) chatTemplates = saved;
-      if (first) draft = structuredClone(next.overlay || {});
-      web = {...next, app: next.inherited, overlay: next.overlay || {}};
+      web = {...next, app: next.inherited, overlay: next.overlay || {}, start: startOf(next.overlay)};
+      if (first) draft = structuredClone(web.start);
       banner.hidden = true;
       showWarnings(web.warnings);
       changed();

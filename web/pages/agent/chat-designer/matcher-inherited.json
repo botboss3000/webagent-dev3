@@ -330,6 +330,15 @@
   "header": {
    "common": {
     "controls": {
+     "agent-details": {
+      "avatar": true,
+      "name": true,
+      "description": true,
+      "subtitle": null,
+      "dot": null,
+      "corners": null,
+      "size_px": null
+     },
      "agent-name": {
       "subtitle": null,
       "dot": null

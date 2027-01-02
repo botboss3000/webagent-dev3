@@ -114,7 +114,7 @@ export async function mountChatHeader(host, profileName = 'desktop', agent = '',
         if (unshared && SHARING.includes(id)) continue;
         const settings = profile?.controls?.[id] || {};
         const element = await control(id, settings);
-        if (element && ['agent-name', 'agent-avatar'].includes(id)) element.dataset.chatPlain = 'yes';
+        if (element && ['agent-details', 'agent-name', 'agent-avatar'].includes(id)) element.dataset.chatPlain = 'yes';
         if (element) {
           element.dataset.chatControl = id;
           cell.append(element);
@@ -138,12 +138,14 @@ export async function mountChatHeader(host, profileName = 'desktop', agent = '',
   );
   host.replaceChildren(grid);
   // Every placed control is painted: the header's buttons.style when set, else its own surface
-  // block, else the floating default. Name and avatar are not buttons: only the avatar's own surface paints.
+  // block, else the floating default. The agent's details, name and avatar are not buttons: only the avatar's own surface paints.
   const shared = BUTTON_STYLES[profile?.buttons?.style]?.(profile.buttons);
   for (const element of grid.querySelectorAll('[data-chat-control]')) {
     if (element.dataset.chatPlain === 'yes') {
-      const own = element.dataset.chatControl === 'agent-avatar' && profile.controls?.['agent-avatar']?.surface;
-      if (own) void paintSurface(element, own);
+      const id = element.dataset.chatControl;
+      const avatar = id === 'agent-avatar' ? element : id === 'agent-details' ? element.querySelector('.chat-agent-avatar') : null;
+      const own = avatar && profile.controls?.[id]?.surface;
+      if (own) void paintSurface(avatar, own);
       continue;
     }
     void paintSurface(element, shared || profile?.controls?.[element.dataset.chatControl]?.surface || CONTROL_DEFAULT);

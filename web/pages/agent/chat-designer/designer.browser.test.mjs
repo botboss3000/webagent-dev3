@@ -71,7 +71,7 @@ try{
   // On a phone each of the three names and its dropdown share one line, and the longest name is not cut.
   const was=page.viewportSize();await page.setViewportSize({width:360,height:800});
   const pickers=await page.evaluate(()=>[...document.querySelectorAll('.cd-pickers .list-row:not([hidden])')].map(row=>{const name=row.querySelector('.list-title').getBoundingClientRect(),pick=row.querySelector('select').getBoundingClientRect();return [row.querySelector('.list-title').textContent,name.top<pick.bottom&&pick.top<name.bottom&&name.right<=pick.left,Math.round(pick.width)];}));
-  assert.deepEqual(pickers,[['Template',true,208],['Controls',true,208],['Component',true,208]]);await page.setViewportSize(was);
+  assert.deepEqual(pickers,[['Template',true,204],['Controls',true,204],['Component',true,204]]);await page.setViewportSize(was);
   // Nothing picked: the options stay, showing the whole chat's.
   const shut=()=>until(async()=>await parts.inputValue()===''&&await pop.getAttribute('data-part')==='frame','nothing is picked');
   // A phone's sheet starts closed, and closes with every pick: its handle opens it.
@@ -366,12 +366,12 @@ try{
   await openPart('Header');
   await content('.cd-host .chat-panel-head');
   assert.equal(await board.locator('.cd-cell').count(),9);
-  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await pop.locator('.cd-add-control[data-control="agent-name"]').waitFor();
-  await pop.locator('.cd-add-control[data-control="agent-name"]').click();
-  await until(async()=>JSON.stringify(await chips('bar:1:center'))==='["agent-name"]');
-  assert.deepEqual(await chips('bar:1:center'),['agent-name']);
+  await board.locator('.cd-cell[data-cell="bar:1:center"] .cd-add').click();await pop.locator('.cd-add-control[data-control="agent-details"]').waitFor();
+  await pop.locator('.cd-add-control[data-control="agent-details"]').click();
+  await until(async()=>JSON.stringify(await chips('bar:1:center'))==='["agent-details"]');
+  assert.deepEqual(await chips('bar:1:center'),['agent-details']);
   await save();
-  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-name'],right:['session-title']});
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:[],center:['agent-details'],right:['session-title']});
   await openPart('Header');
   await content('.cd-host .chat-panel-head');
   // Share, Request help and People can be moved but not taken out.
@@ -389,10 +389,10 @@ try{
   await dragTo('session-title','bar:1:left');
   assert.equal(await page.locator('.cd-chip-ghost').count(),0);
   assert.deepEqual([await chips('bar:1:left'),await chips('bar:1:right')],[['session-title'],[]],'a dragged control moves to the cell it is dropped on');
-  await dragTo('agent-name','bar:1:left','session-title');
-  assert.deepEqual(await chips('bar:1:left'),['agent-name','session-title'],'a drop before a control goes in front of it');
+  await dragTo('agent-details','bar:1:left','session-title');
+  assert.deepEqual(await chips('bar:1:left'),['agent-details','session-title'],'a drop before a control goes in front of it');
   await save();
-  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-name','session-title'],center:[],right:[]});
+  assert.deepEqual((await lastCall()).body.patch.header.common.rows[0],{left:['agent-details','session-title'],center:[],right:[]});
   // The layouts and the two boxes stand on one row, inside the page, on a narrow phone too.
   const size=page.viewportSize();
   for(const width of touch?[320,360,412]:[size.width]){

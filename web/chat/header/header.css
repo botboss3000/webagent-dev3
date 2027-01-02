@@ -212,6 +212,21 @@
   background: var(--success, #22c55e);
 }
 
+/* The avatar, name and description as one control. A long description ends in dots before it takes the row. */
+.chat-agent-details {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.chat-agent-details .chat-agent-name-sub {
+  max-width: 40ch;
+}
+
+.chat-agent-details [hidden] {
+  display: none;
+}
+
 .chat-agent-avatar {
   display: inline-flex;
   flex: none;

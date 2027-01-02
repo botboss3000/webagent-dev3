@@ -52,7 +52,7 @@
 /* A header that also names the agent on the left keeps the session bar narrower on a phone, so
    the agent name and the session bar share one row. */
 @media (max-width: 600px) {
-  .chat-head-row:has(.chat-head-cell-left [data-chat-control="agent-name"], .chat-head-cell-left [data-chat-control="agent-avatar"]) .chat-session-title {
+  .chat-head-row:has(.chat-head-cell-left [data-chat-control="agent-details"], .chat-head-cell-left [data-chat-control="agent-name"], .chat-head-cell-left [data-chat-control="agent-avatar"]) .chat-session-title {
     width: min(38vw, 320px);
   }
 }

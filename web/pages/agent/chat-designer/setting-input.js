@@ -101,7 +101,7 @@ export function settingInput({option, value, name, styles = [], commit, live = c
     default: {
       const field = named(node('input', 'ac-input ac-input-sm'));
       field.value = value === undefined || value === null || isNone(value) ? '' : String(value);
-      field.placeholder = isNone(value) ? 'none' : 'Not set';
+      field.placeholder = isNone(value) ? 'none' : spec.placeholder || 'Not set';
       field.addEventListener('change', () => commit(field.value.trim() === '' ? undefined : spec.free ? freeValue(field.value) : field.value));
       return [field];
     }

@@ -120,7 +120,7 @@ every field its setting's real limit; one without a limit shows only how long it
 formatting buttons, is for the administrator's Ability Configuration and for texts that are only read.
 
 In a setting row a dropdown's words, with the list it opens, end at the right. There a dropdown or text field is 260px wide and a number or short text (`createTextRow`
-`short`) 120px; in a list narrower than 500px the field drops under its title, unless the list is made `beside` (short titles only), which keeps each dropdown on its title's line, 208px wide. A switch is grey when off,
+`short`) 120px; in a list narrower than 500px the field drops under its title, unless the list is made `beside` (short titles only), which keeps each dropdown on its title's line, 204px wide. A switch is grey when off,
 green when on and flat grey when it cannot be changed; a button with `role="switch"` and `aria-checked`
 wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list
 are one piece), the file editor and its panels, the sign-in screen, first setup and the landing page. Test: `web/components/config-controls/fields.browser.test.mjs`.

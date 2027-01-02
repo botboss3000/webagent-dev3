@@ -160,12 +160,12 @@ async function resolveProfile(mount, agent) {
   return config.narrow_follows_mobile === true ? 'mobile' : mount;
 }
 
-/** The roster's stored name and avatar for one agent, or null when unavailable. */
+/** The roster's stored name, description and avatar for one agent, or null when unavailable. */
 async function agentIdentity(request, agent) {
   try {
     const body = await request('/models/agents');
     const found = (Array.isArray(body) ? body : body.agents || []).find((item) => item.id === agent);
-    if (found) return { name: found.name || agent, avatar_color: found.avatar_color || '', avatar_image: found.avatar_image || '' };
+    if (found) return { name: found.name || agent, description: found.description || '', avatar_color: found.avatar_color || '', avatar_image: found.avatar_image || '' };
   } catch {
     /* the title falls back to the session row */
   }
@@ -295,7 +295,7 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   const agentId = mountAgent || 'shared_default';
   const request = transport?.request || api;
   const meta = agentMeta || await agentIdentity(request, agentId);
-  // The header's agent name and avatar controls show the mounted agent.
+  // The header's agent details (or name and avatar) show the mounted agent.
   for (const element of host.querySelectorAll('.chat-panel-head [data-chat-control]')) element.showAgent?.(meta);
   // The Chat options button shows this agent's avatar; one mounted later reads it from the host.
   host.chatAgentMeta = meta;
@@ -375,10 +375,11 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
     if (!next?.id || next.id !== agentId) return;
     if (!meta) return;
     meta.name = next.name || meta.name;
+    meta.description = next.description ?? meta.description;
     meta.avatar_color = next.avatar_color || meta.avatar_color;
     meta.avatar_image = next.avatar_image ?? meta.avatar_image;
     host.chatAgentMeta = meta;
-    for (const mark of host.querySelectorAll('.composer-btn-chat-options, .chat-agent-avatar')) mark.showAgent?.(meta);
+    for (const mark of host.querySelectorAll('.composer-btn-chat-options, .chat-panel-head [data-chat-control]')) mark.showAgent?.(meta);
     // With no session open yet there is no title row to redraw.
     if (row) showRow();
   }, { signal });

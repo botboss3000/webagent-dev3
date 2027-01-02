@@ -82,9 +82,11 @@ const TITLES = {fill: 'Fill colour', fill_alpha: 'Fill opacity', ink: 'Text colo
   radius_px: 'Corner radius', blur_px: 'Blur', saturate: 'Saturation', elevation: 'Shadow depth', size_px: 'Size',
   colour: 'Colour', color: 'Colour', shift: 'Shade', base: 'Base colour', accent: 'Accent colour', border_shift: 'Border shade',
   inner_scale: 'Inner corner scale', accent_mix: 'Accent mix', max_width_pct: 'Maximum width', edge_px: 'Edge gap',
-  gap_px: 'Gap', letter_spacing_em: 'Letter spacing', line_height: 'Line height', image: 'Background image'};
+  gap_px: 'Gap', letter_spacing_em: 'Letter spacing', line_height: 'Line height', image: 'Background image',
+  subtitle: 'Own line under the name', dot: 'Status dot'};
 /** A background image's own names: the same keys mean something else elsewhere. */
 const IMAGE_TITLES = {src: 'Image', fit: 'Fit', tile_px: 'Tile width', position: 'Position', opacity: 'Image strength'};
+const DETAILS_TITLES = {size_px: 'Avatar size', corners: 'Avatar corners'};
 export function titleOf(key) {
   if (TITLES[key]) return TITLES[key];
   const text = String(key).replace(/_(px|ms|pct|em)$/, '').replace(/[_-]+/g, ' ').trim();
@@ -129,6 +131,7 @@ export function wordsFor(component, path) {
   if (key === 'field_style') return pick('plain', 'filled', 'underline');
   if (key === 'list_enter') return pick('list', 'send');
   if (key === 'corners') return pick('circle', 'rounded', 'square');
+  if (key === 'subtitle') return {kind: 'text', placeholder: parent === 'agent-details' ? 'The agent\u2019s description' : ''};
   if (key === 'content') return pick('text');
   if (key === 'style' && parent === 'buttons') return component === 'header' ? pick('plain', 'chip', 'outline') : pick('plain', 'chip', 'outline', 'solid');
   if (key === 'icon' && path.includes('send')) return pick('triangle', 'plane');
@@ -184,7 +187,7 @@ export function componentOptions(component, inherited, extras = []) {
   const add = (path, spec, sample) => out.push({id: component + ':' + path.join('.'), component, path, spec,
     // Set on Identity → Website chat widget; here only the window's edges change it.
     elsewhere: component === 'widget.window' && ['width', 'width_unit', 'height', 'height_unit', 'resizable'].includes(path.at(-1)),
-    title: (path.at(-2) === 'image' && IMAGE_TITLES[path.at(-1)]) || (component === 'widget.launcher' && LAUNCHER_TITLES[path.at(-1)]) || titleOf(path.at(-1)), group: path.slice(0, -1), sample,
+    title: (path.at(-2) === 'image' && IMAGE_TITLES[path.at(-1)]) || (path.at(-2) === 'agent-details' && DETAILS_TITLES[path.at(-1)]) || (component === 'widget.launcher' && LAUNCHER_TITLES[path.at(-1)]) || titleOf(path.at(-1)), group: path.slice(0, -1), sample,
     commonOnly: component === 'appearance' && !path.includes('shape'),
     noneAllowed: path.includes('surface') || sample === null});
   const walkSchema = (schema, path) => {
@@ -250,6 +253,13 @@ export const PARTS = {
   // With no look of its own: only which actions a session's row offers.
   sessions: {title: 'Session list', take: []},
 };
+/** What stands in the header but is no button: its own settings and the title's type, without the buttons' look. */
+const HEADER_TEXT = {'agent-details': [['header', ['controls', '{id}'], 'Agent details',
+  ['avatar', 'name', 'description', 'subtitle', 'dot', 'size_px', 'corners', 'surface']], ['header', ['title'], 'Name\u2019s text']]};
+const takeOf = (part, sub) => (part === 'header-control' && HEADER_TEXT[sub]) || PARTS[part]?.take || [];
+/** What the part is called, with the control it stands for. */
+export const partName = (part, sub = '') => (part === 'header-control' && HEADER_TEXT[sub] ? titleOf(sub)
+  : PARTS[part].title + (sub && part.endsWith('control') ? ': ' + titleOf(sub) : ''));
 const startsWith = (path, prefix) => prefix.every((key, index) => path[index] === key);
 
 /** The options a part shows: `sub` names the clicked control for the {id} parts. Options come in
@@ -258,7 +268,7 @@ export function partOptions(part, inherited, sub = '', extras = []) {
   const groups = [];
   const seen = new Set();
   const cache = new Map();
-  for (const [component, rawPrefix, title, keys] of PARTS[part]?.take || []) {
+  for (const [component, rawPrefix, title, keys] of takeOf(part, sub)) {
     const prefix = rawPrefix.map(key => (key === '{id}' ? sub : key));
     if (prefix.includes('')) continue;
     if (!cache.has(component)) cache.set(component, componentOptions(component, inherited, extras));
@@ -277,7 +287,7 @@ export function partOptions(part, inherited, sub = '', extras = []) {
 // ---------------------------------------------------------------------------- part templates
 
 const LAYERS = ['common', ...PROFILES];
-const prefixesOf = (part, sub) => (PARTS[part]?.take || []).map(([component, raw]) => [component, raw.map(key => (key === '{id}' ? sub : key))])
+const prefixesOf = (part, sub) => takeOf(part, sub).map(([component, raw]) => [component, raw.map(key => (key === '{id}' ? sub : key))])
   .filter(([, prefix]) => !prefix.includes(''));
 const styleNames = (tree, out = new Set()) => {
   for (const [key, value] of Object.entries(isPlain(tree) ? tree : {})) {
@@ -581,13 +591,13 @@ export const STAGES = [['idle', 'Idle'], ['compact', 'Compact'], ['primary', 'Pr
 export const LAYOUT_IDS = {
   composer: ['input', 'send', 'stop', 'mic', 'attach', 'mode', 'models', 'chat-options', 'run-activity', 'progress', 'tasks', 'artifacts',
     'actions', 'main-notes', 'sub-agents', 'builds', 'issues', 'new-session'],
-  header: ['agent-avatar', 'agent-name', 'session-title', 'session-button', 'share', 'request-help', 'people', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
+  header: ['agent-details', 'session-title', 'session-button', 'share', 'request-help', 'people', 'new-session', 'sidebar', 'window-grip', 'window-minimize', 'window-dock',
     'window-close'],
 };
 export const CONTROL_TITLES = {input: 'Message Field', send: 'Send', stop: 'Stop', mic: 'Mic', attach: 'Attach', mode: 'Mode', browser: 'Browser',
   models: 'Models', 'chat-options': 'Chat Options', 'run-activity': 'Run activity', progress: 'Progress', details: 'Details', 'context-summary': 'Context',
   'chat-configurator': 'Chat Designer', tasks: 'Tasks', artifacts: 'Artifacts', actions: 'Actions', 'main-notes': 'Main Notes',
-  'sub-agents': 'Sub-agents', builds: 'Builds', issues: 'Issues', 'new-session': 'New session', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
+  'sub-agents': 'Sub-agents', builds: 'Builds', issues: 'Issues', 'new-session': 'New session', 'agent-details': 'Agent details', 'agent-avatar': 'Avatar', 'agent-name': 'Agent name', 'session-title': 'Session title',
   'session-button': 'Session button', share: 'Share', 'request-help': 'Request help', people: 'People', sidebar: 'Sidebar', 'window-grip': 'Move', 'window-minimize': 'Minimize', 'window-dock': 'Dock',
   'window-close': 'Close'};
 /** Header buttons that can be moved but not removed (chat-header.json `rows_keep`). */
