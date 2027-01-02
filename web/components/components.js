@@ -324,11 +324,11 @@ export const components = [
   {
     id: 'config-controls',
     title: 'Config controls',
-    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line and multi-line text field, state field, number stepper, slider, chips, ticks and choice cards. Config rows wrap them.',
+    summary: 'The inputs of the whole app and the chat: switch, dropdown, one-line text field, field of several lines, state field, number stepper, slider, chips, ticks and choice cards. Config rows wrap them.',
     css: 'config-controls/config-controls.css',
     js: 'config-controls/config-controls.js',
     group: 'block',
-    options: 'Fields: small, normal or large (for a form that stands alone), or a text to copy (ac-input-text); a surface sets --field-bg, --field-border, --field-radius and --field-area-h',
+    options: 'Fields: small, normal or large (for a form that stands alone), or a text to copy (ac-input-text); a surface sets --field-bg, --field-radius and --field-area-h',
     classes: ['ac-input'],
   },
   {
@@ -442,7 +442,7 @@ export const components = [
   {
     id: 'rich-text-editor',
     title: 'Rich text editor',
-    summary: 'The large text box: a Markdown editor with the setting rows\' field look, a hideable formatting toolbar, default text and a character limit.',
+    summary: 'A Markdown editor with the fields\' look, a hideable formatting toolbar, default text and a character limit.',
     js: 'rich-text-editor/rich-text-editor.js',
     group: 'feature',
   },
@@ -471,6 +471,14 @@ export const components = [
     css: 'skeleton/skeleton.css',
     group: 'block',
     classes: ['sk-shimmer'],
+  },
+  {
+    id: 'rolling-number',
+    title: 'Rolling number',
+    summary: 'A count whose changed digits roll up as it grows and down as it shrinks. The character count of a field of several lines is one.',
+    css: 'rolling-number/rolling-number.css',
+    js: 'rolling-number/rolling-number.js',
+    group: 'block',
   },
   {
     id: 'slide-toggle',

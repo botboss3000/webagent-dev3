@@ -29,7 +29,7 @@ value keeps its default.
 
 It is used by the shelves, bottom sheets and phone sidebar (`web/components/shelf/`), the desktop sidebar's
 width, groups and account section, the session list's section headings (`web/chat/session/row-motion.js`),
-the height and steps of the Chat options sheet, the Chat designer's sheet, the slide toggle's mark, and rows that open in place (expand list, data table,
+the height and steps of the Chat options sheet, the Chat designer's sheet, the slide toggle's mark, the rolling number's digits, and rows that open in place (expand list, data table,
 model table, modes, settings rows, rows on the Account page and inside an ability, the Capacity page's sections;
 one opened there by its tile is open at once, as the page scrolls to it). On the Sessions page a section's rows come out
 of its heading as in the shelf; closed, they go at once and the rest moves up.

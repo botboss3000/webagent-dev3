@@ -643,7 +643,6 @@
   letter-spacing: 0.05em;
   color: var(--fg-3);
 }
-.wiki-editor { --field-bg: var(--bg-elev); --field-radius: 10px; }
 .wiki-editor-title { height: 56px; font-size: 24px; font-weight: 600; }
 .wiki-editor-body {
   flex: 1 1 auto;

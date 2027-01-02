@@ -238,8 +238,6 @@ button, input, select, textarea {font:inherit}
 #app-settings-page .app-settings-note {color:var(--fg-2);margin:12px 0}
 #app-settings-page .list-hint {display:block;-webkit-line-clamp:unset;overflow:visible;font-size:12px;line-height:1.5}
 #app-settings-page .app-settings-switch {border:0;padding:0;background:none;color:inherit}
-#app-settings-page .app-settings-switch[aria-checked="true"] .conn-toggle-track {background:rgba(var(--brand-rgb),.4);border-color:var(--accent)}
-#app-settings-page .app-settings-switch[aria-checked="true"] .conn-toggle-track::after {left:18px;background:var(--accent)}
 #app-settings-page .app-settings-switch:focus-visible .conn-toggle-track {outline:2px solid var(--accent);outline-offset:2px}
 #app-settings-page .app-settings-switch:disabled {cursor:wait}
 #tab-app .agent-detail-body:not(#app-files-page) {overflow-y:visible}

@@ -41,10 +41,10 @@ try{
   assert.equal(await page.locator('input[type=checkbox]').count(),0);await page.locator('.main-chat-settings .main-chat-notes-size').click();assert.match(await page.locator('.main-chat-settings').innerText(),/Turning this off/);
   assert.equal(await page.getByLabel('Main Chat name',{exact:true}).inputValue(),'Main one');
   assert.equal(await page.locator('[data-main-chat-field="context_kib"],[data-main-chat-field="reporting"]').count(),0);
-  // The overrides are shared Markdown editors; the fallback shows as their grey default text.
+  // The overrides are plain fields of several lines; the fallback stands in an empty one in grey.
   const contribute=page.getByLabel('Notes guidance',{exact:true}),review=page.getByLabel('Main Chat prompt',{exact:true});
-  const editable=async locator=>await locator.getAttribute('contenteditable')==='true';
-  assert.equal(await contribute.textContent(),'');assert.match(await contribute.getAttribute('data-placeholder'),/Fallback contributor/);
+  const editable=async locator=>await locator.isEnabled();
+  assert.equal(await contribute.inputValue(),'');assert.match(await contribute.locator('+ .ctl-area-default').innerText(),/Fallback contributor/);
   await contribute.fill('  Agent One tailored contribution instructions.  ');await page.getByLabel('Main Chat name',{exact:true}).fill('Coordinator One');await page.getByLabel('Main Notes name',{exact:true}).fill('Notes for One');await page.getByLabel('Notes write approval').selectOption('every_write');
   assert.equal(await page.evaluate(()=>fixture.writes.length),0); // Explicit Save.
   await page.evaluate(()=>fixture.fail=true);await page.getByRole('button',{name:'Save Main Chat',exact:true}).click();await page.getByRole('button',{name:'Retry save',exact:true}).waitFor();assert.equal(await editable(contribute),false);

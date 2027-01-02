@@ -106,11 +106,20 @@ what its rows hold; it does not redraw the frame, lines or text. Test: `web/comp
 Every box to type or choose in is `ac-input` (`web/components/config-controls/config-controls.css`), on an
 `input`, a `textarea` or a `select`; `ac-input-sm` is for dense rows and `ac-input-lg` for a form that stands
 alone, where its larger text keeps a phone from zooming in. A text to copy, such as an address, is a `code` with
-`ac-input ac-input-text`: the box of a setting row's field around words that can't be typed over. A surface with its own look sets `--field-bg`,
-`--field-border`, `--field-focus` (the line of a field in use), `--field-radius` and `--field-area-h` on itself; the chat's panels do. A page only places its
-fields. In a setting row fields have no border, also in use, when the fill gets stronger (`--field-lit`) on the field and the
-list it opens; a `--bg-tint` fill and 6px corners, and a dropdown's words, with the list it opens,
-end at the right. There a dropdown or text field is 260px wide and a number or short text (`createTextRow`
+`ac-input ac-input-text`: a field's box around words that can't be typed over. Every field looks the same in a setting row, a
+dialog, a table or a form: a `--bg-tint` fill, 6px corners and no border, also in use, when the fill gets stronger (`--field-lit`) on
+the field and the list it opens. Switches and choice rows have that soft fill and no border too. A surface with its own look sets `--field-bg`,
+`--field-radius` and `--field-area-h` on itself; the chat's panels do. `--field-border` is for a field that has to be marked, such as
+one with a refused value. A page only places its fields.
+
+Text of several lines is `createTextArea` (`config-controls.js`), in a setting row `createLongTextRow`: plain text that grows
+with what is typed, then scrolls. `defaultText`, what applies while it is empty, stands in it in grey. At its bottom right it counts its characters, and the
+limit when it has one (`maxLength`; with `bytes` both are in bytes, for a limit the server checks that way), as a `createRollingNumber` (`web/components/rolling-number`): each digit that changes rolls up as the count
+grows and down as it shrinks, and with reduced motion it is there at once. A screen reader hears the count on entering the field. Give
+every field its setting's real limit; one without a limit shows only how long its text is. The rich text editor, with its
+formatting buttons, is for the administrator's Ability Configuration and for texts that are only read.
+
+In a setting row a dropdown's words, with the list it opens, end at the right. There a dropdown or text field is 260px wide and a number or short text (`createTextRow`
 `short`) 120px; in a list narrower than 500px the field drops under its title. A switch is grey when off,
 green when on and flat grey when it cannot be changed; a button with `role="switch"` and `aria-checked`
 wearing `.conn-toggle-track` gets the same look. These keep their own: the composer, a name edited in place, the model picker (its box and its list

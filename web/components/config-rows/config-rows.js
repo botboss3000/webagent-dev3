@@ -17,7 +17,7 @@ import { requestTouchVibration } from '../vibrate/vibrate.js';
 import { createRichTextEditor } from '../rich-text-editor/rich-text-editor.js';
 import { icon } from '../icon/icon.js';
 import { ADDRESSES } from './web-address.js';
-import { createSwitch, createSelect, createTextField, createStepper, createChoiceCards } from '../config-controls/config-controls.js';
+import { createSwitch, createSelect, createTextArea, createTextField, createStepper, createChoiceCards } from '../config-controls/config-controls.js';
 
 const node = (tag, className = '', text = '') => {
   const element = document.createElement(tag);
@@ -329,29 +329,29 @@ export function createChoiceRow(list, {title, hint, tip, hover = true, options =
     setValue: next => { cards.setValue(next); current = next; }, setDisabled: cards.setDisabled};
 }
 
-/** A long text row: the shared Markdown editor under the title. Saves 900 ms after typing stops. */
-export function createLongTextRow(list, {title, hint, tip, hover = true, value = '', placeholder, defaultText = '', maxLength,
+/** A long text row: a plain field of several lines under the title. Saves 900 ms after typing stops. `defaultText` is
+ *  what applies while it is empty, shown in grey; setDefaultText(text) changes it. */
+export function createLongTextRow(list, {title, hint, tip, hover = true, value = '', placeholder, defaultText = '', maxLength, bytes,
   minHeight = 120, maxHeight = 340, disabled = false, key, form, onSave, draft} = {}) {
   const {row, control, error} = shell(list, {title, hint, tip, stacked: true, hover});
   let saved = value;
   let timer = null;
   const commit = saver({key, form, onSave, control, error, draft});
-  const editor = createRichTextEditor({value, label: title, placeholder, defaultText, maxLength, minHeight, maxHeight, disabled,
-    onChange: next => {
-      const text = next.replace(/\n$/, '');
+  const area = createTextArea({value, label: title, placeholder, defaultText, maxLength, bytes, minHeight, maxHeight, disabled,
+    onInput: text => {
       if (form && key) { form.set(key, text); return; }
       clearTimeout(timer);
       timer = setTimeout(() => {
         if (text === saved) return;
         const previous = saved;
         saved = text;
-        commit(text, previous, prior => { editor.setValue(prior); saved = prior; });
+        commit(text, previous, prior => { area.setValue(prior); saved = prior; });
       }, 900);
     }});
   if (form && key) form.set(key, value, true);
-  control.append(editor.element);
-  return {row, control: editor.element, editor, getValue: editor.getValue,
-    setValue: next => { editor.setValue(next); saved = next; }, setDisabled: editor.setDisabled};
+  control.append(area.element);
+  return {row, control: area.input, getValue: area.getValue, setDefaultText: area.setDefaultText,
+    setValue: next => { area.setValue(next); saved = next; }, setDisabled: area.setDisabled};
 }
 
 /* A row of fields for a list of short texts: one for each, with a button that takes it away, and one empty field for

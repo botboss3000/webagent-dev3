@@ -64,8 +64,8 @@ try{
    const out={counts,said,left:fields().map(one=>one.value),hidden:getComputedStyle(fields().at(-1).nextElementSibling).visibility,wide:host.scrollWidth<=host.clientWidth};host.remove();return out;
   });
   assert.deepEqual(grown,{counts:[1,2,3,3,3],said:[['one'],['one','two'],['one','two','three'],['two','three']],left:['two','three',''],hidden:'hidden',wide:true});
-  // The large text box has the fields' look.
-  assert.deepEqual(await page.locator('.rte').first().evaluate(box=>{const s=getComputedStyle(box),f=getComputedStyle(document.querySelector('[aria-label="Name"]'));return [s.borderTopWidth,s.borderTopLeftRadius,s.backgroundColor===f.backgroundColor];}),['0px','6px',true]);
+  // The field of several lines has the fields' look.
+  assert.deepEqual(await page.locator('.ctl-area:has(textarea[aria-label="Prompt"])').evaluate(box=>{const s=getComputedStyle(box),f=getComputedStyle(document.querySelector('[aria-label="Name"]'));return [s.borderTopWidth,s.borderTopLeftRadius,s.backgroundColor===f.backgroundColor];}),['0px','6px',true]);
   // The rows' fields: a filled box, no line around it, small corners; a dropdown's words, and its open list's, end at the right.
   const drawn=await page.evaluate(()=>['Mode','Name','Limit'].map(name=>{const s=getComputedStyle(document.querySelector('[aria-label="'+name+'"]'));return [s.borderTopColor,s.borderTopLeftRadius,s.backgroundColor!=='rgba(0, 0, 0, 0)'];}));
   assert.deepEqual(drawn,Array(3).fill(['rgba(0, 0, 0, 0)','6px',true]));
@@ -107,11 +107,18 @@ try{
   assert.equal(await page.locator('button[aria-label="Increase Limit"]').isDisabled(),true,'the stepper stops at max');
   await page.locator('.ctl-choice',{hasText:'Closed'}).click();await wait(300);
   assert.deepEqual(await page.evaluate(()=>saves.at(-1)),['access','closed']);
-  const editor=page.locator('.rte-doc[aria-label="Prompt"]');
-  assert.equal(await editor.getAttribute('data-placeholder'),'The default prompt','an empty field shows the default');
+  const editor=page.locator('textarea[aria-label="Prompt"]'),standIn=editor.locator('+ .ctl-area-default'),count=page.locator('.ctl-area-count').first();
+  assert.equal(await standIn.innerText(),'The default prompt','an empty field shows the default');assert.equal((await count.innerText()).replace(/\s+/g,''),'0/12');
   await editor.click();await page.keyboard.type('abcdefghijklmnop');await wait(1200);
   assert.deepEqual(await page.evaluate(()=>saves.at(-1)),['prompt','abcdefghijkl'],'typing stops at maxLength');
-  assert.equal(await page.locator('.rte-count').textContent(),'12 / 12');
+  assert.equal((await count.innerText()).replace(/\s+/g,''),'12/12');assert.equal(await standIn.isVisible(),false);
+  // It grows with its text, then scrolls; a long default is read by scrolling the empty field.
+  const tall=await page.evaluate(()=>{
+   const host=document.createElement('div');document.body.append(host);
+   const row=rowsModule.createLongTextRow(rowsModule.createConfigList(host),{title:'Tall',minHeight:80,maxHeight:200}),area=row.control,box=area.parentElement,high=()=>Math.round(box.getBoundingClientRect().height),out=[high()];
+   row.setValue('line\n'.repeat(7));out.push(high());row.setValue('line\n'.repeat(60));out.push(high());row.setValue('');row.setDefaultText('default\n'.repeat(60));out.push(high(),box.scrollHeight>box.clientHeight,area.value);host.remove();return out;
+  });
+  assert.equal(tall[0],80);assert.ok(tall[1]>100&&tall[1]<200,'it grows: '+tall);assert.deepEqual(tall.slice(2),[200,200,true,'']);
   assert.equal(await page.locator('.rte-doc[aria-label="Skill"]').getAttribute('contenteditable'),'false');
 
   // A long title wraps beside its control and is never cut off (#570).

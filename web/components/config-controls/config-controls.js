@@ -11,6 +11,7 @@
 
 import { joinList } from '../select-list/select-list.js';
 import { requestTouchVibration } from '../vibrate/vibrate.js';
+import { createRollingNumber } from '../rolling-number/rolling-number.js';
 import { groupTyped, numberText, textNumber } from './number-text.js';
 
 const ARROW = d => '<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="' + d + '"/></svg>';
@@ -85,6 +86,64 @@ export function createTextField({label = '', value = '', placeholder = '', maxLe
   input.addEventListener('blur', () => onChange?.(input.value));
   return {element: input, input, getValue: () => input.value,
     setValue: next => { input.value = next; }, setDisabled: off => { input.disabled = !!off; }};
+}
+
+let counted = 0; // names each count in words, which its field points to
+
+/** A field of several lines, plain text. It is `minHeight` tall, grows with its text to `maxHeight` and then scrolls.
+ *  `defaultText` is what applies while it is empty: it stands there in grey, whole. How many characters it holds, of
+ *  `maxLength` when it has a limit, rolls along at its bottom right. `bytes`: the server counts that limit in bytes, where a
+ *  letter with an accent or an emoji takes more than one; so does the count. onInput(value) on every keystroke. */
+export function createTextArea({label = '', value = '', placeholder = '', defaultText = '', maxLength, bytes = false, minHeight = 60, maxHeight = 340,
+  disabled = false, onInput} = {}) {
+  const element = node('div', 'ctl-area'), text = node('div', 'ctl-area-text'), input = node('textarea', 'ac-input');
+  const standIn = node('div', 'ctl-area-default'), count = node('div', 'ctl-area-count'), said = node('span');
+  const size = () => (bytes ? new TextEncoder().encode(input.value).length : input.value.length);
+  const number = createRollingNumber({value: bytes ? new TextEncoder().encode(value).length : value.length}), limit = maxLength ? maxLength.toLocaleString('en-US') : '';
+  element.style.setProperty('--area-min', minHeight + 'px');
+  element.style.setProperty('--area-max', maxHeight + 'px');
+  input.value = value;
+  input.placeholder = placeholder;
+  input.disabled = disabled;
+  if (maxLength) input.maxLength = maxLength;
+  if (label) input.setAttribute('aria-label', label);
+  standIn.setAttribute('aria-hidden', 'true');
+  count.append(number.element, ...(limit ? [node('span', '', '/ ' + limit)] : []));
+  count.setAttribute('aria-hidden', 'true');
+  // A screen reader hears the count on entering the field, not at each keystroke.
+  said.hidden = true;
+  said.id = 'ctl-area-said-' + (counted += 1);
+  input.setAttribute('aria-describedby', said.id);
+  text.append(input, standIn);
+  element.append(text, count, said);
+  // The box around the text is the field too: a press beside the text goes to it.
+  element.addEventListener('mousedown', event => { if (event.target !== input) { event.preventDefault(); input.focus(); } });
+  // Where the browser can't size a field to its text, it grows here.
+  const grow = () => {
+    if (globalThis.CSS?.supports?.('field-sizing', 'content')) return;
+    input.style.height = 'auto';
+    if (input.scrollHeight) input.style.height = input.scrollHeight + 2 + 'px';
+  };
+  const paint = () => {
+    const shown = !input.value && !!standIn.textContent;
+    element.classList.toggle('is-default', shown);
+    standIn.hidden = !shown;
+    number.setValue(size());
+    count.classList.toggle('is-over', !!maxLength && number.getValue() > maxLength);
+    grow();
+    said.textContent = number.getValue().toLocaleString('en-US') + (limit ? ' of ' + limit : '') + ' characters';
+  };
+  const setDefaultText = next => {
+    standIn.textContent = next || '';
+    input.placeholder = next ? '' : placeholder;
+    if (next) input.setAttribute('aria-placeholder', next); else input.removeAttribute('aria-placeholder');
+    paint();
+  };
+  input.addEventListener('input', () => { paint(); onInput?.(input.value); });
+  setDefaultText(defaultText);
+  requestAnimationFrame(grow); // it has no height before it is on the page
+  return {element, input, getValue: () => input.value, setValue: next => { input.value = next ?? ''; paint(); }, setDefaultText,
+    setDisabled: off => { input.disabled = !!off; }};
 }
 
 /** A state field: a dropdown's box naming a state in its colour. `show(words, tone)`, with tone 'off' (grey),

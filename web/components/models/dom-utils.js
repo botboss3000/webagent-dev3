@@ -13,7 +13,7 @@ export function _saveOverlay(container) {
 }
 
 // The drawn parts a save can confirm: the switch's track, a stepper, a field or dropdown, a button.
-const _SAVE_SHAPES = '.conn-toggle-track, .ac-num-stepper, .ctl-choices, select, textarea, button, '
+const _SAVE_SHAPES = '.conn-toggle-track, .ac-num-stepper, .ctl-choices, .ctl-area, select, textarea, button, '
   + 'input:not([type=hidden]):not([type=checkbox]):not([type=radio]):not(.ac-config-num)';
 
 /** Fit the overlay to the control's own outline instead of its whole slot: the bounding box of
