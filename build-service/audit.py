@@ -118,7 +118,7 @@ NO_VERDICT_QUESTIONS = ("The auditor could not run (", "The auditor did not repl
 HARMS = ("none", "broken behaviour", "security", "data loss", "failed build")
 # The off switch: this many audits in a row given up without a verdict, or releases kept waiting while no auditor answers,
 # stop the pre-build audits from holding releases for AUDIT_PAUSE_SECONDS; then they are tried again. High-tier changes
-# still wait for the user. The default; the Builds page sets it (host.build_limit "audit_pause_failures").
+# and releases sent back before still wait for the user. The default; the Builds page sets it (host.build_limit "audit_pause_failures").
 AUDIT_PAUSE_SECONDS = 3600
 AUDIT_PAUSE_FAILURES = 3
 PAUSED_AUDITOR = "broker (audits paused)"
@@ -1577,6 +1577,11 @@ class AuditStore:
             "AND verdict='revise' AND timed_out=0", (audit_id,)).fetchone()
         return row[0] or 0
 
+    def needs_verdict(self, audit_id):
+        """Whether only an auditor or the user may let this release go: a high-tier change, or one this audit sent back
+        before (issue 1091: such a fix once went live unchecked)."""
+        return self._audit(audit_id)["tier"] == "high" or self._send_backs(audit_id) > 0
+
     def _insert_card(self, row, criterion, stage, question, choices, batch, now, findings=None):
         """Insert one card of the audit row and return its id. Opens no transaction: the caller's holds it."""
         card_id = "card-" + uuid.uuid4().hex[:12]
@@ -2383,8 +2388,8 @@ class AuditStore:
 
     def fail_launch(self, launch_id, reason, wait=True):
         """An auditor's run ended without a verdict, or its launch could not start: start it again until `tries_for` runs
-        in a row gave none, then settle it under the timeout policy with the reason, which asks the user on the high tier
-        only. A launch that could not start (still pending) settles at once. The next run waits AUDITOR_RETRY_DELAYS,
+        in a row gave none, then settle it under the timeout policy with the reason, which asks the user only when
+        needs_verdict says so. A launch that could not start (still pending) settles at once. The next run waits AUDITOR_RETRY_DELAYS,
         without wait (report-only audits) it starts at once."""
         row = self._row("auditor_launches", "id", launch_id)
         if row is None:
@@ -2447,9 +2452,10 @@ class AuditStore:
         return None
 
     def unanswered_audits(self, limit=AUDIT_RERUNS):
-        """High-tier audits that wait for the user only because their auditor gave no verdict and may run again."""
-        rows = self.db.execute("SELECT id FROM audits WHERE state='awaiting_user' AND tier='high' ORDER BY updated_at,id")
-        return [row["id"] for row in rows.fetchall() if self._rerun_refusal(row["id"], limit, automatic=True) is None]
+        """Audits that wait for the user only because their auditor gave no verdict and may run again."""
+        rows = self.db.execute("SELECT id FROM audits WHERE state='awaiting_user' ORDER BY updated_at,id")
+        return [row["id"] for row in rows.fetchall() if self.needs_verdict(row["id"])
+                and self._rerun_refusal(row["id"], limit, automatic=True) is None]
 
     def operator_notice_posted(self, key):
         """Whether this board notice was already posted."""
@@ -2565,6 +2571,15 @@ class AuditStore:
             ).fetchone()
             if latest is None:
                 continue
+            if self.unaudited(row["id"]):
+                # Still nobody checked it (the user typed a text instead of choosing): the same question again, so a
+                # repeat audit can close it and silence cannot answer it.
+                asked = [card for card in self.cards(row["id"]) if card["batch"] == "stage"
+                         and card["question"].startswith(NO_VERDICT_QUESTIONS)]
+                criterion = json.loads(latest["findings"])[0]["criterion"]
+                self._ask_without_verdict(row["id"], criterion, asked[-1]["question"] if asked else None)
+                recovered.append({"audit_id": row["id"], "criterion": criterion})
+                continue
             for criterion in self._open_ask_cards(row["id"], "pre", json.loads(latest["findings"])):
                 recovered.append({"audit_id": row["id"], "criterion": criterion})
         return recovered
@@ -2655,6 +2670,9 @@ class AuditStore:
                 continue
             if row["batch"] == "ask" and self._proven_harm(row["audit_id"]):
                 continue
+            if row["batch"] in ("stage", "ask") and self.needs_verdict(row["audit_id"]) and (
+                    row["batch"] == "stage" or self.unaudited(row["audit_id"])):
+                continue  # silence never releases a fix nobody checked; an auditor's own question keeps its rule
             proceeds = row["batch"] in ("stage", "ask")
             chosen = "Proceed on best guess" if proceeds else None
             note = (
@@ -2714,7 +2732,7 @@ class AuditStore:
                 "intent_frozen", "building", "revising", "awaiting_user", "prebuild_hold"):
             raise AuditError("pre-build verdict is not valid in state " + row["state"])
         if timed_out:
-            verdict = "ask" if row["tier"] == "high" else "pass"
+            verdict = "ask" if self.needs_verdict(audit_id) else "pass"
         else:
             verdict = _effective(stage, verdict, checked)  # no proven harm: the findings are follow-ups
         opened_cards = []
@@ -2848,7 +2866,7 @@ class AuditStore:
 
     def record_timeout(self, audit_id, stage, auditor, reason="", unstarted=None):
         """Apply the auditor timeout policy: the release goes on marked not audited; the high tier (access, payment,
-        deletion, tool permission, broker authority) holds for the user.
+        deletion, tool permission, broker authority) and a release this audit sent back before hold for the user.
         reason says why an auditor whose run failed gives no verdict; empty means it was only too slow.
         unstarted is the launch of an auditor that never started, which uses up no repeat (_rerun_refusal).
         A send-back stands when a second look at the same draft crashes or is too slow: nothing is recorded."""
@@ -2856,26 +2874,30 @@ class AuditStore:
         if stage == "pre" and row["state"] == "revising" and self.sent_back(audit_id):
             return {"audit": self.snapshot(audit_id), "cards_for_user": [], "findings": []}
         criteria = self._version(audit_id)
-        high = row["tier"] == "high"
+        holds = self.needs_verdict(audit_id)
         findings = [{
             "criterion": criteria[0]["id"], "verdict": "unclear",
             "evidence": ("the auditor could not run (" + reason + "); " if reason else "auditor timed out; ") + (
-                "a high-tier change waits for the user" if high else "the release goes on without this check"
+                "the release goes on without this check" if not holds else "a high-tier change waits for the user"
+                if row["tier"] == "high" else "a release that was sent back before waits for the user"
             ),
-            "required_change": "", "user_input_needed": high,
+            "required_change": "", "user_input_needed": holds,
         }]
         result = self.record_verdict(
-            audit_id, stage, auditor, "ask" if high else "pass", findings, timed_out=True, launch_id=unstarted
+            audit_id, stage, auditor, "ask" if holds else "pass", findings, timed_out=True, launch_id=unstarted
         )
-        if high:
+        if holds:
             # Held for the user: give them a card to answer.
-            self.open_card(audit_id, criteria[0]["id"], "pre",
-                           ("The auditor could not run (" + _clip(reason, 60) + ")" if reason else "The auditor did not reply in time")
-                           + ", so nobody has checked this change against "
-                           "your request. Continue without that check, or stop this change?",
-                           ["Proceed on best guess", "Stop this change"])
+            self._ask_without_verdict(audit_id, criteria[0]["id"], reason=reason)
             result["audit"] = self.snapshot(audit_id)
         return result
+
+    def _ask_without_verdict(self, audit_id, criterion, question=None, reason=""):
+        """Ask the user about a release that waits because its auditor gave no verdict."""
+        self.open_card(audit_id, criterion, "pre", question or (
+            ("The auditor could not run (" + _clip(reason, 60) + ")" if reason else "The auditor did not reply in time")
+            + ", so nobody has checked this change against your request. Continue without that check, or stop this change?"),
+            ["Proceed on best guess", "Stop this change"])
 
     def open_card(self, audit_id, criterion, stage, question, choices, *, batch="stage"):
         """Queue a question visibly from the auditor, tied to one frozen criterion."""
@@ -3165,7 +3187,7 @@ class AuditStore:
         return "\n".join(follow + ([about] if about else []))
 
     def pause(self, now=None):
-        """The active pause {at, reason, until}: while it lasts, no pre-build audit below the high tier holds a release."""
+        """The active pause {at, reason, until}: while it lasts, only the audits of needs_verdict hold a release."""
         row = self.db.execute("SELECT at,reason FROM audit_pauses ORDER BY at DESC LIMIT 1").fetchone()
         if row is None or row["at"] + AUDIT_PAUSE_SECONDS <= (_now() if now is None else now):
             return None

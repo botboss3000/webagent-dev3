@@ -1893,10 +1893,38 @@ class DeployHoldTests(unittest.TestCase):
         self.broker._audit_skip_unassigned(self.aid)
         self.assertEqual(self.store.snapshot(self.aid)["state"], "revising")
         self.store.finish_launches(self.aid, "prebuild")
-        self.assertTrue(self.store.bind_inputs(self.aid, "in-2"))  # a changed draft may pass during the pause
-        self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge")
+        # Its fix waits for its own auditor too, and asks the user when that one gives no verdict (issue 1091).
+        self.assertTrue(self.store.bind_inputs(self.aid, "in-2"))
+        self.store.enqueue_launch(self.aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
         self.broker._audit_skip_unassigned(self.aid)
-        self.assertTrue(self.store.deploy_gate(self.aid)["deploy"])
+        self.assertEqual((self.store.snapshot(self.aid)["state"], self.store.cards(self.aid, "open")), ("revising", []))
+        self.expire([self.aid])
+        self.store.sweep_timeouts()
+        self.assertEqual(self.store.snapshot(self.aid)["state"], "awaiting_user")
+        self.assertEqual(len(self.store.cards(self.aid, "open")), 1)
+        self.broker._audit_skip_unassigned(self.aid)
+        self.assertFalse(self.store.deploy_gate(self.aid)["deploy"])
+        other = self.make("first-time", "crates/a.rs")  # one never sent back still goes on during the pause
+        self.store.enqueue_launch(other, "prebuild", "agent-pre", "judge")
+        self.broker._audit_skip_unassigned(other)
+        self.assertTrue(self.store.deploy_gate(other)["deploy"])
+
+    def test_sent_back_releases_kept_waiting_start_no_pause(self):
+        """A pause would not free them, so they do not count as releases an outage keeps waiting."""
+        self.real_skip()
+        ids = [self.make("s%d" % n, "crates/a.rs") for n in range(audit.AUDIT_PAUSE_FAILURES)]
+        self.broker.jobs = {a: {"audit_id": a, "status": "queued", "job_id": a} for a in ids}
+        for aid in ids:
+            self.store.record_verdict(aid, "pre", "agent-pre", "revise", [finding("guide", "not met", "fix")])
+            self.store.bind_inputs(aid, "fixed")
+            launch = self.store.enqueue_launch(aid, "prebuild", "agent-pre", "judge", timeout_seconds=900)
+            self.failed_run(launch["id"])
+        with self.store.db:
+            self.store.db.execute("UPDATE verdicts SET created_at=created_at-7200")
+            self.store.db.execute("UPDATE auditor_launches SET deadline_at=? WHERE status='failed'", (time.time() - 1,))
+        self.assertTrue(self.store.overdue(ids[0]))
+        self.broker._audit_mark_passed()
+        self.assertIsNone(self.store.pause())
 
     def test_an_abandoned_task_closes_its_audit(self):
         card = self.store.open_card(self.aid, "guide", "pre", "Which way?", ["A", "B"])

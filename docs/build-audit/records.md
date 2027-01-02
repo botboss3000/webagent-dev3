@@ -85,12 +85,13 @@ the app checks the choice is one of the displayed options (or free text of at mo
 without posting a chat message. The builder sees only the outcome and which criteria are
 held, never the question wording.
 
-Stage cards (an auditor timeout on the high tier) decide how to continue: `Proceed on best guess`
+Stage cards (an auditor timeout on the high tier or after a send-back) decide how to continue: `Proceed on best guess`
 moves the audit to `prebuild_passed` once no other card is open, and `Stop this change` stops it. Amendment cards approve or reject
 a change to the frozen intent. While any card is open the deploy gate holds
-deployment. Only the no-verdict question and an auditor's own question answer themselves; a question about
-a finding never does, nor an ask beside a proven harmful finding. If the user does not answer, the low tier expires the card after its
-timeout (`audit_minutes`, 15 minutes by default): a stage card proceeds on its best guess with the gap recorded
+deployment. Only an auditor's own question and an amendment answer themselves; the no-verdict question
+never does, nor a question about a finding or an ask beside a proven harmful finding. A text typed instead of a choice leaves the
+no-verdict question open: it is asked again. If the user does not answer, the low tier expires the card after its
+timeout (`audit_minutes`, 15 minutes by default): an auditor's own question proceeds on its best guess with the gap recorded
 on the audit (`gaps` in the snapshot), and an amendment card rejects the change and
 keeps the frozen intent; normal and high keep holding. Silence on `pass` sends
 nothing.

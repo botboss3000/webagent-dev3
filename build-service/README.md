@@ -2472,13 +2472,13 @@ has no install, so it is audited like a page release and waits for the verdict i
 by the app (`launch_failed`) and starts again after 1 and then 5 minutes (`AUDITOR_RETRY_DELAYS`); one that ran out of time without working any more starts again at once. A run that still works when its extra time ends
 counts as lost too, and the app then stops its chat (`AuditStore.ended_chats`). Each run has its own time, so with the defaults a release waits at most 3 times 25 minutes
 (`audit_minutes` and `audit_extra_minutes`) for its audit. Its release waits for it (`AuditStore.waits_until`). After `audit_tries` runs in a row without a verdict (3; "Time limits"; one build's own number: "Settings for one build"), or when it could not start at all, it is settled under the timeout policy: the release goes on marked `not audited` with the reason, except a high-tier change (access, payment,
-deletion, tool permission or broker authority; `HIGH_RULES`), which waits for the user. `buildctl.py audit TASK --rerun` starts it once more,
+deletion, tool permission or broker authority; `HIGH_RULES`) and a release this audit sent back before, which wait for the user with the same question (`AuditStore.needs_verdict`). `buildctl.py audit TASK --rerun` starts it once more,
 with its own retries, without answering that question; once the release has ended it only closes that question, and the next finish starts the auditor; it no longer runs once that stage went without a verdict more than
 `scheduler.audit_timing.auditor_restarts` (2, live: `buildctl settings --set audit_timing.auditor_restarts=3`) times. An auditor that never started is not counted there. The broker takes the same from a builder in the app (`v3_build_audit` action `rerun`, own chat's
 task only); the chat's Broker card has the button "Run the auditor again" for it. A verdict (pass, revise, stopped) is never asked for again, and a question the auditor asked itself stays the user's. The third send-back of one release asks the user ("Proceed anyway", "Fix it first",
 "Stop this change"); a question about a finding never answers itself. Any number of auditors work at once: every release gets its own as
 soon as it is due (user, 2027-01-01). Only late audits, of releases that are already live, go one at a time, and report-only ones
-have `REPORT_AUDITORS`. A launch the app never acknowledged is an ordinary no-verdict ("the auditor could not be started"). Once an auditor answers again, unanswered high-tier audits run again by themselves, one per
+have `REPORT_AUDITORS`. A launch the app never acknowledged is an ordinary no-verdict ("the auditor could not be started"). Once an auditor answers again, these unanswered audits run again by themselves, one per
 poll. Each launch names its `mode`.
 An auditor's first `pass` is not recorded: the broker names cited files that are not in the task's source and asks
 it to check its evidence, then takes the second one (`_audit_confirm_pass`; a pass once came in the same step as
@@ -2504,8 +2504,8 @@ What a verdict does to the queue:
 - **The off switch.** When the last `audit_pause_failures` audits (3; "Time limits") were all given up without a verdict within an hour (any verdict
   starts the count again), or, while no auditor has answered for `audit_minutes`, that many
   releases still wait past the deadline of their first auditor (`AuditStore.overdue`; slow is not overdue), pre-build audits stop holding releases for
-  `AUDIT_PAUSE_SECONDS` (one hour; `AuditStore.check_pause`) and then start again by themselves. High-tier changes, questions
-  and recorded revise verdicts still hold: a sent-back change is never released by a pause, disputed or not. The Builds page's Steward card shows it (`audit_paused`).
+  `AUDIT_PAUSE_SECONDS` (one hour; `AuditStore.check_pause`) and then start again by themselves. High-tier changes, questions,
+  recorded revise verdicts and releases sent back before still hold: a pause never releases a sent-back change, disputed or not, nor its unchecked fix. The Builds page's Steward card shows it (`audit_paused`).
 
 ### Parked releases
 

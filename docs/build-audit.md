@@ -154,7 +154,8 @@ the user at the third send-back (see "Revise verdicts, repeat audits and ask car
 dispute numbered findings of a pre-build send-back once (see "Disputes").
 
 Auditor timeouts: low and normal tier releases go on, recorded as an unclear criterion and
-marked "not audited"; the high tier holds for the user.
+marked "not audited"; the high tier, and any release this audit sent back before, hold for the user
+(`AuditStore.needs_verdict`).
 
 ## Auditor assignments
 
@@ -227,8 +228,8 @@ message, launch queue, deploy gate and the host `v3_build_audit` actions).
 - The deploy gate waits for the verdict instead of failing the job. A built release
   parks while it waits, and a release that cannot park polls every 10 seconds
   (`AUDIT_HOLD_POLL_SECONDS`) with a "Waiting for the build audit" progress note; both give
-  up after `audit_minutes`, or when the last of its auditor runs (`audit_tries`) and any extra time ends, or on cancel (see Parked releases). A high-tier
-  timeout opens a stage card with "Proceed on best guess" and "Stop this change".
+  up after `audit_minutes`, or when the last of its auditor runs (`audit_tries`) and any extra time ends, or on cancel (see Parked releases). A
+  timeout on the high tier, or after a send-back, opens a stage card with "Proceed on best guess" and "Stop this change".
 - Releases by the local operators (`LOCAL_OPERATORS`) are audited (see Local operator releases).
 - A failed job whose phase history never reached a live install step
   (`installing_prepared_assets`, `switching_ui`, `stopping_loop`; `EFFECT_PHASES` in

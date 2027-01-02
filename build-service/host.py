@@ -21608,7 +21608,7 @@ class Broker:
 
     def _audit_skip_unassigned(self, audit_id):
         """Pass the pre-build stage of an audit opened before its auditor was unassigned, or one that audits which are
-        paused would hold (AuditStore.check_pause); a high-tier change is not passed by a pause."""
+        paused would hold (AuditStore.check_pause); a pause passes nothing AuditStore.needs_verdict names."""
         assigned = audit_on(self, audit_task(self, audit_id))
         pause = self.audit.pause() if assigned else None
         if assigned and not pause:
@@ -21617,8 +21617,8 @@ class Broker:
         asking = snap["state"] == "awaiting_user" and self.audit._latest_stage(audit_id) in audit_sibling().PRE_STAGES
         if not assigned and (snap["state"] in ("intent_frozen", "building", "revising") or asking):
             self.audit.skip_stage(audit_id, "pre")
-        elif (pause and snap["tier"] != "high" and snap["state"] in ("building", "revising")
-              and self.audit.deploy_gate(audit_id)["decision"] == "hold" and not self.audit.sent_back(audit_id)):
+        elif (pause and snap["state"] in ("building", "revising") and not self.audit.needs_verdict(audit_id)
+              and self.audit.deploy_gate(audit_id)["decision"] == "hold"):
             self.audit.settle_paused(audit_id, pause["reason"])
 
     def _audit_incidents(self, now):
@@ -21631,7 +21631,8 @@ class Broker:
                       "session_id": None, "timer": None, "waiting_on_user": True, "detail": pause,
                       "summary": "The build auditors stopped holding releases until " + time.strftime(
                           "%H:%M", time.localtime(pause["until"])) + ": " + pause["reason"] + ". Releases go out marked not "
-                          "audited meanwhile; access, payment and deletion changes still wait for you."}}
+                          "audited meanwhile; access, payment and deletion changes and releases sent back before "
+                          "still wait for you."}}
 
     def _late_audit_incidents(self, now):
         """A Steward problem for each late audit of the last 7 days that found proven faults; it starts no run."""
@@ -21975,7 +21976,7 @@ class Broker:
                 job.pop("audit_send_back", None)  # it left its run another way (bumped, a restart): this gate decides now
                 if gate.get("decision") == "hold":
                     snap = self.audit.snapshot(job["audit_id"])
-                    waiting += (snap["tier"] != "high" and snap["state"] in ("building", "revising")
+                    waiting += (snap["state"] in ("building", "revising") and not self.audit.needs_verdict(job["audit_id"])
                                 and self.audit.overdue(job["audit_id"]))
                 elif gate.get("decision") == "revise" and job["status"] == "queued" and job["job_id"] not in self.active_jobs:
                     # Sent back: end it now, so its builder can fix it at once and its next finish keeps this place.
@@ -23098,7 +23099,7 @@ class Broker:
                 self._save(job)
 
     def _audit_run_unanswered(self):
-        """Once an auditor has answered again, run the high-tier audits again that only wait because theirs gave no
+        """Once an auditor has answered again, run the audits again that wait for the user only because theirs gave no
         verdict: one per poll."""
         if not self.__dict__.get("_audit_answered"):
             return

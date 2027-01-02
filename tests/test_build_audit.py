@@ -1447,6 +1447,75 @@ class SendBackTests(unittest.TestCase):
         self.assertTrue(self.store.bind_inputs(self.aid, "in-2"))
         self.assertFalse(self.store.sent_back(self.aid))
 
+    def test_a_sent_back_release_whose_repeat_audit_gives_no_verdict_asks_the_user(self):
+        for name, path, tier in (("low", "docs/a.md", "low"), ("normal", "build-service/a.py", "normal")):
+            for reason in (audit.NOT_STARTED_REASON, "crashed", ""):
+                with self.subTest(tier=tier, reason=reason):
+                    aid = self.audit(name + "-" + (reason or "slow"), path)
+                    self.assertEqual(self.store.snapshot(aid)["tier"], tier)
+                    self.assertFalse(self.store.needs_verdict(aid))
+                    self.send_back(aid, "l1")
+                    self.assertTrue(self.store.bind_inputs(aid, "fixed"))  # the builder's changed draft
+                    self.store.record_timeout(aid, "pre", "auditor", reason=reason)
+                    self.assertEqual(self.store.snapshot(aid)["state"], "awaiting_user")
+                    self.assertFalse(self.store.deploy_gate(aid)["deploy"])
+                    card, = self.store.cards(aid, "open")
+                    self.assertTrue(card["question"].startswith(audit.NO_VERDICT_QUESTIONS))
+                    self.assertEqual(card["choices"], ["Proceed on best guess", "Stop this change"])
+                    self.store.sweep_timeouts(audit._now() + 10 ** 6)  # silence is no answer, on any tier
+                    self.assertFalse(self.store.deploy_gate(aid)["deploy"])
+                    self.assertIn(aid, self.store.unanswered_audits())  # runs again once auditors work
+                    self.assertEqual(self.store.reopen_unanswered(aid), "prebuild")
+                    self.assertEqual(self.store.cards(aid, "open"), [])
+                    self.store.record_verdict(aid, "pre", "auditor", "pass", [finding("guide")])
+                    self.assertTrue(self.store.deploy_gate(aid)["deploy"])
+
+    def test_a_typed_answer_keeps_the_no_verdict_question_open(self):
+        for name, path in (("low", "docs/a.md"), ("normal", "src/a.rs"), ("high", "crates/modules/access/a.rs")):
+            with self.subTest(tier=name):
+                aid = self.audit("typed-" + name, path)
+                self.send_back(aid, "l1")
+                self.store.bind_inputs(aid, "fixed")
+                self.store.record_timeout(aid, "pre", "auditor", reason="crashed")
+                card, = self.store.cards(aid, "open")
+                self.store.answer_card(card["id"], {"text": "No, wait until an auditor has looked at it"}, "user")
+                for _ in range(3):  # the sweep asks again, and its silence answers nothing either
+                    self.store.sweep_timeouts(audit._now() + 10 ** 6)
+                again, = self.store.cards(aid, "open")
+                self.assertEqual((again["question"], again["batch"]), (card["question"], "stage"))
+                self.assertFalse(self.store.deploy_gate(aid)["deploy"])
+                self.assertEqual(self.store.reopen_unanswered(aid), "prebuild")
+
+    def test_an_older_replacement_question_is_not_answered_by_silence(self):
+        aid = self.audit("older", "docs/a.md")
+        self.send_back(aid, "l1")
+        self.store.bind_inputs(aid, "fixed")
+        self.store.record_timeout(aid, "pre", "auditor", reason="crashed")
+        card, = self.store.cards(aid, "open")
+        with self.store.db:
+            self.store.db.execute("UPDATE cards SET batch='ask' WHERE id=?", (card["id"],))
+        self.store.sweep_timeouts(audit._now() + 10 ** 6)
+        self.assertFalse(self.store.deploy_gate(aid)["deploy"])
+
+    def test_an_auditors_own_question_after_a_send_back_keeps_its_rule(self):
+        aid = self.audit("own", "docs/a.md")
+        self.send_back(aid, "l1")
+        self.store.bind_inputs(aid, "fixed")
+        self.store.record_verdict(aid, "pre", "auditor", "ask", [
+            dict(finding("guide", "unclear"), question="Keep it?", choices=["Yes", "No"])])
+        self.store.sweep_timeouts(audit._now() + 10 ** 6)
+        self.assertTrue(self.store.deploy_gate(aid)["deploy"])
+
+    def test_the_user_may_let_a_sent_back_release_go_without_its_repeat_audit(self):
+        self.send_back(self.aid, "l1")
+        self.store.bind_inputs(self.aid, "fixed")
+        self.store.record_timeout(self.aid, "pre", "auditor", reason=audit.NOT_STARTED_REASON)
+        card, = self.store.cards(self.aid, "open")
+        self.store.answer_card(card["id"], {"choice": "Proceed on best guess"}, "user")
+        gate = self.store.deploy_gate(self.aid)
+        self.assertTrue(gate["deploy"])
+        self.assertIn("not audited", gate["reason"])
+
     def test_a_late_verdict_closes_the_no_verdict_question(self):
         aid = self.audit("high", "crates/modules/access/a.rs")
         self.store.record_timeout(aid, "pre", "auditor", reason="crashed")
