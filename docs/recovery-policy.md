@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/modules/engine/src/runtime/recovery.rs, crates/modules/engine/src/runtime/failure.rs, crates/modules/engine/src/runtime/resume.rs, crates/modules/models/src/health.rs
+covers: crates/modules/engine/src/runtime/recovery.rs, crates/modules/engine/src/runtime/failure.rs, crates/modules/engine/src/runtime/resume.rs, crates/modules/models/src/health.rs, tools/harness-bridge/harness-bridge.py
 summary: Failure classes, retries, run limits by agent level and owner's plan, bridge route model detection and timers, and a build finish that got no broker reply
 ---
 
@@ -105,7 +105,8 @@ What the sandbox does not cover (residual risks):
   holding each chat's harness-side conversation. A separate store per chat would also need a sign-in
   per chat (OpenCode keeps its sign-in in the same database). Only the harness program reads it: its
   own tools are off or refused and the sandbox shows nothing else. Idle chats' sessions are deleted
-  with the chat (OpenCode, Kilo, Claude, Codex; not Antigravity, which has no delete command).
+  with the chat, every one the chat used (OpenCode, Kilo, Claude, Codex, Antigravity, Gemini, Grok
+  and Copilot).
 
 **Parallel calls per link.** A link runs at most `max_parallel_calls_per_link` = 4 calls at once
 (offered within their lease or claimed with a live heartbeat; 0 = no limit). A further call waits
@@ -114,7 +115,9 @@ busy") and follows the usual retry and backup steps.
 
 **Online and offline.** The script keeps a request open to WebAgent at all times (each held up to
 `poll_hold_seconds` = 10). A bridge with no request seen for `client_online_seconds` = 120 shows as
-offline on the Models page.
+offline on the Models page. On a computer that has routes, a connection without a route of its own asks
+for no work, so it shows as offline too; the script names it when it starts. A connection the server
+refuses is named in the script's log and tried again every 5 minutes.
 
 | Situation | Noticed after | Result |
 | --- | --- | --- |

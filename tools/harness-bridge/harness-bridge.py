@@ -3496,6 +3496,35 @@ def codex_home():
     return Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
 
 
+def remember_session(folder, kind, session):
+    """Note a session this chat used: the state holds only the last one, and the clean-up deletes them all."""
+    if session and session not in used_sessions(folder, kind):
+        with (folder / "used-sessions.txt").open("a") as kept:
+            kept.write(f"{kind} {session}\n")
+
+
+def used_sessions(folder, kind, last=None):
+    """Every session of `kind` the chat used, each once, with the state's `last` one."""
+    found = {last: None} if last else {}
+    with contextlib.suppress(OSError, ValueError):
+        for line in (folder / "used-sessions.txt").read_text().splitlines():
+            name, _, session = line.partition(" ")
+            if name == kind and SESSION_ID_RE.fullmatch(session):
+                found[session] = None
+    return list(found)
+
+
+def delete_codex_thread(thread):
+    """Delete one Codex thread from the store of the current route's home; best effort."""
+    if not thread or not (Path(CODEX).exists() or shutil.which("codex")):
+        return False
+    try:
+        return not subprocess.run([CODEX, "delete", thread], capture_output=True, timeout=60,
+                                  env={**os.environ, "HOME": str(harness_home()), "CODEX_HOME": str(codex_home())}).returncode
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def codex_command(body, stub, then):
     """`codex exec` options for one call, then `then` (["-"], ["resume", T, "-"] or ["fork", T, "-"]);
     the prompt comes on stdin."""
@@ -3560,6 +3589,7 @@ def answer_codex(call, folder, state, delta):
     started = time.time()
     try:
         thread, text, usage = run_codex(codex_command(body, folder, then), prompt, folder)
+        remember_session(folder, "codex", thread)
     finally:
         codex_limits(state.get("codex_session"))
     ended = time.time()
@@ -3590,7 +3620,7 @@ def fork_codex(call):
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
     print(f"{call['id']}: answered a fork of chat {tag(call.get('session'))} (thread {session} -> {forked})")
     if forked and forked != session:
-        subprocess.run([CODEX, "delete", forked], capture_output=True, timeout=60)
+        delete_codex_thread(forked)
 
 
 # Antigravity Bridge (prototype). `agy --print` answers each call headlessly, resumed per chat with
@@ -3661,6 +3691,7 @@ def answer_antigravity(call, folder, state, delta):
     started = time.time()
     conversation, text, usage, read_total = run_antigravity(
         command, prompt, folder, 0 if fresh else state.get("antigravity_cache_read", 0))
+    remember_session(folder, "antigravity", conversation)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
@@ -3792,8 +3823,10 @@ def answer_grok(call, folder, state, delta):
     (folder / ".grok" / "config.toml").write_text(
         "[mcp_servers.webagent]\ncommand = " + toml_value(sys.executable) + "\nargs = "
         + toml_value(["-B", str(Path(__file__).resolve()), "mcp", str(folder)]) + "\n")
-    (folder / "prompt.txt").write_text(prompt_for(call, delta, fresh, listed=False))
-    command = [GROK, "--trust", "--prompt-file", str(folder / "prompt.txt"), "--output-format", "stream-json",
+    # Named after the call: one that is interrupted ends while the chat's next call already has its own.
+    prompt_file = folder / f"prompt-{uuid.uuid4().hex}.txt"
+    prompt_file.write_text(prompt_for(call, delta, fresh, listed=False))
+    command = [GROK, "--trust", "--prompt-file", str(prompt_file), "--output-format", "stream-json",
                "--tools", "mcp__webagent", "--allow", "mcp__webagent", "--disable-web-search", "--no-subagents",
                "--no-plan", "--no-memory", "--system-prompt-override", GROK_PROMPT, "-m", body.get("model", "")]
     if body.get("reasoning_effort"):
@@ -3804,7 +3837,7 @@ def answer_grok(call, folder, state, delta):
     try:
         session, text, usage = run_grok(command, folder)
     finally:
-        (folder / "prompt.txt").unlink(missing_ok=True)
+        prompt_file.unlink(missing_ok=True)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
@@ -3894,6 +3927,10 @@ def run_copilot(command, folder):
         "prompt_tokens_details": {"cached_tokens": min(cached, prompt_tokens)}}
 
 
+# Chat folder -> the Copilot call whose AGENTS.md it holds now.
+INSTRUCTIONS_OF = {}
+
+
 def answer_copilot(call, folder, state, delta):
     body = call["body"]
     fresh = not resumable(state, "copilot_session", delta)
@@ -3914,6 +3951,7 @@ def answer_copilot(call, folder, state, delta):
             prompt = COPILOT_PROMPT + "\n\n" + prompt_for(call, delta, True, listed=False)
             fresh = True
             images = re.findall(r"\[image: (/[^\]]+)\]", prompt)
+        INSTRUCTIONS_OF[folder] = mine = object()
         (folder / "AGENTS.md").write_text(prompt)
         prompt = ("Your instructions and the conversation so far are in your custom instructions (AGENTS.md). "
                   "Follow them exactly and decide the next assistant turn.")
@@ -3930,11 +3968,14 @@ def answer_copilot(call, folder, state, delta):
     command += [f"--attachment={path}" for path in images]
     if body.get("reasoning_effort"):
         command += ["--reasoning-effort", body["reasoning_effort"]]
+    remember_session(folder, "copilot", session)
     started = time.time()
     try:
         text, usage = run_copilot(command, folder)
     finally:
-        (folder / "AGENTS.md").unlink(missing_ok=True)
+        # Copilot reads only this name, so an interrupted call leaves the file of the next one alone.
+        if long and INSTRUCTIONS_OF.get(folder) is mine:
+            (folder / "AGENTS.md").unlink(missing_ok=True)
     ended = time.time()
     message = parse_reply(json.dumps({"content": text, "tool_calls": stub_calls(folder)}), body)
     post("/api/v3/harness-bridge/reply", {"id": call["id"], "message": message, "usage": usage}, pairing=pairing_of(call))
@@ -3954,6 +3995,10 @@ HARNESSES = {"claude_bridge": answer_claude, "opencode_bridge": answer_opencode,
 # Bridge provider -> fork harness. Each takes (call); Freebuff, Antigravity, Gemini, Grok and Copilot cannot fork.
 FORKERS = {"claude_bridge": fork_claude, "opencode_bridge": fork_opencode, "kilo_bridge": fork_opencode,
            "codex_bridge": fork_codex}
+
+
+# How long a refused pairing waits before it asks again.
+REFUSED_POLL_SECS = 300
 
 
 def cmd_auto(session):
@@ -3982,10 +4027,28 @@ def cmd_auto(session):
         # One long-poll thread and connection per pairing; one thread per call, no cap: each call
         # already holds its own harness process.
         CURRENT.pairing = pairing
+        refused = None
         while True:
-            threading.Thread(target=answer, args=(fetch(session, forks, pairing, routes),), daemon=True).start()
+            try:
+                call = fetch(session, forks, pairing, routes)
+            except SystemExit as error:
+                # A refused poll would otherwise end this thread unseen while the program looks alive.
+                if str(error) != refused:
+                    refused = str(error)
+                    print(f"pairing {pairing.get('client_id')}: the app refuses this connection, so it gets no "
+                          f"calls; trying again every {REFUSED_POLL_SECS // 60} minutes. {refused}",
+                          file=sys.stderr, flush=True)
+                time.sleep(REFUSED_POLL_SECS)
+                continue
+            refused = None
+            threading.Thread(target=answer, args=(call,), daemon=True).start()
 
     for pairing in PAIRINGS:
+        if routes and not routes_of(pairing, routes):
+            # Without a route the app would offer it calls for any bridge, which this computer was not set up for.
+            print(f"pairing {pairing.get('client_id')} has no route, so it gets no calls: add one with "
+                  "`add-route` and start again", file=sys.stderr, flush=True)
+            continue
         threading.Thread(target=serve, args=(pairing,), daemon=True).start()
     while True:
         time.sleep(3600)
@@ -4602,12 +4665,59 @@ def chat_folders():
     return [(chat, home) for sessions, home in roots if sessions.is_dir() for chat in sorted(sessions.iterdir())]
 
 
+SESSION_ID_RE = re.compile(r"[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}")
+
+
+def both_homes():
+    """The route's sign-in home and this user's: Claude and Gemini run with this user's home even on a route
+    that has its own. What they keep is matched by the chat folder's full path, so looking in both is safe."""
+    return list(dict.fromkeys((harness_home(), Path.home())))
+
+
+def drop_cli_sessions(chat, state):
+    """Delete what Gemini, Grok, Copilot and Antigravity keep of a chat in their own stores; returns how many
+    sessions went. Grok and Gemini keep a folder per work folder, the other two name files after the session."""
+    grok = harness_home() / ".grok" / "sessions" / urllib.parse.quote(str(chat), safe="")
+    found = list(grok.glob("*-*-*-*-*"))
+    gemini = harness_home() / ".gemini"
+    own = [grok]
+    for mark in [mark for home in both_homes() for kind in ("tmp", "history")
+                 for mark in (home / ".gemini").glob(kind + "/*/.project_root")]:
+        with contextlib.suppress(OSError, ValueError):
+            if mark.read_text().strip() == str(chat):
+                own.append(mark.parent)
+                found += mark.parent.glob("chats/session-*")
+    for session in used_sessions(chat, "copilot", state.get("copilot_session")):
+        if not SESSION_ID_RE.fullmatch(str(session)):
+            continue
+        found += (copilot_home() / "session-state").glob(session)
+        own.append(copilot_home() / "session-state" / session)
+    for session in used_sessions(chat, "antigravity", state.get("antigravity_session")):
+        if not SESSION_ID_RE.fullmatch(str(session)):
+            continue
+        store = gemini / "antigravity-cli"
+        kept = [path for kind in ("brain", "conversations", "implicit", "annotations")
+                for path in (store / kind).glob(session + "*")]
+        found += kept[:1]
+        own += kept
+    count = len(found)
+    for path in own:
+        if path.is_dir():
+            shutil.rmtree(path, ignore_errors=True)
+        else:
+            with contextlib.suppress(OSError):
+                path.unlink(missing_ok=True)
+    return count
+
+
 def cleanup(dry_run=False):
     """Run the clean-up once; returns (and logs) what it removed and the sizes before and after."""
     settings = cleanup_settings()
     now = time.time()
     before = usage_report()["total_bytes"]
     removed, trimmed, sessions = [], 0, 0
+    CURRENT.route = None
+    routes = {route["id"]: route for route in load_routes()}
     for chat, root in chat_folders():
         if not chat.is_dir():
             continue
@@ -4617,6 +4727,8 @@ def cleanup(dry_run=False):
         newest = max([chat.stat().st_mtime] + [p.stat().st_mtime for p in chat.rglob("*") if p.is_file()])
         if now - newest >= settings["max_idle_hours"] * 3600:
             state = load_state(chat)
+            # Every store below is looked up under the sign-in home of the chat's own route.
+            CURRENT.route = routes.get(root.name) if root != RUNTIME else None
             ids = [(flavour, session) for flavour in (OPENCODE_FLAVOUR, KILO_FLAVOUR)
                    for session in (state.get(flavour.session), (state.get(flavour.checkpoint) or {}).get("session"))]
             removed.append(chat.name)
@@ -4624,22 +4736,23 @@ def cleanup(dry_run=False):
                 continue
             for flavour, session in ids:
                 sessions += delete_opencode_session(session, root / flavour.name / chat.name)
-            # Codex keeps every thread in its own store; a removed chat's thread goes with it.
-            if state.get("codex_session") and (Path(CODEX).exists() or shutil.which("codex")):
-                try:
-                    sessions += not subprocess.run([CODEX, "delete", state["codex_session"]],
-                                                   capture_output=True, timeout=60).returncode
-                except (OSError, subprocess.TimeoutExpired):
-                    pass
-            project = claude_project(chat)
-            if project.is_dir():
-                sessions += len(list(project.glob("*.jsonl")))
-                shutil.rmtree(project, ignore_errors=True)
+            # Codex keeps every thread in its own store; a removed chat's threads go with it. A fork
+            # that never answered still names the original chat's thread, which stays.
+            last = None if state.get("codex_fork_base") else state.get("codex_session")
+            for thread in used_sessions(chat, "codex", last):
+                sessions += delete_codex_thread(thread)
+            for home in both_homes():
+                project = home / ".claude" / "projects" / claude_project(chat).name
+                if project.is_dir():
+                    sessions += len(list(project.glob("*.jsonl")))
+                    shutil.rmtree(project, ignore_errors=True)
+            sessions += drop_cli_sessions(chat, state)
             drop_freebuff(chat)
             for harness in ("opencode", "kilo", "freebuff"):  # Freebuff's holds a sign-in copy
                 for name in (chat.name, chat.name + ".fork"):
                     shutil.rmtree(root / harness / name, ignore_errors=True)
             shutil.rmtree(chat, ignore_errors=True)
+            CURRENT.route = None
             continue
         copies = sorted((chat / "requests").glob("*.json")) if (chat / "requests").is_dir() else []
         for old in copies[:-settings["keep_requests_per_chat"]] if settings["keep_requests_per_chat"] else copies:
