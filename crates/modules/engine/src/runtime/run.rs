@@ -824,7 +824,9 @@ impl<
     /// the summary is missing or invalid. True when the history was compacted, or when an
     /// oversize summary is to be retried (`retry`): the next pass plans the same fold and
     /// asks the summarizing model, with its own attempt in view, for a shorter one
-    /// ([`summary_retry_input`]), at most [`SUMMARY_RETRIES`] times.
+    /// ([`summary_retry_input`]), at most [`SUMMARY_RETRIES`] times. An answer that is empty or
+    /// still too long after that goes to block compaction, and a fold the history does not need is
+    /// skipped; the run goes on in both cases.
     #[allow(clippy::too_many_arguments)]
     async fn apply_fold(
         app: &Self,
@@ -835,6 +837,7 @@ impl<
         compaction_step: &str,
         selection: &provider::ProviderSelection,
         id: &str,
+        fold_reason: &str,
         retry: bool,
     ) -> Result<bool> {
         let compacted = summary
@@ -853,6 +856,10 @@ impl<
         let compacted = match compacted {
             Ok(compacted) => compacted,
             Err(error) => {
+                if fold_reason == "context_limit" {
+                    // The one emergency fold is still owed: its next attempt is that fold again.
+                    run["context_limit_fold"] = json!(true);
+                }
                 if let Some(previous) = summary.filter(|_| retry) {
                     if note_summary_retry(run, plan, previous) {
                         compaction_result(
@@ -865,18 +872,29 @@ impl<
                     }
                 }
                 run["summary_retry"] = Value::Null;
-                run["status"] = json!("paused");
                 let (code, stage) = context_assembly::failure_code(&error);
+                if retry && matches!(code, "summary_missing" | "summary_length") {
+                    compaction_result(
+                        run,
+                        compaction_step,
+                        json!({"error": "Context summary empty or too long; asking in pieces"}),
+                    );
+                    run["compaction_takeover"] = json!(super::failure::TAKEOVER_PIECES);
+                    app.save(run).await?;
+                    return Ok(true);
+                }
+                run["status"] = json!("paused");
                 run["error"] = json!(format!(
-                    "Context summary paused: {stage}/{code}; review this run"
+                    "{SUMMARY_REFUSED}: {stage}/{code}; review this run"
                 ));
                 let error = run["error"].as_str().unwrap_or_default().to_owned();
                 compaction_result(run, compaction_step, json!({"error": error}));
                 if let Some(report) = app.native.validation(app.store.records(), run, code, stage) {
                     run["latest_context_assembly"] = report;
                 }
+                let skipped = skip_optional_fold(run, fold_reason);
                 app.save(run).await?;
-                return Ok(false);
+                return Ok(skipped);
             }
         };
         // COMPACTION PERSISTENCE: Store::save_run below atomically saves run,
@@ -1778,15 +1796,18 @@ impl<
             )?;
             let context = config::Config::<C>::read(&app.runtime_path)?.context;
             // The Compaction prompt carries the source, so keep it inside that model's window.
-            let ceiling = context
-                .ceiling(&selection)?
-                .min(workflow_policy.max_context_bytes);
-            let budget = ceiling
-                .saturating_sub(instructions.len())
-                .saturating_sub(config.token_bytes(config.summary_tokens))
-                .saturating_sub(8_192)
-                .saturating_mul(85)
-                / 100;
+            let ceiling = super::block_compaction::summary_ceiling(
+                &context,
+                &selection,
+                config,
+                workflow_policy.max_context_bytes,
+            )?;
+            let budget = super::block_compaction::prompt_budget(
+                ceiling,
+                instructions.len(),
+                &selection,
+                config,
+            );
             let render = |config: &context_compaction::Config| {
                 config
                     .prompt_for(&plan, &summary_source)
@@ -1811,14 +1832,8 @@ impl<
             };
             let prompt = background_compaction::with_focus(prompt, focus.as_deref());
             let input = vec![json!({"role":"user","content":prompt})];
-            if validate_system_summary_input(
-                &context,
-                &selection,
-                &input,
-                &instructions,
-                workflow_policy.max_context_bytes,
-            )
-            .is_err()
+            if validate_system_summary_input(&context, &selection, &input, &instructions, ceiling)
+                .is_err()
             {
                 if plan.whole {
                     return chunked!();
@@ -1951,6 +1966,7 @@ impl<
                                         sid: &sid,
                                         retained: &[],
                                         focus: focus.as_deref(),
+                                        max_block_bytes: None,
                                     };
                                     let (attempts, summary) = Self::merge_or_shorten(
                                         &app,
@@ -2085,6 +2101,7 @@ impl<
                 sid: &sid,
                 retained: &retained,
                 focus: focus.as_deref(),
+                max_block_bytes: None,
             };
             let outcome = Self::block_fold(
                 &app,
@@ -4992,6 +5009,12 @@ impl<
                 // beside the main call, so the main call assembles with the ceiling as its
                 // fold limit. The model's hard limit (`model_ceiling`) still bounds both.
                 let background = compaction_config.ceiling() > compaction_config.trigger_tokens;
+                // The limits this call follows, for the context panel: recorded before a summary
+                // may be needed, so a changed limit shows even when that summary fails.
+                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail(),"tail_percent":compaction_config.tail_percent,"tail_floor_tokens":compaction_config.tail_floor_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token,
+                    "ceiling_tokens":compaction_config.ceiling(),"merge_tokens":compaction_config.merge_threshold(),"merge_floor_tokens":compaction_config.merge_floor_tokens,"merge_percent":compaction_config.merge_percent,"min_fold_tokens":compaction_config.min_fold_tokens,
+                    "summary_tokens":compaction_config.summary_tokens,"summarizer":compaction_config.summarizer,
+                    "output_reserve_tokens":output_reserve,"context_tokens":context_tokens});
                 // HARD-LIMIT FORK: with the same-model setting, a history past the configured
                 // ceiling is summarized from a fork too. This pass assembles against the
                 // model's own limit, starts that summary and waits for it.
@@ -5352,17 +5375,18 @@ impl<
                         crate::ports::AgentMetadata::root(app.store.records()),
                         app.abilities.source_root(),
                     )?;
-                    let ceiling = summary_context
-                        .ceiling(&selection)?
-                        .min(workflow_policy.max_context_bytes);
-                    let budget = ceiling
-                        .saturating_sub(summary_instructions.len())
-                        .saturating_sub(
-                            compaction_config.token_bytes(compaction_config.summary_tokens),
-                        )
-                        .saturating_sub(8_192)
-                        .saturating_mul(85)
-                        / 100;
+                    let ceiling = super::block_compaction::summary_ceiling(
+                        &summary_context,
+                        &selection,
+                        &compaction_config,
+                        workflow_policy.max_context_bytes,
+                    )?;
+                    let budget = super::block_compaction::prompt_budget(
+                        ceiling,
+                        summary_instructions.len(),
+                        &selection,
+                        &compaction_config,
+                    );
                     let render = |config: &context_compaction::Config| {
                         config
                             .prompt_for(&plan, &summary_source)
@@ -5371,7 +5395,17 @@ impl<
                                 speakers::keep_names(prompt, plan.summarized(&plan.source))
                             })
                     };
-                    let single = match render(&compaction_config) {
+                    // The single call already failed for good: pieces, or the chat's own model.
+                    let takeover = run["compaction_takeover"].as_str().map(str::to_owned);
+                    let in_pieces = takeover.as_deref() == Some(super::failure::TAKEOVER_PIECES);
+                    let rendered = render(&compaction_config);
+                    let max_block_bytes = rendered
+                        .as_ref()
+                        .ok()
+                        .filter(|_| in_pieces)
+                        .map(|prompt| prompt.len() / 2);
+                    let single = match rendered {
+                        _ if takeover.is_some() => None,
                         Ok(prompt) if prompt.len() <= budget => Some(prompt),
                         // A prompt past the margin that the window still takes is sent as
                         // before; blocks are only for a prompt the window would refuse.
@@ -5380,7 +5414,7 @@ impl<
                             &selection,
                             &[json!({"role":"user","content":&prompt})],
                             &summary_instructions,
-                            workflow_policy.max_context_bytes,
+                            ceiling,
                         )
                         .is_ok()
                         .then_some(prompt),
@@ -5408,6 +5442,7 @@ impl<
                             instructions: &summary_instructions,
                             sid: &sid,
                             focus: None,
+                            max_block_bytes,
                         };
                         let running = match CompactionCall::running(&run, X::default_model()) {
                             Ok(value) => value,
@@ -5418,7 +5453,12 @@ impl<
                                 return Ok(());
                             }
                         };
-                        let mut models = CompactionCall::backups(&run, X::default_model());
+                        let mut models =
+                            if takeover.as_deref() == Some(super::failure::TAKEOVER_RUNNING) {
+                                Vec::new()
+                            } else {
+                                CompactionCall::backups(&run, X::default_model())
+                            };
                         if models.is_empty() {
                             models.push(running.clone());
                         }
@@ -5433,7 +5473,7 @@ impl<
                         compaction_activity(
                             &mut run,
                             format!("{compaction_step}:call"),
-                            json!({"type":"compaction_call","model":selection.model,
+                            json!({"type":"compaction_call","model":models[0].selection.model,
                                 "input_bytes":summary_source.iter().map(|item| item.to_string().len()).sum::<usize>(),
                                 "reason":fold_reason,"mode":"hard_limit","summarizer":"compaction",
                                 "fork":false,"cache_lost":cache_lost,"blocked":true}),
@@ -5462,6 +5502,8 @@ impl<
                             app.save(&mut run).await?;
                             return Ok(());
                         }
+                        // Resuming after a failure starts again from the Compaction model.
+                        run["compaction_takeover"] = Value::Null;
                         let mut database = None;
                         let (mut attempts, summary) = match outcome {
                             Ok(value) => value,
@@ -5538,7 +5580,11 @@ impl<
                                 )
                                 .await?;
                             }
+                            let skipped = skip_optional_fold(&mut run, fold_reason);
                             app.save(&mut run).await?;
+                            if skipped {
+                                continue;
+                            }
                             return Ok(());
                         }
                         if Self::apply_fold(
@@ -5550,6 +5596,7 @@ impl<
                             &compaction_step,
                             &selection,
                             &id,
+                            fold_reason,
                             false,
                         )
                         .await?
@@ -5622,7 +5669,7 @@ impl<
                     );
                     app.save(&mut run).await?;
                     let summary_output =
-                        (compaction_config.max_summary_bytes / 4).clamp(1_024, 65_536);
+                        super::block_compaction::summary_output(&compaction_config, &selection);
                     let summary_prompt_bytes: usize = summary_input
                         .iter()
                         .map(|item| item["content"].as_str().map_or(0, str::len))
@@ -5681,6 +5728,10 @@ impl<
                                     &compaction_step,
                                     json!({"error": error.to_string()}),
                                 );
+                                if fold_reason == "context_limit" {
+                                    // The one emergency fold is still owed: its next attempt is that fold again.
+                                    run["context_limit_fold"] = json!(true);
+                                }
                                 // Nothing was sent yet, so a busy database is waited out.
                                 if !super::failure::retry_busy_database(&mut run, &error, false) {
                                     app.trusted_model_failure(
@@ -5690,7 +5741,11 @@ impl<
                                     )
                                     .await?;
                                 }
+                                let skipped = skip_optional_fold(&mut run, fold_reason);
                                 app.save(&mut run).await?;
+                                if skipped {
+                                    continue;
+                                }
                             }
                             return Ok(());
                         }
@@ -5925,9 +5980,17 @@ impl<
                             &compaction_step,
                             json!({"error": error.to_string()}),
                         );
+                        if fold_reason == "context_limit" {
+                            // The one emergency fold is still owed: its next attempt is that fold again.
+                            run["context_limit_fold"] = json!(true);
+                        }
                         app.trusted_model_failure(&mut run, error, Some(ModelRole::Compaction))
                             .await?;
+                        let skipped = skip_optional_fold(&mut run, fold_reason);
                         app.save(&mut run).await?;
+                        if skipped {
+                            continue;
+                        }
                         return Ok(());
                     }
                     if let Ok(value) = &response {
@@ -5968,6 +6031,7 @@ impl<
                         &compaction_step,
                         &selection,
                         &id,
+                        fold_reason,
                         true,
                     )
                     .await?
@@ -6109,10 +6173,6 @@ impl<
                     .collect::<Vec<_>>());
                 run["dispatch_mode"] =
                     json!({"execution_mode":mode["execution_mode"],"revision":mode["revision"]});
-                run["context_controls"] = json!({"trigger_tokens":compaction_config.trigger_tokens,"tail_tokens":compaction_config.tail(),"tail_percent":compaction_config.tail_percent,"tail_floor_tokens":compaction_config.tail_floor_tokens,"characters_per_token":compaction_config.characters_per_token,"bytes_per_token":compaction_config.bytes_per_token,
-                    "ceiling_tokens":compaction_config.ceiling(),"merge_tokens":compaction_config.merge_threshold(),"merge_floor_tokens":compaction_config.merge_floor_tokens,"merge_percent":compaction_config.merge_percent,"min_fold_tokens":compaction_config.min_fold_tokens,
-                    "summary_tokens":compaction_config.summary_tokens,"summarizer":compaction_config.summarizer,
-                    "output_reserve_tokens":output_reserve,"context_tokens":context_tokens});
                 // Pair this request's size with the usage its reply reports (see bytes_per_token).
                 run["token_calibration"] = json!({"model":selection.model,"envelope_bytes":envelope_bytes,
                     "reported_calls":run["usage"]["reported_calls"].as_u64().unwrap_or(0)});
@@ -7492,6 +7552,29 @@ impl CompactionCall {
 /// the usage chart shows it under that model, marked as compaction.
 fn record_compaction_usage(run: &mut Value, entry_id: &str, model: &str, owner: &str) {
     crate::usage_ledger::record_compaction_share(run, entry_id, model, owner);
+}
+
+/// Starts the error of a run paused because its summary could not be used.
+const SUMMARY_REFUSED: &str = "Context summary paused";
+
+/// A fold made only because the cache was lost is an optimization: when no model could write it,
+/// the run goes on with its history as it is, and folds again only if that is over the limit.
+/// True when `run` goes on; a needed fold, or a run that waits or stopped otherwise, stays as is.
+fn skip_optional_fold(run: &mut Value, fold_reason: &str) -> bool {
+    let failed = run["status"] == "paused"
+        && run["error"].as_str().is_some_and(|error| {
+            error.starts_with(super::failure::COMPACTION_FAILED)
+                || error.starts_with(SUMMARY_REFUSED)
+        })
+        && crate::balance_wait::waiting(run).is_none();
+    if fold_reason != "cache_lost" || !failed || run["cache_lost"]["fold"] != true {
+        return false;
+    }
+    run["cache_lost"]["fold"] = json!(false);
+    run["status"] = json!("running");
+    run["error"] = Value::Null;
+    super::failure::set_operator_detail(run, None);
+    true
 }
 
 /// What a status call asks the Run status model for.

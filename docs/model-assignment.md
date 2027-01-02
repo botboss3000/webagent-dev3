@@ -154,8 +154,10 @@ provider file's) and it can fork (non-bridge, or a bridge whose harness forks);
 the hard limit when the running model may not write it, is past its own limit, could not
 start its fork or failed its last own summary, every fold when the cache was lost, the provider context-limit
 emergency fold, a bridge summary after repeated failed forks, and a self-summary that would
-not fit under the ceiling. Effort: the candidate's default, else the provider's. All
-candidates failing pauses the run (`COMPACTION_FAILED`, resume retries from the first);
+not fit under the ceiling. Effort: the candidate's default, else the provider's. When all
+candidates fail the running model writes the summary, and a request refused for its size is first
+tried in pieces ([compaction.md](compaction.md#summarizer)); only when that fails too does the run
+pause (`COMPACTION_FAILED`, resume retries from the first);
 with no usable Compaction model the cache-lost fold is skipped and the running model (the
 chat's model for its next call) writes every needed fold. Publish requires a Compaction or
 default text model. A whole-session summary (Compact now with a note) is the running

@@ -1480,10 +1480,13 @@ pub async fn dedup_prepare(
     }
     Ok((projected, changed))
 }
+/// `source` with each shortened output replaced by its stored original, except the calls in
+/// `as_sent`, which stay as the conversation carries them.
 pub async fn dedup_summary_source(
     journal: &impl crate::ports::Journal,
     run: &Value,
     source: &[Value],
+    as_sent: &HashSet<String>,
 ) -> Result<Vec<Value>> {
     let sid = run["session_id"]
         .as_str()
@@ -1496,6 +1499,9 @@ pub async fn dedup_summary_source(
         let Some(id) = call_id(item) else {
             continue;
         };
+        if as_sent.contains(id) {
+            continue;
+        }
         if let Some(origin) = run["tool_result_projection"]["origins"].get(id) {
             let origin = origin["run_id"]
                 .as_str()
@@ -2064,9 +2070,17 @@ mod tests {
             output("kept", "success", "short"),
             output("lost", "success", "short"),
         ];
-        let full = dedup_summary_source(&KeptOnly, &r, &source).await.unwrap();
+        let full = dedup_summary_source(&KeptOnly, &r, &source, &HashSet::new())
+            .await
+            .unwrap();
         assert_eq!(full[0]["output"], "full");
         assert_eq!(full[1], source[1]);
+        // A lookup named in `as_sent` keeps the conversation's own copy.
+        let as_sent = HashSet::from(["kept".to_owned()]);
+        let short = dedup_summary_source(&KeptOnly, &r, &source, &as_sent)
+            .await
+            .unwrap();
+        assert_eq!(short, source);
     }
 
     /// Journal holding only the primary call `kept`'s original.

@@ -21,6 +21,82 @@ use webagent_models::catalog_switch::CatalogBlocked;
 /// Block summaries in flight at once for one fold.
 const CONCURRENT_BLOCKS: usize = 4;
 
+/// Bytes of request `selection` can take for a summary: the app's ceilings, and the model's window
+/// less the reply, at the fewest bytes per token known for it or measured in this chat. The
+/// app's own ceiling counts four bytes per token, which lets a request far past the window through.
+pub(super) fn summary_ceiling(
+    context: &config::Context,
+    selection: &provider::ProviderSelection,
+    config: &context_compaction::Config,
+    max_context_bytes: usize,
+) -> Result<usize> {
+    use webagent_models::{compaction::CAUTIOUS_BYTES_PER_TOKEN, providers};
+    let ceiling = context.ceiling(selection)?.min(max_context_bytes);
+    let Some(window) = window(selection) else {
+        return Ok(ceiling);
+    };
+    let known = providers::characters_per_token(selection.provider, &selection.model)?;
+    let ratio = match (known, config.bytes_per_token) {
+        (Some(known), Some(measured)) => known.min(measured),
+        (Some(ratio), None) | (None, Some(ratio)) => ratio,
+        (None, None) => CAUTIOUS_BYTES_PER_TOKEN,
+    };
+    Ok(ceiling.min(window_bytes(window, ratio, config)))
+}
+
+/// The model's published window in tokens, if known.
+fn window(selection: &provider::ProviderSelection) -> Option<usize> {
+    webagent_models::providers::context_limit(selection.provider, &selection.model)
+        .map(|limit| limit.full.unwrap_or(limit.tokens))
+}
+
+/// Request bytes a window of `window` tokens takes beside the summary reply.
+fn window_bytes(window: usize, ratio: f64, config: &context_compaction::Config) -> usize {
+    let room = window
+        .saturating_sub(reply_tokens(config, Some(window)))
+        .saturating_sub(8_192);
+    (room as f64 * ratio) as usize
+}
+
+/// Prompt bytes within `ceiling` after the instructions and a margin. A ceiling taken from a
+/// known window already leaves out the reply; the app's own does not.
+pub(super) fn prompt_budget(
+    ceiling: usize,
+    instructions: usize,
+    selection: &provider::ProviderSelection,
+    config: &context_compaction::Config,
+) -> usize {
+    let reply = match window(selection) {
+        Some(_) => 0,
+        None => config.token_bytes(config.summary_tokens),
+    };
+    budget_within(ceiling, instructions, reply)
+}
+
+fn budget_within(ceiling: usize, instructions: usize, reply: usize) -> usize {
+    ceiling
+        .saturating_sub(instructions)
+        .saturating_sub(reply)
+        .saturating_sub(8_192)
+        .saturating_mul(85)
+        / 100
+}
+
+/// Tokens a summary reply of `selection` may take.
+pub(super) fn summary_output(
+    config: &context_compaction::Config,
+    selection: &provider::ProviderSelection,
+) -> usize {
+    reply_tokens(config, window(selection))
+}
+
+/// At most a quarter of the window, so a small one keeps room for the source.
+fn reply_tokens(config: &context_compaction::Config, window: Option<usize>) -> usize {
+    (config.max_summary_bytes / 4)
+        .min(window.map_or(usize::MAX, |window| window / 4))
+        .clamp(1_024, 65_536)
+}
+
 /// One model a blocked fold may call: a Compaction candidate, or the running model.
 #[derive(Clone)]
 pub(super) struct BlockModel {
@@ -96,6 +172,9 @@ pub(super) struct BlockFold<'a> {
     pub retained: &'a [String],
     /// The user's note for Compact now with a note: added to every block and merge prompt.
     pub focus: Option<&'a str>,
+    /// The most bytes a block may hold, whatever the model's window: half of a request the
+    /// provider refused for its size or answered only in part.
+    pub max_block_bytes: Option<usize>,
 }
 
 impl BlockFold<'_> {
@@ -114,13 +193,14 @@ impl BlockFold<'_> {
     /// Prompt bytes `selection` can take: its ceiling less instructions, the summary
     /// output and a margin, as the single-call path computes it.
     pub fn budget(&self, selection: &provider::ProviderSelection) -> Result<usize> {
-        let ceiling = self.context.ceiling(selection)?.min(self.max_context_bytes);
-        Ok(ceiling
-            .saturating_sub(self.instructions.len())
-            .saturating_sub(self.config.token_bytes(self.config.summary_tokens))
-            .saturating_sub(8_192)
-            .saturating_mul(85)
-            / 100)
+        let ceiling =
+            summary_ceiling(self.context, selection, self.config, self.max_context_bytes)?;
+        Ok(prompt_budget(
+            ceiling,
+            self.instructions.len(),
+            selection,
+            self.config,
+        ))
     }
 
     /// Source bytes one block may hold for `selection`: its budget less the prompt framing.
@@ -134,7 +214,10 @@ impl BlockFold<'_> {
             .framed(self.config.block_prompt_for(self.plan, &empty, 0, 1)?, true)
             .len()
             + 64;
-        Ok(self.budget(selection)?.saturating_sub(framing).max(1_024))
+        let budget = self
+            .budget(selection)?
+            .min(self.max_block_bytes.unwrap_or(usize::MAX));
+        Ok(budget.saturating_sub(framing).max(1_024))
     }
 
     /// Call ids of ledgered tool calls (`record` `ledger` or above) in the items, and of unsettled improvement reports'
@@ -452,11 +535,10 @@ impl<
             return Err(anyhow!("Access changed before model dispatch"));
         }
         let config = fold.config;
-        let summary_output = (config.max_summary_bytes / 4).clamp(1_024, 65_536);
         let cap = super::run::output_allowance(
             &model.selection,
             super::run::tokens_for(prompt.len(), config),
-            summary_output,
+            summary_output(config, &model.selection),
         );
         let input = vec![json!({"role":"user","content":prompt})];
         let session = summary_session(fold.sid, &model.selection, slot);
@@ -510,6 +592,22 @@ mod tests {
     }
 
     /// Consecutive failed blocks join into one span; successes split spans.
+    /// A small window keeps room for the source: its reply takes at most a quarter of it.
+    #[test]
+    fn a_small_window_still_holds_a_useful_block() {
+        let mut config = context_compaction::Config::read(std::path::Path::new(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../context/fixtures/context-compaction.json"
+        )))
+        .unwrap();
+        config.max_summary_bytes = 65_536;
+        assert_eq!(reply_tokens(&config, Some(32_768)), 8_192);
+        assert_eq!(reply_tokens(&config, Some(1_000_000)), 16_384);
+        assert_eq!(reply_tokens(&config, None), 16_384);
+        let small = budget_within(window_bytes(32_768, 2.0, &config), 2_000, 0);
+        assert!(small > 16_000, "{small}");
+    }
+
     #[test]
     fn consecutive_failures_join_into_spans() {
         let pieces = vec![

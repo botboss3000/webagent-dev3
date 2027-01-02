@@ -239,10 +239,9 @@ async fn failed_context_summary_keeps_original_input_for_resume() {
     .unwrap();
     let paused = app.run(&id).await.unwrap();
     assert_eq!(paused["status"], "paused");
-    assert_eq!(
-        paused["error"],
-        "Context summary paused: summary_validation/summary_length; review this run"
-    );
+    // The empty answer was asked again in pieces before the run paused.
+    let error = paused["error"].as_str().unwrap();
+    assert!(error.starts_with("Compaction failed"), "{error}");
     assert_eq!(
         without_mode_entries(&paused["input"]),
         without_mode_entries(&json!(original))
@@ -790,6 +789,161 @@ async fn an_oversize_block_summary_is_shortened_and_the_run_goes_on() {
         server.abort();
     }
 }
+/// A summary over the 8 KiB its plan allows.
+const LONG: &str = match std::str::from_utf8(&[b'x'; 12_000]) {
+    Ok(text) => text,
+    Err(_) => "",
+};
+/// A fold goes on when its only Compaction model cannot write it: one refused for size is asked
+/// again in pieces, one that cannot be reached leaves the summary to the chat's own model. So
+/// does one that answers with nothing; one that only writes too much is asked in pieces too.
+#[tokio::test]
+async fn a_failed_compaction_model_is_replaced_by_pieces_or_the_chats_model() {
+    use axum::response::IntoResponse;
+    use axum::routing::post;
+    for (case, status, code) in [
+        ("pieces", 400, "context_length_exceeded"),
+        ("running", 404, "model_not_found"),
+        ("empty", 200, ""),
+        ("long", 200, ""),
+    ] {
+        let (_root, mut app) = fixture().await;
+        let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
+        let standard_id = catalog.agent_models["shared_default"].roles
+            [&model_selection::ModelRole::Standard]
+            .entry_id
+            .clone();
+        let mut summary = catalog.entries[&standard_id].clone();
+        summary.id = "only-summary".into();
+        summary.upstream_model = "only-summary-model".into();
+        summary.revision = 1;
+        catalog.entries.insert(summary.id.clone(), summary);
+        let roster = catalog.agent_models.get_mut("shared_default").unwrap();
+        roster.entry_ids.push("only-summary".into());
+        roster.roles.insert(
+            model_selection::ModelRole::Compaction,
+            model_selection::RoleAssignment::new("only-summary"),
+        );
+        app.store
+            .save_model_catalog(&catalog, catalog.revision)
+            .await
+            .unwrap();
+        shrink_to_base(&app.store, "shared_default").await;
+        let config_path = app.compaction_config_path.clone();
+        let mut config = context_compaction::Config::read(&config_path).unwrap();
+        config.tail_tokens = 100;
+        config.summary_tokens = 100;
+        config.summary_reserve_bytes = 8_192;
+        config.persist(&config_path).unwrap();
+        standard_compaction_row(
+            &app,
+            webagent_models::compaction::ModelCompaction {
+                trigger_tokens: Some(20_000),
+                ceiling_tokens: Some(24_000),
+                output_tokens: Some(4_000),
+                summarizer: webagent_models::compaction::ModelSummarizer::Compaction,
+                ..Default::default()
+            },
+        )
+        .await;
+        // (refused, summaries by the Compaction model, summaries by the chat's model)
+        let seen = Arc::new(Mutex::new((0, 0, 0)));
+        let counted = seen.clone();
+        let mock = Router::new().route(
+            "/responses",
+            post(move |Json(body): Json<Value>| {
+                let counted = counted.clone();
+                async move {
+                    let input = body["input"].to_string();
+                    let mut seen = counted.lock().await;
+                    let compaction = body["model"] == "only-summary-model";
+                    let whole = input.len() > 100_000;
+                    let refused = compaction && (matches!(case, "running" | "empty") || whole);
+                    if refused {
+                        seen.0 += 1;
+                    }
+                    if refused && status != 200 {
+                        return (
+                            StatusCode::from_u16(status).unwrap(),
+                            Json(json!({"error":{"code":code,"message":"refused"}})),
+                        )
+                            .into_response();
+                    }
+                    let text = if refused {
+                        ["", LONG][usize::from(case == "long")]
+                    } else if compaction {
+                        seen.1 += 1;
+                        "Short summary"
+                    } else if input.contains("Write one summary block")
+                        || input.contains("--- Part 1 of")
+                    {
+                        seen.2 += 1;
+                        "Short summary"
+                    } else {
+                        "continued"
+                    };
+                    let event = json!({"type":"response.completed","response":{
+                        "status":"completed","output":[{"type":"message","role":"assistant",
+                        "content":[{"type":"output_text","text":text}]}]}});
+                    (
+                        [("content-type", "text/event-stream")],
+                        format!("data: {event}\n\n"),
+                    )
+                        .into_response()
+                }
+            }),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, mock).await.unwrap();
+        });
+        app.provider = provider::Provider::for_test(format!("http://{address}/responses"));
+        let sid = conversation(&app).await;
+        let id = queued(&app, &sid).await;
+        let mut run = app.run(&id).await.unwrap();
+        run["input"] = json!([{"role":"user","content":"old ".repeat(15_000)},
+            {"role":"assistant","content":"done"},{"role":"user","content":"more".repeat(15_000)},
+            {"role":"assistant","content":"done"},{"role":"user","content":"latest"}]);
+        app.save(&mut run).await.unwrap();
+        // A failed call queues the run; the next pass writes the summary another way. An answer
+        // that cannot be used goes on at once.
+        let passes: &[&str] = if status == 200 {
+            &["completed"]
+        } else {
+            &["queued", "completed"]
+        };
+        for (pass, status) in passes.iter().copied().enumerate() {
+            let owner = format!("takeover-{pass}");
+            running(&app, &id, &owner).await;
+            execute_run(app.clone(), id.clone(), owner, CancellationToken::new())
+                .await
+                .unwrap();
+            let run = app.run(&id).await.unwrap();
+            assert_eq!(run["status"], status, "{case}: {}", run["error"]);
+        }
+        let done = app.run(&id).await.unwrap();
+        assert_eq!(done["compactions"], 1, "{case}");
+        assert!(done["compaction_takeover"].is_null(), "{case}");
+        let (refused, by_compaction, by_chat) = *seen.lock().await;
+        match case {
+            "empty" => assert!(refused > 1, "{case}"),
+            // The first answer and both retries.
+            "long" => assert_eq!(refused, 3, "{case}"),
+            _ => assert_eq!(refused, 1, "{case}"),
+        }
+        assert_eq!(
+            by_compaction > 1,
+            matches!(case, "pieces" | "long"),
+            "{case}"
+        );
+        assert_eq!(by_chat > 0, matches!(case, "running" | "empty"), "{case}");
+        assert!(app.store.context(&sid).await.unwrap()[0]
+            .to_string()
+            .contains("Short summary"));
+        server.abort();
+    }
+}
 /// D15: once the running model's cache is lost (idle past its cache timeout, or another model
 /// made the chat's last call), the Compaction model folds everything before the verbatim tail
 /// before the model's first call. It is not the run's emergency fold. With the agent's switch
@@ -797,6 +951,7 @@ async fn an_oversize_block_summary_is_shortened_and_the_run_goes_on() {
 /// Default model folds; a history already over the ceiling folds once, not twice.
 #[tokio::test]
 async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
+    use axum::response::IntoResponse;
     use axum::routing::post;
     // (case, the agent's switch, a Compaction model appointed, history over the ceiling)
     for (case, fold, appointed, over) in [
@@ -805,6 +960,9 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
         ("idle", false, true, false),
         ("idle", true, false, false),
         ("idle", true, true, true),
+        // No summary can be had, refused or empty: the chat goes on, since its history fits.
+        ("refused", true, true, false),
+        ("blank", true, true, false),
     ] {
         let (_root, mut app) = fixture().await;
         let mut catalog = app.store.model_catalog_of("admin").await.unwrap();
@@ -878,11 +1036,21 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
             let captured = captured.clone();
             async move {
                 let mut requests = captured.lock().await;
+                let summary = body["input"].to_string().contains("Write one summary block");
                 requests.push(body);
+                if case == "blank" && summary {
+                    let event = json!({"type":"response.completed",
+                        "response":{"status":"completed","output":[]}});
+                    return ([("content-type","text/event-stream")], format!("data: {event}\n\n")).into_response();
+                }
+                if case == "refused" && summary {
+                    let error = json!({"error":{"code":"context_length_exceeded"}});
+                    return (StatusCode::BAD_REQUEST, Json(error)).into_response();
+                }
                 let text = if requests.len() == 1 { "Folded before the call" } else { "continued" };
                 let event = json!({"type":"response.completed","response":{"status":"completed",
                     "output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":text}]}]}});
-                ([("content-type","text/event-stream")], format!("data: {event}\n\n"))
+                ([("content-type","text/event-stream")], format!("data: {event}\n\n")).into_response()
             }
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -901,7 +1069,9 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
         // The chat's stored last call: this model an hour ago, or another model just now.
         let own = webagent_engine::runtime::cache_estimate::model_key(&run["provider_selection"]);
         let last = match case {
-            "idle" => webagent_engine::runtime::cache_estimate::stored_call(&own, now() - 3600),
+            "idle" | "refused" | "blank" => {
+                webagent_engine::runtime::cache_estimate::stored_call(&own, now() - 3600)
+            }
             _ => webagent_engine::runtime::cache_estimate::stored_call("deepseek/other", now()),
         };
         app.store
@@ -920,13 +1090,29 @@ async fn a_lost_cache_folds_on_compaction_before_the_first_call() {
         )
         .await
         .unwrap();
+        if case == "refused" {
+            // The first refusal queues the run to try in pieces.
+            assert_eq!(app.run(&id).await.unwrap()["status"], "queued");
+            running(&app, &id, "cache-lost-again").await;
+            execute_run(
+                app.clone(),
+                id.clone(),
+                "cache-lost-again".into(),
+                CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        }
         let done = app.run(&id).await.unwrap();
         assert_eq!(done["status"], "completed", "{case}: {}", done["error"]);
         assert!(done["cache_lost"].is_null(), "{case}");
         assert!(done["context_limit_folds"].is_null(), "{case}");
         let requests = requests.lock().await;
         let main = &catalog.entries[&standard_id].upstream_model;
-        if fold && appointed {
+        if matches!(case, "refused" | "blank") {
+            assert!(done["compactions"].is_null(), "{case}");
+            assert_eq!(&requests.last().unwrap()["model"], main, "{case}");
+        } else if fold && appointed {
             assert_eq!(done["compactions"], 1, "{case}");
             assert_eq!(requests.len(), 2, "{case}");
             assert_eq!(requests[0]["model"], "compaction-summary-model", "{case}");

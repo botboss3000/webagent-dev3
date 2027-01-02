@@ -1120,8 +1120,40 @@ fn offline_wait(policy: &BackupPolicy, attempt: u64) -> u64 {
     policy.offline_delay(u8::try_from(attempt).unwrap_or(u8::MAX), entropy)
 }
 
+/// How a fold goes on after its Compaction model failed for good (`run["compaction_takeover"]`).
+/// In pieces on the same models first, then the chat's own model: the request was refused for its
+/// size, or its answer was cut off or unusable.
+pub const TAKEOVER_PIECES: &str = "pieces";
+/// On the chat's own model at once: the Compaction model and its backups cannot be reached.
+pub const TAKEOVER_RUNNING: &str = "running";
+
+/// The takeover ([`TAKEOVER_PIECES`]) for a fold whose single call ended with `kind` and has no
+/// same-model retry or backup left. `None` when nothing else may be asked: the call was cancelled
+/// or refused by policy, or the chat's own model is one of those that failed.
+fn compaction_takeover(run: &Value, kind: model_selection::FailureKind) -> Option<&'static str> {
+    use model_selection::FailureKind;
+    let chat = &run["selection_plan"]["candidates"];
+    let index = run["failover_state"]["candidate_index"]
+        .as_u64()
+        .unwrap_or(0);
+    let own = chat[usize::try_from(index).ok()?]["entry_id"].as_str()?;
+    match kind {
+        FailureKind::Cancelled | FailureKind::PolicyRejected => None,
+        FailureKind::ContextLimit | FailureKind::Protocol | FailureKind::MalformedRequest => {
+            Some(TAKEOVER_PIECES)
+        }
+        _ => {
+            let failed = run["compaction_selection_plan"]["candidates"]
+                .as_array()
+                .is_some_and(|all| all.iter().any(|one| one["entry_id"] == own));
+            (!failed).then_some(TAKEOVER_RUNNING)
+        }
+    }
+}
+
 /// Record a failed call on `role`'s own pinned plan and cursor; the chat's plan is untouched.
-/// When a fold's Compaction model and every backup have failed, the run pauses with a message
+/// When a fold's Compaction model and every backup have failed, the run goes on at once with
+/// [`compaction_takeover`] instead of waiting for them. With none it pauses with a message
 /// naming Compaction, and its cursor starts again from the first model so resuming retries.
 pub fn role_model_failure(
     run: &mut Value,
@@ -1140,7 +1172,48 @@ pub fn role_model_failure(
         return Ok(());
     }
     let mut dispatch = role_dispatch_run(run, role)?;
+    let waits = |run: &Value| {
+        ["auto_resumes", "offline_resumes", "usage_resets"]
+            .map(|field| run[field].as_u64().unwrap_or(0))
+    };
+    let waited = waits(&dispatch);
     model_failure(&mut dispatch, error)?;
+    // A wait for the same models counts as none left: another one can write the summary now.
+    let none_left = dispatch["status"] != "queued" || waits(&dispatch) != waited;
+    if role == model_selection::ModelRole::Compaction
+        && none_left
+        && CatalogBlocked::in_error(error).is_none()
+    {
+        let kind = error
+            .downcast_ref::<provider::ProviderFailure>()
+            .map_or(model_selection::FailureKind::Protocol, |failure| {
+                failure.kind
+            });
+        if let Some(takeover) = compaction_takeover(run, kind) {
+            let detail: String = error.to_string().chars().take(300).collect();
+            let from = role_dispatch_run(run, role)?["provider_selection"]["model"].clone();
+            run["compaction_takeover"] = json!(takeover);
+            run[state_field] = json!(model_selection::FailoverState::default());
+            run["failure_filed"] = dispatch["failure_filed"].clone();
+            run["provider_recovery"] = Value::Null;
+            run["provider_retry_at"] = json!(now());
+            run["status"] = json!("queued");
+            run["error"] = Value::Null;
+            let to = if takeover == TAKEOVER_RUNNING {
+                run["provider_selection"]["model"].clone()
+            } else {
+                // The chat's row reads "Switched from … to smaller requests".
+                json!("smaller requests")
+            };
+            retry_activity(
+                run,
+                json!({"type":"retry_scheduled","wait_seconds":0,"backup":true,
+                    "auto_resume":false,"from_model":from,"to_model":to,"model":from,
+                    "error":detail,"reason":kind,"takeover":takeover}),
+            );
+            return Ok(());
+        }
+    }
     run[state_field] = dispatch["failover_state"].clone();
     for field in [
         "auto_resumes",
@@ -1583,6 +1656,66 @@ mod tests {
         let missing = role_dispatch_run(&run, compaction).unwrap_err().to_string();
         assert_eq!(missing, COMPACTION_REQUIRED);
         assert_eq!(public_error(&missing), missing);
+    }
+
+    /// Once the Compaction models are used up the chat's own model writes the summary, without
+    /// waiting for them; a refusal for size or a cut answer is tried in pieces first.
+    #[test]
+    fn a_failed_compaction_goes_on_with_pieces_or_the_chats_own_model() {
+        use model_selection::FailureKind::*;
+        let compaction = model_selection::ModelRole::Compaction;
+        let fail = |run: &mut Value, kind| {
+            let error = webagent_models::transport::typed_failure(kind, false, "failed");
+            role_model_failure(run, compaction, &error).unwrap();
+        };
+        let with_chat_model = |entry: &str| {
+            let mut run = compaction_run();
+            run["selection_plan"] = json!({"candidates":[{"entry_id":entry}]});
+            run["provider_selection"] = json!({"provider":"deepseek","model":"m-chat"});
+            run
+        };
+        for (kind, takeover) in [
+            (ModelUnavailable, json!(TAKEOVER_RUNNING)),
+            (QuotaExhausted, json!(TAKEOVER_RUNNING)),
+            (ContextLimit, json!(TAKEOVER_PIECES)),
+            (Protocol, json!(TAKEOVER_PIECES)),
+            (PolicyRejected, Value::Null),
+            (Cancelled, Value::Null),
+        ] {
+            let mut run = with_chat_model("chat");
+            fail(&mut run, kind);
+            if matches!(kind, ModelUnavailable | QuotaExhausted) {
+                assert!(run["compaction_takeover"].is_null(), "the backup is next");
+                assert_eq!(run["compaction_failover_state"]["candidate_index"], 1);
+                fail(&mut run, kind);
+            }
+            assert_eq!(run["compaction_takeover"], takeover, "{kind:?}");
+            let status = if takeover.is_null() {
+                "paused"
+            } else {
+                "queued"
+            };
+            assert_eq!(run["status"], status, "{kind:?}");
+            assert_eq!(run["compaction_failover_state"]["candidate_index"], 0);
+        }
+        // A temporary failure keeps its retries and the backup, but not the wait after them.
+        let mut run = with_chat_model("chat");
+        let mut calls = 0;
+        while run["compaction_takeover"].is_null() {
+            calls += 1;
+            assert!(calls < 20, "the chat's model never takes over");
+            fail(&mut run, Transient);
+            assert_eq!(run["status"], "queued");
+        }
+        assert!(calls > 2);
+        assert_eq!(run["compaction_takeover"], TAKEOVER_RUNNING);
+        assert_eq!(run["auto_resumes"].as_u64().unwrap_or(0), 0);
+        // The chat's own model is one of those that failed: nothing else is left to ask.
+        let mut run = with_chat_model("two");
+        fail(&mut run, ModelUnavailable);
+        fail(&mut run, ModelUnavailable);
+        assert!(run["compaction_takeover"].is_null());
+        assert_eq!(run["status"], "paused");
     }
 
     /// A running answer whose plan holds catalog models ("cloud", "spare") and own ones.

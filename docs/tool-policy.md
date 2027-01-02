@@ -308,6 +308,8 @@ tool's `record` rung in its `tool.json` (details in `retention`):
 | `summary` | commands and edits | the outcome, short fields and the end of long text; listed inputs become their size |
 | `kept` (the default), `ledger`, `ledger_guarded` | everything else | the whole call |
 
+- The same level decides how much of a call a compaction summary is written from; see
+  [compaction.md](compaction.md).
 - A trimmed row records the fingerprint and size of what it replaced
   (`original_sha256`, `original_bytes`), so it stays checkable.
 - Calls the compacted conversation still carries word for word (`checkpoint_input`) are

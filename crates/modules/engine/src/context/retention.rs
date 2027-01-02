@@ -4,6 +4,11 @@ use crate::ports::*;
 use crate::runtime::{config, models::ModelRecords, ports::*, Runtime};
 use anyhow::Result;
 use serde_json::{json, Value};
+use std::collections::{HashMap, HashSet};
+use webagent_abilities::{
+    tool_definitions::{self, ToolDefinition},
+    tool_retention::{trimmed_arguments, trimmed_output, OutputLevel},
+};
 pub use webagent_context::retention::*;
 impl<
         S: ScopedStorage
@@ -112,15 +117,20 @@ impl<
         crate::runtime::failure::set_operator_detail(run, detail);
         app.save(run).await
     }
+    /// What a summary call reads: each call as far as its tool's `record` says it is worth.
     pub async fn dedup_summary_source(&self, run: &Value, source: &[Value]) -> Result<Vec<Value>> {
-        webagent_context::retention::dedup_summary_source(
+        let levels = SummaryLevels::of(run, source);
+        let mut full = webagent_context::retention::dedup_summary_source(
             &crate::context::bridge::Journal {
                 store: self.store.records(),
             },
             run,
             source,
+            &levels.as_sent,
         )
-        .await
+        .await?;
+        levels.trim(&mut full);
+        Ok(full)
     }
     pub async fn dedup_config_fingerprint(&self, agent: &str, sid: &str) -> Result<String> {
         let app = self;
@@ -166,5 +176,123 @@ impl<
         sid: &'a str,
     ) -> impl std::future::Future<Output = Result<Value>> + Send + 'a {
         async move { self.ability_settings(sid).await }
+    }
+}
+
+/// How much of each tool call a summary is written from, by its tool's `record` and `retention`:
+/// a lookup stays as the conversation carries it (a long result as its preview), a command's long
+/// text is cut to its last lines, and everything else is read whole.
+struct SummaryLevels {
+    /// Calls whose stored original is not read back.
+    as_sent: HashSet<String>,
+    trimmed: HashMap<String, &'static ToolDefinition>,
+}
+
+impl SummaryLevels {
+    fn of(run: &Value, source: &[Value]) -> Self {
+        // Evidence of an unsettled improvement report is read whole, like a ledgered call.
+        let evidence: HashSet<&str> = run["improvement_retained"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_str)
+            .collect();
+        let mut levels = Self {
+            as_sent: HashSet::new(),
+            trimmed: HashMap::new(),
+        };
+        for item in source.iter().filter(|item| item["type"] == "function_call") {
+            let (Some(id), Some(tool)) = (
+                item["call_id"].as_str(),
+                item["name"].as_str().and_then(tool_definitions::get),
+            ) else {
+                continue;
+            };
+            if evidence.contains(id) || tool.retention.keeps_everything() {
+                continue;
+            }
+            let lookup = match tool.retention.output {
+                OutputLevel::Disposable => true,
+                // A log without a tail would lose its long text, so its preview stays.
+                OutputLevel::Log => tool.retention.tail_lines.is_none(),
+                OutputLevel::Record => false,
+            };
+            if lookup {
+                levels.as_sent.insert(id.to_owned());
+            }
+            levels.trimmed.insert(id.to_owned(), tool);
+        }
+        levels
+    }
+
+    fn trim(&self, source: &mut [Value]) {
+        for item in source {
+            let Some(id) = item["call_id"].as_str() else {
+                continue;
+            };
+            let Some(tool) = self.trimmed.get(id) else {
+                continue;
+            };
+            let replaced = match item["type"].as_str() {
+                Some("function_call") => {
+                    trimmed_arguments(&tool.retention, &item["arguments"]).map(|v| ("arguments", v))
+                }
+                Some("function_call_output") if !self.as_sent.contains(id) => {
+                    trimmed_output(&tool.retention, tool.retention.output, &item["output"])
+                        .map(|v| ("output", v))
+                }
+                _ => None,
+            };
+            if let Some((field, value)) = replaced {
+                item[field] = value;
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn call(id: &str, name: &str, arguments: Value) -> Value {
+        json!({"type":"function_call","call_id":id,"name":name,"arguments":arguments.to_string()})
+    }
+
+    fn output(id: &str) -> Value {
+        let text: Vec<String> = (0..2_000).map(|line| format!("line {line}")).collect();
+        json!({"type":"function_call_output","call_id":id,
+            "output":json!({"status":"success","output":text.join("\n")}).to_string()})
+    }
+
+    /// The tool's `record` decides what the summary reads: lookups as sent, commands by their
+    /// end, a written file without its content, and evidence or an unclassified tool whole.
+    #[test]
+    fn a_summary_reads_each_call_by_its_tools_record() {
+        let source = [
+            call("read", "file_read", json!({"path":"a"})),
+            output("read"),
+            call("shell", "shell", json!({"command":"make"})),
+            output("shell"),
+            call(
+                "write",
+                "file_write",
+                json!({"path":"a","content":"z".repeat(900)}),
+            ),
+            call("evidence", "shell", json!({"command":"make"})),
+            output("evidence"),
+            call("other", "not_a_tool", json!({})),
+            output("other"),
+        ];
+        let levels = SummaryLevels::of(&json!({"improvement_retained":["evidence"]}), &source);
+        assert_eq!(levels.as_sent, HashSet::from(["read".to_owned()]));
+        let mut trimmed = source.to_vec();
+        levels.trim(&mut trimmed);
+        for whole in [0, 1, 2, 5, 6, 7, 8] {
+            assert_eq!(trimmed[whole], source[whole], "{whole}");
+        }
+        let shell = trimmed[3]["output"].as_str().unwrap();
+        assert!(shell.contains("line 1999") && !shell.contains("line 1000"));
+        let written = trimmed[4]["arguments"].as_str().unwrap();
+        assert!(written.contains("\"path\":\"a\"") && !written.contains("zzz"));
     }
 }

@@ -752,6 +752,15 @@ fn failure_of(doc: &Value) -> anyhow::Error {
             resets_at,
         );
     }
+    // The same request would be refused again, so it is no temporary failure.
+    if webagent_models::transport::prompt_too_long(error) {
+        return typed_failure_after(
+            FailureKind::ContextLimit,
+            false,
+            format!("Bridge provider context limit exceeded: {error}"),
+            None,
+        );
+    }
     if doc["source"] != "upstream" {
         return typed_failure_after(
             FailureKind::Transient,
@@ -2314,6 +2323,11 @@ mod tests {
         assert_eq!(
             kind(json!({"error":"key","source":"upstream","category":"auth"})).0,
             super::FailureKind::InvalidCredentials
+        );
+        // Claude Code's refusal of a request past the model's window names no source.
+        assert_eq!(
+            kind(json!({"error":"claude error: Prompt is too long"})).0,
+            super::FailureKind::ContextLimit
         );
         assert!(kind(json!({"error":"crash"}))
             .2

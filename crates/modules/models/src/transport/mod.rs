@@ -345,6 +345,12 @@ fn required<'a>(value: &'a Value, name: &str) -> Result<&'a str> {
         .ok_or_else(|| anyhow!("Provider authorization missing required field"))
 }
 
+/// Whether a provider's own words refuse a request for its size. Anthropic says only this, with
+/// no code of its own; Claude Code passes the words on.
+pub fn prompt_too_long(message: &str) -> bool {
+    message.to_ascii_lowercase().contains("prompt is too long")
+}
+
 // Only fixed diagnostic labels leave the transport: provider bodies can echo
 // credentials, account identifiers, or user input. Never persist their text.
 fn failure_detail(value: &Value) -> &'static str {
@@ -371,7 +377,10 @@ fn failure_detail(value: &Value) -> &'static str {
         "Provider rate limit exceeded"
     } else if code == "insufficient_quota" || message.contains("usage limit") {
         "Provider usage limit exceeded"
-    } else if code == "context_length_exceeded" || message.contains("context length") {
+    } else if code == "context_length_exceeded"
+        || message.contains("context length")
+        || prompt_too_long(&message)
+    {
         "Provider context limit exceeded"
     } else if code == "invalid_request_error" || message.contains("unsupported parameter") {
         "Provider rejected the request format or parameters"
@@ -1132,6 +1141,13 @@ mod tests {
         assert_eq!(
             failure_detail(&json!({"response":{"error":{"code":"rate_limit_exceeded"}}})),
             "Provider rate limit exceeded"
+        );
+        let long = json!({"error":{"type":"invalid_request_error",
+            "message":"prompt is too long: 1200000 tokens > 1000000 maximum"}});
+        assert_eq!(failure_detail(&long), "Provider context limit exceeded");
+        assert_eq!(
+            failure_kind(&long),
+            crate::model_selection::FailureKind::ContextLimit
         );
         let label =
             failure_detail(&json!({"error":{"message":"Bearer secret-token user@example.com"}}));

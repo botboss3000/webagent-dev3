@@ -1,6 +1,6 @@
 ---
 status: living
-covers: crates/context-contracts/src/compaction*, crates/modules/context/src/compaction.rs, crates/modules/engine/src/runtime/*compaction.rs, crates/modules/models/src/compaction.rs
+covers: crates/context-contracts/src/compaction*, crates/modules/engine/src/context/retention.rs, crates/modules/context/src/compaction.rs, crates/modules/engine/src/runtime/*compaction.rs, crates/modules/models/src/compaction.rs
 summary: Model limits (agent-wide ceiling), folds, merges, block compaction, summary retries, major reorders, summarizer, task folds, keep-alive
 ---
 
@@ -107,22 +107,47 @@ can fork its own session. Every other fold, emergency folds included, goes to th
 Compaction model, pinned at admission (`compaction_selection_plan`, with its own backups
 and `compaction_failover_state`). A self-summary keeps the chat's effort; a Compaction
 call uses its row's default effort, else the provider's. Assignment of the Compaction
-model is in [model-assignment.md](model-assignment.md). When Compaction and all its backups
-fail, the run pauses naming Compaction. With no usable Compaction model (none appointed,
+model is in [model-assignment.md](model-assignment.md). A Compaction
+model that fails is replaced in the same run, without waiting for it (**When the Compaction
+model fails**, below). With no usable Compaction model (none appointed,
 and neither the System default nor the Modes default can stand in) the running model writes every fold
 (`CompactionCall::of_or_running`), except the optional fold when the cache was lost, which
-is skipped. Tool outputs go into the summary source whole (no previews or stubs), and the
-planner sizes cut points from them. The app file's `max_source_bytes` (4 MB) stays only as
+is skipped. Each tool call goes into the summary source by its tool's `record`
+(`SummaryLevels`, `crates/modules/engine/src/context/retention.rs`): a `disposable` lookup as the
+conversation carries it (a long result as its preview), a `summary` command cut to its last
+`tail_lines`, listed inputs as their size, and every other call whole, as is the evidence of an
+unsettled improvement report. The app file's `max_source_bytes` (4 MB) stays only as
 an app-wide bound; agents have no summary input limit. A source that does not fit the
 summarizing model's window, or cannot be rendered within it, goes to block compaction
 instead of pausing the run.
+
+**When the Compaction model fails.** A temporary error keeps its same-model retries, and
+then each backup is asked. When none is left, `role_model_failure` (`runtime/failure.rs`) queues the
+run at once with `compaction_takeover`, instead of waiting for the same models to come back:
+- `pieces`, when the request was refused for its size ("Prompt is too long" from Claude Code or
+  Anthropic included) or its answer was cut off, empty, or still too long after its retries (the
+  last two in `apply_fold`, without queueing): block compaction on the same
+  Compaction models, each block at most half of the failed request, then on the running model;
+- `running`, for a model that cannot be reached, is over its usage limit or has a rejected key:
+  the running model (the one the chat's mode uses) writes the summary, in blocks when it must.
+
+The run pauses naming Compaction only when the running model fails too or is one of the models
+that failed, or when the call was refused by policy. A fold made only because the cache was lost
+never pauses it (`skip_optional_fold`): the chat goes on with its history as it is, and folds only
+if that is over the limit. A catalog model stopped by its payer's switch
+still waits for that ([billing.md](billing.md)).
+
+**How much fits one call.** `summary_ceiling` (`block_compaction.rs`) sizes a summary request in
+tokens: the model's window less the reply (at most a quarter of it) and 8,192 tokens, times the fewest bytes per token known
+for the model (its provider file) or measured in this chat, or 2 when neither is known. The source
+holds kept and ledgered calls whole, and lookups and commands shortened, so it can be larger than
+the chat's own request.
 
 **Summary retries.** A single-call summary longer than its limit (the smaller of
 `max_summary_bytes` and `summary_reserve_bytes`) is not refused at once: the next summary call for the same source continues that conversation, with the
 model's previous attempt as the assistant turn and a request to shorten it under the limit
 (`note_summary_retry`, `summary_retry_input` in `run.rs`), up to `SUMMARY_RETRIES` (2) more
-times. A summary still too long after that fails
-the fold as before. A background summary (Compact now and task folds too) over that limit is
+times. A summary still too long after that, or an empty one, goes to block compaction. A background summary (Compact now and task folds too) over that limit is
 shortened before it is stored, by the model that wrote it, or for chunks by the models that merge
 them (`merge_or_shorten` in `block_compaction.rs`). Still too long, it fails and changes nothing, its
 usage counted; a requested self-summary is then written by the Compaction model.
