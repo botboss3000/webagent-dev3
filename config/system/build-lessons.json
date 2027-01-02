@@ -1582,6 +1582,23 @@
       "approved_by": "Browser sign-ins to vault",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "notice-types-start-off",
+      "hint": "Testing a pop-up or phone notification? Use a type that starts on, such as model. Storage and resumed start without pop-ups; storage, billing, security and announce never go to a phone (table in crates/modules/notifications/src/choices.rs).",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/notifications/push/src/*_tests.rs"
+      ],
+      "evidence": [
+        "job:7c437651 (test an_app_notification_put_away_comes_back)"
+      ],
+      "state": "active",
+      "approved_by": "App notification system design",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }
