@@ -1698,6 +1698,29 @@
       "approved_by": "Browser handover build",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "send-not-general-enough",
+      "hint": "Work given to tokio::spawn: await it through a fn returning `impl Future<Output=T> + Send + 'a` around `webagent_boundary::future(..)`. If a step that waits on a lock or disk still fails, run it with spawn_blocking + Handle::block_on.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "implementation of `std::marker::Send` is not general enough",
+        "implementation of `Send` is not general enough"
+      ],
+      "evidence": [
+        "job:35974ac6-17c5-4ca2-8441-98f12bbe51ab",
+        "job:5991b7b2-a24b-461a-aeae-ec779a8b92b1",
+        "job:d31cec6f-dbba-4d6d-a6cd-7cf0940790f2",
+        "job:60211160-b887-405e-ac1c-45a520a72105"
+      ],
+      "state": "active",
+      "approved_by": "Account databases: step 1",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
