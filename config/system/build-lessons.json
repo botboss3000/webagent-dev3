@@ -1617,6 +1617,28 @@
       "approved_by": "Broker restart fixes",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "broker-test-account-no-name",
+      "hint": "Broker install tests also run in a container whose account has no name or home entry: pwd.getpwuid raises KeyError there, though it works locally. Patch lifecycle.pwd.getpwuid. Run check python_test and let it pass before the install.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_install_*.py"
+      ],
+      "errors": [
+        "getpwuid(): uid not found"
+      ],
+      "evidence": [
+        "job:d7bd46aa",
+        "request:5b1798c6 (broker install refused, task install-turn)"
+      ],
+      "state": "active",
+      "approved_by": "Turns between broker installs",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
     }
   ]
 }
