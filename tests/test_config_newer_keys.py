@@ -40,6 +40,42 @@ class NewerKeyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError,"unknown typo_key"):
             config.validate(settings(typo_key=1,a_future_release_seconds=30),newer_keys=["a_future_release_seconds"])
 
+    def test_a_newer_key_inside_a_group_counts_the_same(self):
+        """#1024: fast_lane.full_ahead made the older buildctl refuse every command until its release was committed."""
+        defaults=config.scheduler_defaults();seen=patch.object(config,"NEWER_KEYS_SEEN",set());seen.start();self.addCleanup(seen.stop)
+        for path in config.GROUP_KEYS:
+            top,_,part=path.partition(".")
+            if top=="remote_tests":continue
+            group=dict(defaults.get(top)or{"enabled":False})
+            if part:group[part]={**group[part],"a_future_key":7}
+            else:group["a_future_key"]=7
+            value=settings(**{top:group});name=path+".a_future_key"
+            with self.subTest(path):
+                with self.assertRaisesRegex(ValueError,"unknown "+name.replace(".",r"\.")):config.validate(value)
+                for tolerated in ([name],True):
+                    try:out=config.validate(value,newer_keys=tolerated)
+                    except OSError as error:self.skipTest("host paths: "+str(error)[:80])
+                    # Kept unread, and the readers that check their group themselves still read it.
+                    self.assertEqual(config.settings_group(out["scheduler"],path)["a_future_key"],7)
+                    config.release_priority(out["scheduler"]);config.container_capacity(out["scheduler"])
+                    self.assertEqual(config.validate(out,newer_keys=True)["scheduler"],out["scheduler"])
+                # A known key's wrong value is still refused.
+                if top=="fast_lane":
+                    with self.assertRaisesRegex(ValueError,"fast_lane"):config.validate(settings(fast_lane={**group,"gate_seconds":-1}),newer_keys=True)
+
+    def test_every_group_key_in_the_reviewed_defaults_is_listed(self):
+        self.assertEqual(config.newer_group_keys(config.scheduler_defaults()),{})
+        groups={k for k,x in config.scheduler_defaults().items()if isinstance(x,dict)}
+        self.assertEqual(sorted(groups-set(config.GROUP_KEYS)-{"cpu_floor_millis","cpu_phase_weights"}),[],"a group GROUP_KEYS does not know")
+
+    def test_install_checks_know_the_keys_inside_groups(self):
+        calls=[];value={"scheduler":{"fast_lane":{"mode":"off","later":1}}}
+        check=types.SimpleNamespace(SCHEDULER_KEYS=config.SCHEDULER_KEYS,newer_group_keys=config.newer_group_keys,validate=lambda value,newer_keys=():calls.append(newer_keys))
+        newer=types.SimpleNamespace(SCHEDULER_KEYS=config.SCHEDULER_KEYS,newer_group_keys=lambda policy:{})
+        self.assertEqual(lifecycle.validate_beside(check,value,newer),["fast_lane.later"]);self.assertEqual(calls,[["fast_lane.later"]])
+        # Known to neither release: not tolerated.
+        self.assertEqual(lifecycle.validate_beside(check,value,check),[])
+
     def test_every_key_this_release_reads_is_listed(self):
         defaults=config.scheduler_defaults()
         self.assertFalse(set(defaults)-config.SCHEDULER_KEYS-{"install_drain_seconds"},"a default the key list does not know")

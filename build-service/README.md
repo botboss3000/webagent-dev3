@@ -2710,7 +2710,9 @@ fail to start on a key it does not know (12-21): `config.validate` refuses an un
 ("Invalid scheduler policy: unknown KEY") unless the caller tolerates it as another release's
 (`newer_keys`), and then it passes through unread, so an installer that rewrites the file keeps it.
 `config.load` (the broker, buildctl and every tool at start) tolerates all of them and prints once which
-keys this release ignores. The install checks (`lifecycle.validate_beside`, in `config_dry_run` and
+keys this release ignores. A key inside a group of settings (`fast_lane.full_ahead`) counts the same, named
+`GROUP.KEY` (`config.GROUP_KEYS` lists what this release reads in each group; 2027-01-01, #1024: until then the checkout's
+buildctl refused every command from such an install until its release). The install checks (`lifecycle.validate_beside`, in `config_dry_run` and
 `install`) tolerate only keys the other release knows (`config.SCHEDULER_KEYS`), so a key neither release
 reads (a typo) is still refused before anything changes. A release older than this rule validates
 strictly, as before. That tolerance is only for starting: an operator's hand edit of the settings file is

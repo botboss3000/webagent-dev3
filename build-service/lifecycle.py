@@ -864,6 +864,9 @@ def validate_beside(check,value,other):
  import inspect
  keys=set((value.get("scheduler") or {}) if isinstance(value,dict) else ())-set(getattr(check,"SCHEDULER_KEYS",()) or ())
  tolerated=sorted(keys&set(getattr(other,"SCHEDULER_KEYS",()) or ()))
+ # Inside a group ("GROUP.KEY", #1024) only when both releases know which keys their groups have.
+ if hasattr(check,"newer_group_keys") and hasattr(other,"newer_group_keys") and isinstance(value,dict):
+  policy=value.get("scheduler") or {};tolerated+=sorted(set(check.newer_group_keys(policy))-set(other.newer_group_keys(policy)))
  try:lenient="newer_keys" in inspect.signature(check.validate).parameters
  except (TypeError,ValueError):lenient=False
  if lenient:check.validate(dict(value),newer_keys=tolerated)
@@ -1658,7 +1661,7 @@ def change_settings(config_path,changes):
     policy[key]={**group,part:value}
    else:policy[key]=value
    done[name]=value
-  known=set(json.loads(body).get("scheduler")or{})-cfg.SCHEDULER_KEYS
+  there=json.loads(body).get("scheduler")or{};known=(set(there)-cfg.SCHEDULER_KEYS)|set(cfg.newer_group_keys(there))
   fresh=cfg.validate(raw,newer_keys=known);plan=cfg.adoption(previous,fresh)
   if plan["restart"]:raise ValueError("Needs a broker restart: "+", ".join(plan["restart"]))
   if len((json.dumps(raw,sort_keys=True)+"\n").encode())>16384:raise ValueError("The settings file would be too large")

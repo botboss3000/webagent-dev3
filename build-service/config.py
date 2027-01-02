@@ -70,6 +70,7 @@ def release_priority(policy):
  """The validated scheduler.release_priority values; a missing key reads as off."""
  value=(policy or{}).get("release_priority")
  if value is None:return dict(PRIORITY_OFF)
+ value=without_newer("release_priority",value)
  if(not isinstance(value,dict)or set(value)!=set(PRIORITY_BOUNDS)|{"preempt_checks"}or type(value["preempt_checks"])is not bool
     or any(type(value[k])is not int or not low<=value[k]<=high for k,(low,high)in PRIORITY_BOUNDS.items())):raise ValueError("Invalid scheduler policy: release_priority")
  return dict(value)
@@ -100,7 +101,8 @@ def container_capacity(policy):
  """Each app role's settings, merged key by key over the reviewed defaults, plus `builds`.
  Refuses unknown roles or keys and values outside their ranges."""
  defaults=scheduler_defaults()["container_capacity"]
- given=policy.get("container_capacity",{})
+ given=without_newer("container_capacity",policy.get("container_capacity",{}))
+ if isinstance(given,dict):given={role:without_newer("container_capacity."+role,x)for role,x in given.items()}
  if not isinstance(given,dict)or set(given)-{*CAPACITY_ROLES,"builds"}or any(not isinstance(v,dict)for v in given.values()):raise ValueError("Invalid container capacity")
  cores=os.cpu_count()or 1;memory=host_memory_bytes();result={}
  for role in CAPACITY_ROLES:
@@ -200,8 +202,30 @@ def ignored_keys(value):
 DERIVED_KEYS=("service_uid","service_gid","service_home","source_uid")
 # Every scheduler key this release reads (validate refuses others unless told they come from a newer release).
 SCHEDULER_KEYS=frozenset({"app_name_servers","time_limits","lesson_hints","lesson_pruning","page_test_lanes","page_tests_follow_live","failed_release_hold","build_settings_max","check_merge_max_members","filtered_tests_on_sidekick","check_reactions","filtered_test_threads","queue_pause_minutes","audit_timing","fast_lane","candidate_tasks","page_tests_max","page_tests_free_bytes","idle_sleep_minutes","idle_wake_minutes","docs_daily","cancelled_draft_keep_seconds","page_release_keep_seconds","install_release_grace_seconds","retention_days","early_confined","package_cache_auto_refresh","package_cache_refresh_after_seconds","package_cache_refresh_retry_seconds","mode","orphan_after_seconds","reserve_bytes","reserve_percent","max_phases","max_parked","memory_pressure_percent","ui_file_reservations","max_ui_preparations","max_rust_checks","component_indexing","concurrent_ui_preparation","ui_test_image","package_ram_bytes","package_tmpfs_bytes","task_aware_cleanup","disk_min_free_bytes","disk_grace_seconds","disk_cleanup_batch","disk_image_max_age_seconds","rollback_keep_releases","rollback_keep_archives","documentation_review_order","post_deployment_indexing","package_cache_enabled","package_cache_download_workers","package_cache_max_age_seconds","package_cache_retention_seconds","package_cache_max_bytes","package_cache_prepare_memory_bytes","failure_grace_seconds","park_after_minutes","startup_ready_seconds","boot_read_seconds","closeout_grace_seconds","failed_scratch_retention_seconds","cargo_download_retention_seconds","orphan_release_seconds","note_ttl_seconds","registry_retention_seconds","registry_keep_finished","registry_high_water","housekeeping_full_seconds","slow_hold_seconds","slow_hold_report_gap_seconds","memory_pressure_headroom_factor","local_operator","operators","secret_env_names","remote_tests","sidekick","production","container_capacity","authorship_gate","worker_container","session_reconcile","board","steward","install_safety","test_skip_shadow","merge_queued_releases","merge_max_members","merge_precheck","merge_light_max_members","merge_unchecked_max_members","merge_precheck_here","merge_same_files","merge_shared_build_files","merge_wait_seconds","warm_target_in_place","warm_target_cold_rebuild_days","warm_check_targets","early_release_work","early_release_wait_seconds","checks_wait_for_sidekick","checks_sidekick_wait_minutes"})|RESOURCE_KEYS|TUNING_KEYS|UNCERTAIN_KEYS|PRIORITY_KEYS
-# Unknown scheduler keys a lenient validate let through in this process (load() names them once).
+# Unknown scheduler keys a lenient validate let through in this process (load() names them once); "GROUP.KEY" inside a group.
 NEWER_KEYS_SEEN=set()
+SIDEKICK_KEYS=frozenset({"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures","release_retry_seconds","release_retry_attempts","return_probe_seconds","compile_ahead","page_tests_max","page_test_files","page_tests_wait_seconds"})
+# Every key this release reads inside each group of settings. A newer release's further key is treated like a key outside
+# the groups (#1024: buildctl refused every command until the release that brought fast_lane.full_ahead was committed).
+GROUP_KEYS={"board":{"session_notes_per_task","automatic_notes_per_task","max_open"},"sidekick":SIDEKICK_KEYS,"remote_tests":SIDEKICK_KEYS,
+ "production":{"sidekick","server_cpus","server_memory_bytes"},"steward":set(STEWARD_LIMITS),
+ "audit_timing":{*AUDIT_TIMING_LIMITS,*AUDIT_TIMING_SWITCHES,"mode"},"fast_lane":{*FAST_LANE_SWITCHES,*FAST_LANE_LIMITS,"mode","always_tests"},
+ "failed_release_hold":set(FAILED_HOLD_LIMITS),"time_limits":set(TIME_LIMITS),"lesson_hints":set(LESSON_HINT_LIMITS),
+ "lesson_pruning":{*LESSON_PRUNING_LIMITS,"enabled"},"build_settings_max":{*BUILD_SETTINGS_LIMITS,*BUILD_SETTINGS_SWITCHES},
+ "check_reactions":{"hints","reuse_passed","affected_tests","split_areas","more_time_percent"},"install_safety":set(INSTALL_SAFETY_LIMITS),
+ "release_priority":{*PRIORITY_BOUNDS,"preempt_checks"},"container_capacity":{*CAPACITY_ROLES,"builds"},
+ **{"container_capacity."+role:{"cpu_weight","cpu_cap","memory_bytes","pids_limit"}for role in CAPACITY_ROLES},
+ "container_capacity.builds":{"cpu_weight","io_weight"}}
+def settings_group(policy,path):
+ """The group at "GROUP" or "GROUP.PART" of a scheduler policy, or None."""
+ for part in path.split("."):policy=policy.get(part)if isinstance(policy,dict)else None
+ return policy if isinstance(policy,dict)else None
+def newer_group_keys(policy):
+ """{"GROUP.KEY": value} for each key inside a settings group that this release does not read."""
+ return {path+"."+str(k):x for path,known in GROUP_KEYS.items()for k,x in(settings_group(policy,path)or{}).items()if k not in known}
+def without_newer(path,group):
+ """A group without the newer release's keys a lenient validate let through: it is read, they are not."""
+ return {k:x for k,x in group.items()if path+"."+str(k)not in NEWER_KEYS_SEEN}if isinstance(group,dict)else group
 def validate(value,newer_keys=()):
  """Validate installation authority, topology and the bounded API process/thread budget."""
  if not isinstance(value,dict):raise ValueError("Configuration must be an object")
@@ -223,8 +247,15 @@ def validate(value,newer_keys=()):
  # caller may tolerate it (newer_keys: True for any, else the names it accepts) and it then passes through
  # unread, so a rollback or an older installer never refuses or drops it. Any other unknown key is refused.
  refused=[k for k in unknown if newer_keys is not True and k not in set(newer_keys or ())]
+ inner=newer_group_keys(policy)
+ refused+=[k for k in sorted(inner)if newer_keys is not True and k not in set(newer_keys or ())]
  if refused:raise ValueError("Invalid scheduler policy: unknown "+", ".join(refused)[:300])
- if unknown:NEWER_KEYS_SEEN.update(unknown)
+ NEWER_KEYS_SEEN.update(unknown,inner)
+ # Set aside while the groups are checked, and put back unread at the end.
+ if inner:
+  policy=json.loads(json.dumps(policy))
+  for name in inner:
+   path,key=name.rsplit(".",1);del settings_group(policy,path)[key]
  policy={**scheduler_defaults(),**policy}
  cpu=cpu_policy(policy)
  if type(cpu["cpu_budget_millis"])is not int or cpu["cpu_budget_millis"]!=0 and not 1000<=cpu["cpu_budget_millis"]<=max(1,(os.cpu_count()or 1)-1)*1000:raise ValueError("CPU budget must retain host headroom")
@@ -243,7 +274,7 @@ def validate(value,newer_keys=()):
  # Blocker board limits (board_host.py reads them from the installed file): open notes sessions write per task,
  # the newest automatic broker notes kept per task (older ones are archived as superseded), open session notes in all.
  board=policy.get("board",{})
- if not isinstance(board,dict)or set(board)-{"session_notes_per_task","automatic_notes_per_task","max_open"}or any(type(x)is not int or not 1<=x<=10000 for x in board.values()):raise ValueError("Invalid board policy")
+ if not isinstance(board,dict)or set(board)-GROUP_KEYS["board"]or any(type(x)is not int or not 1<=x<=10000 for x in board.values()):raise ValueError("Invalid board policy")
  # Stream D4: the tool worker in its own container (`<api>-worker`, a follower of the API image).
  # Off by default; on only takes effect once the host has its network and firewall (README).
  if type(policy.get("worker_container",False))is not bool:raise ValueError("Invalid worker_container switch")
@@ -336,7 +367,7 @@ def validate(value,newer_keys=()):
  # "remote_tests" is its name before the rename, still accepted so existing installation files load.
  for name in ("sidekick","remote_tests"):
   remote=policy.get(name,{"enabled":False})
-  if not isinstance(remote,dict)or set(remote)-{"enabled","host","user","key","known_hosts","pause_seconds","max_failures","trust_test_failures","release_retry_seconds","release_retry_attempts","return_probe_seconds","compile_ahead","page_tests_max","page_test_files","page_tests_wait_seconds"}or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
+  if not isinstance(remote,dict)or set(remote)-SIDEKICK_KEYS or type(remote.get("enabled"))is not bool or type(remote.get("trust_test_failures",True))is not bool:raise ValueError("Invalid broker sidekick policy")
   # Compile ahead of the next release on the sidekick (executor.compile_ahead, host._ahead_tick): "off" (default),
   # "observe" (compile ahead and compare, never adopt) or "on" (adopt an identical-key result).
   if remote.get("compile_ahead","off")not in("off","observe","on"):raise ValueError("Invalid broker sidekick policy: compile_ahead")
@@ -350,7 +381,7 @@ def validate(value,newer_keys=()):
  # Production releases (production.py): build on the sidekick or the main server, and the
  # main-server build's CPU and memory share.
  release=policy.get("production",{})
- if(not isinstance(release,dict)or set(release)-{"sidekick","server_cpus","server_memory_bytes"}
+ if(not isinstance(release,dict)or set(release)-GROUP_KEYS["production"]
      or type(release.get("sidekick",True))is not bool
      or type(release.get("server_cpus",4))is not int or not 1<=release.get("server_cpus",4)<=64
      or type(release.get("server_memory_bytes",10*1024**3))is not int or not 2*1024**3<=release.get("server_memory_bytes",10*1024**3)<=256*1024**3):
@@ -366,7 +397,7 @@ def validate(value,newer_keys=()):
  timing=policy.get("audit_timing",{})
  if not isinstance(timing,dict):raise ValueError("Invalid audit_timing policy")
  timing={**scheduler_defaults().get("audit_timing",{}),**timing}
- if set(timing)-set(AUDIT_TIMING_LIMITS)-AUDIT_TIMING_SWITCHES-{"mode"}:raise ValueError("Invalid audit_timing policy: unknown key")
+ if set(timing)-GROUP_KEYS["audit_timing"]:raise ValueError("Invalid audit_timing policy: unknown key")
  if timing.get("mode","auto")not in AUDIT_TIMING_MODES:raise ValueError("Invalid audit_timing policy: mode is auto, early or late")
  for key,(low,high) in AUDIT_TIMING_LIMITS.items():
   if key in timing and(type(timing[key])is not int or not low<=timing[key]<=high):raise ValueError("Invalid audit_timing policy: "+key)
@@ -374,7 +405,7 @@ def validate(value,newer_keys=()):
   if type(timing.get(key,True))is not bool:raise ValueError("Invalid audit_timing policy: "+key)
  policy["audit_timing"]=timing
  lane=policy.get("fast_lane",{})
- if not isinstance(lane,dict)or set(lane)-FAST_LANE_SWITCHES-set(FAST_LANE_LIMITS)-{"mode","always_tests"}:raise ValueError("Invalid fast_lane policy")
+ if not isinstance(lane,dict)or set(lane)-GROUP_KEYS["fast_lane"]:raise ValueError("Invalid fast_lane policy")
  lane={**scheduler_defaults()["fast_lane"],**lane}
  if lane["mode"]not in FAST_LANE_MODES:raise ValueError("Invalid fast_lane policy: mode is off, auto or always")
  for key in FAST_LANE_SWITCHES:
@@ -395,7 +426,7 @@ def validate(value,newer_keys=()):
    if type(group[key])is not bool:raise ValueError("Invalid "+name+" policy: "+key)
   policy[name]=group
  reactions=policy.get("check_reactions",{})
- if not isinstance(reactions,dict)or set(reactions)-{"hints","reuse_passed","affected_tests","split_areas","more_time_percent"}:raise ValueError("Invalid check_reactions policy")
+ if not isinstance(reactions,dict)or set(reactions)-GROUP_KEYS["check_reactions"]:raise ValueError("Invalid check_reactions policy")
  reactions={**scheduler_defaults()["check_reactions"],**reactions}
  if any(type(reactions[key])is not bool for key in("hints","reuse_passed","affected_tests"))or type(reactions["split_areas"])is not int or not 2<=reactions["split_areas"]<=100\
     or type(reactions["more_time_percent"])is not int or not 0<=reactions["more_time_percent"]<=100:
@@ -424,6 +455,8 @@ def validate(value,newer_keys=()):
   if key!="trial_ui_fixture"and key in safety and(type(safety[key])is not int or not low<=safety[key]<=high):raise ValueError("Invalid install safety policy: "+key)
  fixture=safety.get("trial_ui_fixture","web/x.test.mjs")
  if not isinstance(fixture,str)or not re.fullmatch(r"(web|ui)/[A-Za-z0-9_./-]{1,200}\.(mjs|js|test\.cjs)",fixture)or ".." in fixture:raise ValueError("Invalid install safety policy: trial_ui_fixture")
+ for name,x in inner.items():
+  path,key=name.rsplit(".",1);settings_group(policy,path)[key]=x
  v["scheduler"]=policy
  # Legacy installations retain their prior budget until an explicit operator reconfiguration.
  v.setdefault("api_pids_limit",256)

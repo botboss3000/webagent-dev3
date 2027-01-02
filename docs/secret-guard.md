@@ -24,13 +24,16 @@ Every text a person sends an agent through the chat's send path (`send_message_f
   repeat rules as sending), so a refused message leaves a paused run and a held queue as they
   are; `prepare_message` checks them again (`Prepared::texts`).
 
+The text a person types on a build audit's card is not checked. It goes to the broker, and an auditor's assignment or
+message to a builder may quote it.
+
 A text without a match costs no extra lookup. A `/compact` focus is not checked.
 Messages the app writes itself are not checked either: the Build Auditor's and Broker Steward's
 assignments, an auditor's message to a builder and the request for the Performance tracker's written
 summary go through `send_app_message`, to which no route passes text from its request. The only
 route that calls it is the administrators' **Write summary**. These messages may quote code, task
-titles or, in an auditor's assignment, what the person asked for, and any of these can look like a
-written-out password.
+titles or, in an auditor's assignment or message to a builder, what the person wrote, and any of these can
+look like a written-out password.
 
 ## The checks
 

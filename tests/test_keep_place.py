@@ -50,7 +50,7 @@ class Base(unittest.TestCase):
     def broker_item(self, label):
         return next((item for item in self.broker.work.values() if item["task_id"] == label), None)
 
-    def fail(self, job, ago=0, **extra):
+    def end_failed(self, job, ago=0, **extra):
         job.update(status="failed", phase="finished", started_at=time.time() - ago - 60, finished_at=time.time() - ago,
                    reason="error[E0308]: mismatched types", **extra)
         with self.broker.lock:
@@ -71,7 +71,7 @@ class KeepPlaceTests(Base):
         _, ahead = self.release("place-ahead")
         item, failed = self.release("place-failed")
         _, behind = self.release("place-behind")
-        self.fail(failed)
+        self.end_failed(failed)
         self.assertEqual([ahead["job_id"], behind["job_id"]], self.order())  # nobody waits for the place
         fixed = self.again(item, "fixed")
         self.assertEqual([ahead["job_id"], fixed["job_id"], behind["job_id"]], self.order())
@@ -86,13 +86,13 @@ class KeepPlaceTests(Base):
         for change in ({"ago": 601}, {"kept_place": {"from": "x", "tries": 2}}, {"cancel_request": {"by": "user"}},
                        {"effects_started": True}, {"queued_since": time.time() - host.PLACE_LIMIT - 1}):
             kept = dict(failed)
-            self.fail(failed, **change)
+            self.end_failed(failed, **change)
             self.assertEqual({}, place(), change)
             failed.clear(); failed.update(kept)
         for status in ("cancelled", "uncertain", "interrupted", "completed"):
-            self.fail(failed); failed["status"] = status
+            self.end_failed(failed); failed["status"] = status
             self.assertEqual({}, place(), status)
-        self.fail(failed, kept_place={"from": "x", "tries": 1})
+        self.end_failed(failed, kept_place={"from": "x", "tries": 1})
         self.assertEqual(2, place()["kept_place"]["tries"])
         self.policy("failed_release_hold", hold_minutes=0)
         self.assertEqual({}, place())
@@ -100,13 +100,13 @@ class KeepPlaceTests(Base):
     def test_the_owner_is_told_reminded_and_told_of_the_loss_once_each_also_across_a_restart(self):
         self.policy("failed_release_hold", hold_minutes=10, reminder_minutes=5)
         item, failed = self.release("place-notes")
-        self.fail(failed, failing_tests=["tests::adds"])
+        self.end_failed(failed, failing_tests=["tests::adds"])
         self.broker._place_holds(); self.broker._place_holds()
         self.assertEqual(1, len(self.notes)); task, text = self.notes[0]
         self.assertEqual("place-notes", task)
         for part in ("mismatched types", "tests::adds", "keeps its queue place for 10 min", "reopen"):
             self.assertIn(part, text)
-        self.fail(failed, ago=301)
+        self.end_failed(failed, ago=301)
         with self.broker.lock:
             self.broker._save_work()
         self.broker.shutdown()
@@ -115,27 +115,27 @@ class KeepPlaceTests(Base):
         self.broker._place_holds(); self.broker._place_holds()
         self.assertEqual(2, len(self.notes)); self.assertIn("Reminder: release", self.notes[1][1])
         self.assertIn("5 min more", self.notes[1][1])
-        self.fail(failed, ago=601)
+        self.end_failed(failed, ago=601)
         self.broker._place_holds(); self.broker._place_holds()
         self.assertEqual(3, len(self.notes)); self.assertIn("no longer kept: the hold time ended", self.notes[2][1])
         self.assertEqual({}, self.broker._kept_place("place-notes", "build_deploy"))
 
     def test_no_reminder_once_somebody_reopened_it_and_none_for_old_failures(self):
         item, failed = self.release("place-taken")
-        self.fail(failed)
+        self.end_failed(failed)
         self.broker._place_holds()
         self.action(item["task_id"], "reopen")
-        self.fail(failed, ago=400)
+        self.end_failed(failed, ago=400)
         self.broker._place_holds()
         self.assertEqual(1, len(self.notes))
         _, old = self.release("place-old")
-        self.fail(old, ago=self.broker.PLACE_NOTE_SECONDS + 1)
+        self.end_failed(old, ago=self.broker.PLACE_NOTE_SECONDS + 1)
         self.broker._place_holds()
         self.assertEqual(1, len(self.notes))
 
     def test_an_audits_send_back_keeps_its_own_longer_hold_and_costs_no_try(self):
         item, sent = self.release("place-audit")
-        self.fail(sent, ago=3600, ended_by_audit=True, kept_place={"from": "x", "tries": 9})
+        self.end_failed(sent, ago=3600, ended_by_audit=True, kept_place={"from": "x", "tries": 9})
         self.assertEqual(9, self.broker._kept_place("place-audit", "build_deploy")["kept_place"]["tries"])
 
 
@@ -156,7 +156,7 @@ class OwnSettingsTests(Base):
         view = self.call("v3_build_progress", {"job_id": job["job_id"]})
         self.assertEqual(20, view["build_settings"]["more_minutes"])
         self.assertIn("more minutes 20, early audit, build alone (a slow suite)", buildctl.own_clause(view))
-        self.fail(job)
+        self.end_failed(job)
         self.assertEqual(20, self.again(item, "fixed")["build_settings"]["more_minutes"])
         self.assertIsNone(self.set("own-build", more_minutes=0, build_alone=False, early_audit=False)["build_settings"])
 
@@ -179,13 +179,13 @@ class OwnSettingsTests(Base):
         item, job = self.release("own-build")
         self.set("own-build", more_minutes=20)
         self.policy("build_settings_max", more_minutes=5)
-        self.fail(job)
+        self.end_failed(job)
         self.assertEqual(5, self.again(item, "fixed")["build_settings"]["more_minutes"])
 
     def test_another_try_gives_a_used_up_place_back(self):
         self.policy("failed_release_hold", tries=1)
         item, job = self.release("own-build")
-        self.fail(job, kept_place={"from": "x", "tries": 1})
+        self.end_failed(job, kept_place={"from": "x", "tries": 1})
         self.broker._place_holds()
         self.assertIn("not kept: its tries are used up", self.notes[-1][1])
         self.set("own-build", extra_tries=1)

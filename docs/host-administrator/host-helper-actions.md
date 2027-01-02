@@ -85,10 +85,12 @@ base, not in git history and not carried forward from a recorded install. Each i
 tree hash in `install-lineage.json` under the install root. The guard looks that tree up in the
 broker task list (`coordination/items.json`): bytes from a task now `closed` or `abandoned` were
 never committed and are dead, so the install replaces them and logs them under `replaced` in its
-new record. Bytes from a task still open are three-way merged (`git merge-file`) into a separate
+new record. A task's own earlier uncommitted bytes are replaced too, also when a closed task's install carries them;
+a draft older than the file's newest commit is then refused with "apply again to rebase". Bytes from a task still open are three-way merged (`git merge-file`) into a separate
 root-owned copy at `merged/<tree hash>` under the install root, which is installed instead of the
 task tree (the tree is never changed); the record lists them under `replaced` with `merged: true`.
-Only a file that does not merge cleanly refuses: the refusal lists every such holder first
-(`file=task ID (status)`), then says each clears when its task's finish is admitted, or to begin a
-fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check and reports `install_conflict` before an
+A file that does not merge cleanly because an open or releasing task changed the same lines makes a
+requested install wait behind that task. Any other such file refuses, as does a direct `lifecycle.py install` and a
+draft whose base has changes no installed release has: the refusal lists every holder first (`file=task ID (status)`),
+then says each clears when its task's finish is admitted, or to begin a fresh task from checkout HEAD and re-apply. `build_work preflight` runs the same check and reports `install_conflict` before an
 install is requested. `allow_stale_tree` remains the override for a deliberate rollback.
