@@ -19,7 +19,8 @@ with a one-line `warning` instead of refused.
 
 - Working on tracker issues: pass their numbers in `begin` `issues` (or write "issue #12" in the summary). The
   tracker then claims them while the task is open and marks them unverified by the release commit, so no
-  `issue_manage` claim or resolve call is needed.
+  `issue_manage` claim is needed. Once it is live, check each fix yourself and `resolve` its entry (skill `issue_manage`,
+  "Close what you fixed"); never leave that to the user.
 - Order: `begin` before the first write; the first write quotes `begin`'s
   `workspace_inputs_sha256`. A closed task (failed release) is reopened with build_release
   `reopen` before any edit or waiver.

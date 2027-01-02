@@ -23,6 +23,12 @@ Do not file:
   and that the agent's owner can switch it on; file only when the user's request still ends
   unmet, as an `improvement`.
 
+## When it is fixed
+
+Whoever fixes an entry closes it, after checking the fix; it is never the user's job. With
+`issue_manage`, resolve it yourself (its skill, "Close what you fixed"). Without it, add a
+`comment` naming the fix and what you checked, where you may comment.
+
 ## Writing: `issue_write`
 
 `submit` needs `kind`, `feature`, `title`, and that kind's fields: `bug` → `symptom` +

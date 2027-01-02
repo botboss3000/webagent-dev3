@@ -10,7 +10,23 @@ keywords: issue, tracker, triage, relate, verify, resolve, revise, deferred, unv
 
 # issue_manage: audit and edit the shared issue tracker
 
-Work the queue in this order, and write what you actually verified.
+## Close what you fixed
+
+Closing an entry is the job of whoever fixed it, never the user's. Don't leave it open for them
+or ask them to close it.
+
+- A release marks the entries its task named `unverified`. Once it is live, check the behaviour
+  yourself (the failing call, page or log line again), then `resolve` with `status: resolved`, the
+  commit and a note of what you checked. Do it before you report the work as done.
+- Resolve the related entries the same fix settled too, and any entry you come across whose fault
+  you have checked is already fixed in current code, with the commit that fixed it.
+- Leave it `unverified` only when you cannot check it yourself: comment what is missing, and tell
+  the user that. Never resolve on a guess, or while a cause of the entry is unsettled.
+- An entry another live attempt holds is that worker's to close.
+
+## Work the queue
+
+Work in this order, and write what you actually verified.
 
 - Start with `issue_read search` (a `status`, a `feature`, or `query` words). One report
   usually has related rows: read a row with `issue_read get` before changing anything.
@@ -32,8 +48,8 @@ Work the queue in this order, and write what you actually verified.
   unverified`, required `commit`, optional `note`) or `resolve` (`status: unverified` with
   commit and note). The commit is stored in `resolution_commit` but `resolved_at` stays
   unset; duplicate intake links later reports `regards`, not `suggested`.
-- Mark an unverified fix `resolved` only after confirmation with `resolve` (`status:
-  resolved`, the commit and a note recording what was confirmed). `resolve`
+- Mark an unverified fix `resolved` only after confirmation, which is your own check and not the
+  user's, with `resolve` (`status: resolved`, the commit and a note recording what was confirmed). `resolve`
   stores the commit and note on every entry it changes.
 - Close what needs no fix, also a false alarm, with `resolve` (`status: wontfix`) and a `note`
   that says why. It takes no `commit`: never name an unrelated one.

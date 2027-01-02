@@ -52,6 +52,7 @@ status) was applied to the existing live database once by rebuilding `entries` a
   by design), and a `duplicate` row carries `merged_into` pointing at its canonical entry.
   `unverified` means a fix was released in `resolution_commit` but its behaviour has not
   been confirmed; `resolved_at` remains zero until a later `resolve` marks it `resolved`.
+  The agent or session that made the fix checks it and closes the entry, not the user.
   `priority` is `high`, `normal` or `low`: `issue_write` `submit` may set it (`normal` when
   omitted), detection sets it by rule. `verified_*` record the latest premise
   verification (`verify`): who checked it, when, and against which commit; zero and empty
