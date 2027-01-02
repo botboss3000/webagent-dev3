@@ -48,8 +48,24 @@ class IssueEventsTests(unittest.TestCase):
         item["applies"] = {"r1": {}}
         self.assertEqual(host.issue_events(item, None)[0]["had_effect"], True)
 
+    def test_a_reopened_task_claims_again_and_still_ends(self):
+        item = task(issue_events=["begin"])
+        host.scheduler_module.claim_issues_again(item)
+        self.assertEqual([e["event"] for e in host.issue_events(item, None)], ["begin"])
+        # Abandoned before the second begin was applied: the first one's attempts still end.
+        self.assertEqual([e["event"] for e in host.issue_events({**item, "status": "abandoned"}, None)], ["ended"])
+        item["issue_events"].append("begin")
+        host.scheduler_module.claim_issues_again(item)
+        self.assertEqual(item["issue_events"], ["begun"])
+        # A task whose first begin was never applied has nothing to repeat.
+        fresh = task()
+        host.scheduler_module.claim_issues_again(fresh)
+        self.assertNotIn("issue_events", fresh)
+
     def test_old_tasks_send_nothing(self):
         self.assertEqual(host.issue_events(task(created_at=1), None), [])
+        self.assertEqual(host.issues_brief(task(created_at=1))["issues"]["claiming"], [])
+        self.assertEqual(host.issues_brief(task())["issues"]["claiming"], [12])
 
 
 class PurposeTests(unittest.TestCase):
@@ -68,8 +84,9 @@ class BeginTests(unittest.TestCase):
     item = overlaps.HandlerTests.item
 
     def test_operator_begin_takes_issues_and_a_later_number_claims_again(self):
-        self.call("v3_build_work", {"action": "begin", "task_id": "task-operator", "summary": "S", "mode": "isolated",
-                                    "issues": [12]})
+        reply = self.call("v3_build_work", {"action": "begin", "task_id": "task-operator", "summary": "S",
+                                            "mode": "isolated", "issues": [12]})
+        self.assertEqual(reply["issues"]["claiming"], [12])
         item = self.item("task-operator")
         self.assertEqual(item["issues"], [12])
         item["issue_events"] = ["begin"]
@@ -77,6 +94,7 @@ class BeginTests(unittest.TestCase):
                                     "issues": [13]})
         self.assertEqual(item["issues"], [12, 13])
         self.assertNotIn("begin", item["issue_events"])
+        self.assertIn("task-operator:begin", [e["id"] for e in host.issue_events(item, None)])
         with self.assertRaisesRegex(ValueError, "begin issues takes"):
             self.call("v3_build_work", {"action": "begin", "task_id": "task-wrongargs", "summary": "S", "mode": "isolated",
                                         "issues": ["12"]})
@@ -110,8 +128,22 @@ class ExchangeTests(unittest.TestCase):
         self.assertEqual(answer["events"], [])
         self.assertEqual(answer["noted"], [4, 5])
         self.assertEqual(fake.work["t1"]["issue_events"], ["begin"])
-        self.assertEqual(saved, [1])
+        self.assertEqual(saved, [1, 1])  # what the begin named, then its ack
         self.assertEqual(posted[0]["to_task"], "t1")
+
+    def test_a_number_added_before_the_ack_is_still_sent(self):
+        for abandoned in (False, True):
+            item = task(summary="x", issues=[12])
+            fake, _, _ = self.broker(item)
+            ask = lambda **extra: host.Broker._issue_attempts(fake, {"action": "issue_attempts", **extra})["events"]
+            self.assertEqual(ask()[0]["issues"], [12])
+            item["issues"] = [12, 13]
+            if abandoned:
+                item["status"] = "abandoned"
+                self.assertEqual([e["event"] for e in ask(acked=["t1:begin"])], ["ended"])
+                continue
+            self.assertEqual(ask(acked=["t1:begin"])[0]["issues"], [12, 13])
+            self.assertEqual(ask(acked=["t1:begin"]), [])
 
     def test_orphaned_or_suspended_tasks_are_not_alive(self):
         fake, _, _ = self.broker(task(key="k1"), task("t2", key="k2", suspended=True))

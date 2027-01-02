@@ -3523,11 +3523,12 @@ class FailedReleaseLifecycleTests(unittest.TestCase):
         view=self.broker._view(self.broker.jobs[item["job_id"]])
         self.assertIn("expected_revision %s, expected_epoch %s"%(before["revision"],before["epoch"]),view["next_step"])
     def test_reopen_keeps_tree_and_claims_and_replays(self):
-        item,before=self.failed();tree=Path(item["workspace_path"]).parent
+        item,before=self.failed();tree=Path(item["workspace_path"]).parent;item["issue_events"]=["begin"]
         source=self.broker.scheduler_task_snapshot(tree);failed=item["job_id"]
         result,request=self.action(item["task_id"],"reopen")
         self.assertEqual((result["status"],result["failed_job_id"],result["scopes"]),("open",failed,before["scopes"]))
         self.assertEqual((item["status"],item["failed_jobs"]),("open",[failed]));self.assertNotIn("job_id",item)
+        self.assertEqual(item["issue_events"],["begun"])  # its issues are claimed again
         self.assertEqual(self.broker.scheduler_task_snapshot(tree),source)
         self.assertEqual(self.call("build_work",request),result)
         with self.assertRaisesRegex(ValueError,"reopen"):self.action(item["task_id"],"reopen")

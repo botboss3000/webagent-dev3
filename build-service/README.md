@@ -5068,11 +5068,15 @@ takeover notes for the tasks that lost one, and the events it applied (`acked`).
 is alive (open, not suspended and its session still renewing its claims, or its release queued or running: the
 attempts renew) and whether it applied, queued or released
 anything (`had_effect`), and lists the events tasks begun since 2027-01-01 still owe (`task:begin` with the issues
-and session, `task:released` with the release commit, `task:ended` for an abandoned task), each until it is acked. A repeated begin that names new numbers sends `begin` again with all of them.
-Takeover notes go to the board like other broker notes; `noted` lists the attempts whose note was posted (or whose
+and session, `task:released` with the release commit, `task:ended` for an abandoned task), each until it is acked. A repeated begin that names new numbers sends `begin` again with all of them, and so does a
+reopen after a failed or withdrawn release. The `begin` reply lists the numbers as `issues.claiming`; the app sends a
+note for each one it could not claim. A number added while an earlier `begin` awaits its ack (`begin_sent` keeps what
+that one named) makes it go out again.
+The app's notes go to the board like other broker notes; `noted` lists the attempts whose note was posted (or whose
 task is gone), and the app sends the others again. Issue numbers named only in the purpose are kept on the task
 when the purpose ends at finish or abandon. A failed release sends no event: its task is no longer
-open, so the attempts lapse by the lapse rules (to review, since it applied), and a reopen claims them again by hand.
+open, so the attempts lapse by the lapse rules (to review, since it applied) unless it is reopened first; a reopen
+claims lapsed ones again within about a minute.
 
 ## Open docs issues
 

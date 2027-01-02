@@ -13,6 +13,14 @@ from pathlib import Path
 LOCAL_OPERATOR="codex-local"
 LOCAL_OPERATORS={"codex-local","t480"}
 HARNESSES={"claude-code","codex","opencode"}
+
+def claim_issues_again(item):
+    """Send the task's `begin` issue event once more (README "Issue work attempts"): a reopened task's attempts may have
+    lapsed, and added numbers were never claimed. "begun" keeps that an earlier begin was applied, so an abandon still
+    sends `ended`. The app skips entries the task already holds."""
+    if "begin" in (item.get("issue_events") or ()):
+        item["issue_events"]=[e for e in item["issue_events"]if e not in {"begin","begun"}]+["begun"]
+
 def operator_origin(user_id,summary):
     """Display origin: t480[/harness] for the local operator (harness from the summary's origin=), else v3."""
     if user_id not in LOCAL_OPERATORS:return"v3"
@@ -2082,6 +2090,7 @@ class Scheduler:
         if any(current[k]!=committed[k]for k in ["owner","epoch","generation","scopes"]):raise ValueError("Recovered ownership changed")
         if job["job_id"]not in item.setdefault("previous_jobs",[]):item["previous_jobs"].append(job["job_id"])
         item.pop("job_id",None);item.pop("inputs_sha256",None);item.pop("ownership_inputs_sha256",None)
+        if job["status"]=="failed":claim_issues_again(item)
         item.update(status="open",base_inputs_sha256=binding["baseline_sha256"],source_generation=committed["generation"],ownership_revision=committed["revision"],ownership_epoch=committed["epoch"])
         self.broker._save_work()
         continuation={"task_id":item["task_id"],"status":"open","workspace_path":item["workspace_path"],"ownership":committed}
@@ -2131,6 +2140,7 @@ class Scheduler:
         changed=self.store.edited(value["id"],owner,revision,epoch,request)
         if job["job_id"]not in item.setdefault("previous_jobs",[]):item["previous_jobs"].append(job["job_id"])
         item.pop("job_id",None);item.pop("inputs_sha256",None);item.pop("ownership_inputs_sha256",None)
+        if job["status"]=="failed":claim_issues_again(item)
         item.update(status="open",base_inputs_sha256=self.broker.scheduler_digest(blob),source_generation=changed["generation"],ownership_revision=changed["revision"])
         self.broker._save_work()
         return {"task_id":item["task_id"],"status":"open","workspace_path":item["workspace_path"],"ownership":changed}
@@ -2191,7 +2201,7 @@ class Scheduler:
                         if swap else"; the cleanup removes a cancelled release's draft after scheduler.cancelled_draft_keep_seconds (8 days by default). Begin a new task and apply the change again"))
                 # The tree, baseline and any claims still held stay with the task; the next finish
                 # reuses verified compiler artifacts when the Rust inputs are unchanged.
-                failed=item.pop("job_id");item.setdefault("failed_jobs",[]).append(failed)
+                failed=item.pop("job_id");item.setdefault("failed_jobs",[]).append(failed);claim_issues_again(item)
                 item.update(status="open",ownership_epoch=current["epoch"]);self.broker._save_work()
                 # Move the reopened draft onto current source so its fix never reverts later releases.
                 rebase=self.broker.rebase_draft(item)if item.get("workspace_path")else None

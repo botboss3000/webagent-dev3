@@ -1141,23 +1141,40 @@ def drop_purpose(item):
     item.pop("purpose", None)
 
 
+def sends_issue_events(item):
+    """Whether the task began since the broker sends issue events; an older one claims nothing by itself."""
+    return isinstance(item.get("created_at"), (int, float)) and item["created_at"] >= ISSUE_EVENTS_SINCE
+
+
 def issue_events(item, job):
     """The work attempt events a task owes the app, oldest first: begin (claim its issues), then released (with the
     commit) or ended (abandoned, with whether it changed anything). Each goes until the app acknowledges it."""
     issues = task_issues(item)
-    if not issues or not isinstance(item.get("created_at"), (int, float)) or item["created_at"] < ISSUE_EVENTS_SINCE:
+    if not issues or not sends_issue_events(item):
         return []
     done, task = set(item.get("issue_events") or ()), item["task_id"]
     events = []
     if "begin" not in done and item.get("status") != "abandoned":
         events.append({"id": task + ":begin", "task": task, "event": "begin", "issues": issues,
                        "worker": task_session(item) or "broker task"})
-    if "begin" in done or events:
+    if done & {"begin", "begun"} or events:  # begun: applied once, asked for again (scheduler.claim_issues_again)
         if item.get("release_commit") and "released" not in done:
             events.append({"id": task + ":released", "task": task, "event": "released", "commit": item["release_commit"]})
         elif item.get("status") == "abandoned" and "ended" not in done:
             events.append({"id": task + ":ended", "task": task, "event": "ended", "had_effect": task_had_effect(item, job)})
     return events
+
+
+def issues_brief(item):
+    """What a begin reply says about the tracker entries the task names: which numbers the app will claim, or {}."""
+    issues = task_issues(item)
+    if not issues or item.get("status") != "open":
+        return {}
+    if not sends_issue_events(item):
+        return {"issues": {"claiming": [], "note": "This task is older than automatic claims, so the app claims none of its "
+                           "issues. Claim them by hand with issue_manage claim."}}
+    return {"issues": {"claiming": issues, "note": "The app claims these tracker entries within about a minute. A note on this "
+                       "task names each one it could not claim (no such entry, closed, or held by someone else)."}}
 
 
 def task_had_effect(item, job):
@@ -22710,6 +22727,9 @@ class Broker:
             item = latest.get(task)
             if item is not None and kind in ("begin", "released", "ended") and kind not in (item.get("issue_events") or ()):
                 item["issue_events"] = [*(item.get("issue_events") or ()), kind]
+                # Numbers named after this begin was handed out were not in it: it goes out again with all of them.
+                if kind == "begin" and item.pop("begin_sent", None) not in (None, task_issues(item)):
+                    scheduler_module.claim_issues_again(item)
                 changed = True
         if changed:
             self._save_work()
@@ -22744,6 +22764,11 @@ class Broker:
             answer[task] = {"open": alive, "had_effect": task_had_effect(item, job)}
         events = [event for item in latest.values()
                   for event in issue_events(item, self.jobs.get(item.get("job_id") or ""))][:ISSUE_EVENTS_PER_ANSWER]
+        sent = [e for e in events if e["event"] == "begin" and latest[e["task"]].get("begin_sent") != e["issues"]]
+        for event in sent:
+            latest[event["task"]]["begin_sent"] = event["issues"]
+        if sent:
+            self._save_work()
         return {"tasks": answer, "events": events, "noted": [n for n in noted if isinstance(n, int)]}
 
     def audit_request(self, request, args, trusted, workspace):
@@ -24680,13 +24705,13 @@ class Broker:
                         if issues and item["status"] == "open" and item.get("issues") != issues:
                             item["issues"] = sorted(set(item.get("issues") or ()) | set(issues))
                             self._save_work()
-                        if set(task_issues(item)) - set(named) and "begin" in (item.get("issue_events") or ()):
+                        if set(task_issues(item)) - set(named):
                             # New numbers: the begin event goes out again with all of them (a claim of one already held
                             # by this task is skipped by the app).
-                            item["issue_events"] = [e for e in item["issue_events"] if e != "begin"]
+                            scheduler_module.claim_issues_again(item)
                             self._save_work()
                         overlaps = self.overlap_brief(intended, item["key"], item) if intended else []
-                        return {"task_id": task_id, "status": item["status"],
+                        return {"task_id": task_id, "status": item["status"], **issues_brief(item),
                                 **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
                                 "open_count": len(self._open_work()), **summary_notice(shortened, item),
                                 "workspace_path": item.get("workspace_path"),
@@ -24738,7 +24763,7 @@ class Broker:
                         snap = self.audit.snapshot(item["audit_id"])
                         audit_view = {"id": snap["id"], "state": snap["state"], "tier": snap["tier"]}
                     overlaps = self.overlap_brief(intended, key, item) if intended else []
-                    return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()),
+                    return {"task_id": task_id, "status": "open", "open_count": len(self._open_work()), **issues_brief(item),
                             **({"stacked_on": on} if on is not None else {}), **summary_notice(shortened, item),
                             **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
                             "workspace_path": item.get("workspace_path"),
