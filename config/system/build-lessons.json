@@ -1564,7 +1564,7 @@
     },
     {
       "id": "signin-random-sequences",
-      "hint": "What is held of a typed sign-in changes with every page look. Before a release run random sequences (retry, other name, show/hide password, code step, new address, one field for both) and count wrong offers; single cases missed four faults.",
+      "hint": "Before a release run random sequences and count wrong offers: retry, show/hide password, pause, code step, new address, password-only page, and another NAME at every step, also while the password shows.",
       "moments": [
         "edit"
       ],
@@ -1575,7 +1575,8 @@
       "errors": [],
       "evidence": [
         "job:976910c5",
-        "job:916c7b96"
+        "job:916c7b96",
+        "job:65ee1dec"
       ],
       "state": "active",
       "approved_by": "Browser sign-ins to vault",
