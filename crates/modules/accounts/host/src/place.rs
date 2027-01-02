@@ -404,6 +404,17 @@ async fn open_file(
     Ok((pool, cipher))
 }
 
+/// Tells the file at `path` from every copy of it: a restart or a release keeps the file, a backup
+/// put back is a new one. Without the device, whose number can change at a start of the machine.
+/// Where no time of creation can be read the mark says so, and is another one when it can.
+fn file_mark(path: &Path) -> Result<String> {
+    let file = std::fs::metadata(path)?;
+    let made = file.created().ok();
+    let made = made.and_then(|made| made.duration_since(std::time::UNIX_EPOCH).ok());
+    let made = made.map_or_else(|| "-".to_owned(), |made| made.as_nanos().to_string());
+    Ok(format!("{}:{made}", file.ino()))
+}
+
 /// Opens the file `file_id` of a client group and brings its tables up to this version, as every
 /// start does for the app's own.
 pub(crate) fn open_group<'a>(
@@ -424,6 +435,12 @@ pub(crate) fn open_group<'a>(
             };
             let accounts = Repository::new(&pool, app, keys).in_group(group.clone());
             accounts.initialize_file().await?;
+            if accounts.notice_restored_file(&file_mark(&path)?).await? {
+                tracing::warn!(
+                    group = group.as_str(),
+                    "A backup of these accounts was put back: the sign-in from the website is off"
+                );
+            }
             accounts.repair_client_index().await?;
             webagent_storage::revisions::install_accounts(&pool).await?;
             webagent_accounts::ensure_tier_tables(&pool, 0, false).await?;

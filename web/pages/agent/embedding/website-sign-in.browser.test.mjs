@@ -44,7 +44,7 @@ async function withCard({ touch, state }, body) {
         stub.calls.push([method, url, sent]);
         if (stub.status) throw Object.assign(Error("Only the agent's owner can set up sign-in from a website"), { status: stub.status });
         const now = stub.state;
-        if (method === 'PUT') { if (sent.expected_revision !== now.revision) throw Object.assign(Error('This changed meanwhile; reload the page'), { status: 409 }); Object.assign(now, { enabled: sent.enabled, revision: now.revision + 1 }); }
+        if (method === 'PUT') { if (sent.expected_revision !== now.revision) throw Object.assign(Error('This changed meanwhile; reload the page'), { status: 409 }); Object.assign(now, { enabled: sent.enabled, revision: now.revision + 1, restored_at: sent.enabled ? null : now.restored_at }); }
         if (method === 'DELETE') Object.assign(now, { keys: now.keys.filter((key) => !url.endsWith(key.kid)), revision: now.revision + 1 });
         if (method === 'POST') { const kid = 'kid-' + ++stub.made; now.connection_id = 'connection-1'; now.revision += 1; now.keys.push({ kid, created_at: 1766740000, last_used_at: null }); return { connection_id: 'connection-1', kid, secret: shown(stub.made) }; }
         return structuredClone(now);
@@ -63,6 +63,21 @@ async function withCard({ touch, state }, body) {
 }
 
 for (const touch of [true, false]) {
+  test(`${touch ? 'phone' : 'desktop'}: after a backup the owner is told to look through the keys`, async () => {
+    const key = (kid) => ({ kid, created_at: 1766740000, last_used_at: null });
+    await withCard({ touch, state: { connection_id: 'connection-1', keys: [key('kid-old'), key('kid-new')], restored_at: 1766750000 } }, async ({ page, fits, shot }) => {
+      const told = page.getByText('keys you had removed may be here again');
+      await told.waitFor();
+      await shot('restored');
+      await fits();
+      await page.getByRole('button', { name: 'Remove key kid-old' }).click();
+      await page.getByRole('button', { name: 'Remove key', exact: true }).click();
+      await page.waitForFunction(() => window.stub.state.keys.length === 1);
+      assert.equal(await told.count(), 1, 'removing one key is not the whole look');
+      await page.getByRole('switch', { name: 'Let people in from your website' }).or(page.getByRole('checkbox', { name: 'Let people in from your website' })).first().press('Space');
+      await told.waitFor({ state: 'detached' });
+    });
+  });
   test(`${touch ? 'phone' : 'desktop'}: a key, its secret once, the switch, and its removal`, async () => {
     await withCard({ touch, state: { agents: [{ id: 'two', name: 'Second helper', known: true }, { id: 'three', known: false }] } }, async ({ page, fits, shot }) => {
       await page.getByText('The same people and keys count for Second helper.').waitFor();

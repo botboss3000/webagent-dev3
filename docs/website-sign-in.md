@@ -67,8 +67,15 @@ same website's other tabs in that browser end theirs when they notice. Somebody 
 the website itself loses access within the hour, when no new pass comes.
 
 The credential's row in `embed_pass` (`app.db`) decides: without it the sealed record `embed:pass:<digest>` opens nothing. A
-person has four at most; one more ends the oldest. A restored backup brings no credentials back, but it does bring back keys
-removed since it was made: remove them again.
+person has four at most; one more ends the oldest. A restored backup brings no credentials back.
+
+**After a backup was put back the sign-in is off.** Keys removed since the backup are there again, and whoever has one could come in
+as anybody. So each group's file keeps the inode number and time of creation it had (`client_file`). Every opening compares them
+before the first use: a restart or a release keeps the file, a copy put back is another one. Then, or without that entry, the
+connection goes off, `epoch` and `revision` rise above all earlier ones, and the card asks the owner to look through the keys.
+Only switching on ends that. Copying the data to another computer or disk does the same, once. A comparison that fails keeps the
+file closed. On Windows only the time of creation is compared. The app can't notice a copy written into the existing file, the
+whole disk set back, or the original file moved aside and later moved back: for those `--end-all-sign-ins` switches every connection off ([account-databases.md](account-databases.md), "Copies").
 
 ## Keys
 

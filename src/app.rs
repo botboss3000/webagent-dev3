@@ -470,7 +470,8 @@ pub(crate) async fn run_process() -> Result<()> {
         let state = webagent_configuration::paths::state();
         let ended = webagent_accounts_host::place::end_all_sign_ins(&state).await?;
         println!(
-            "Every sign-in ended; records ended: {ended}. Still to do by hand: outside agents \
+            "Every sign-in ended, and the sign-in from clients' websites is off; records ended: \
+             {ended}. Still to do by hand: outside agents \
              (docs/restore-development.md), webhooks and paired bridge computers \
              (docs/account-databases.md, \"Copies\")"
         );

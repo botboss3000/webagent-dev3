@@ -648,6 +648,14 @@ async fn all_sign_ins_end_in_both_databases() {
         .execute(&file)
         .await
         .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO client_connections(id,kind,enabled,epoch,revision,created_at,updated_at)
+        VALUES('site','pass',1,1,1,1,1);
+        INSERT INTO client_file(id,mark) VALUES(1,'this one')",
+    )
+    .execute(&file)
+    .await
+    .unwrap();
     close_pool(&file).await;
     assert!(place::end_all_sign_ins(f.root.path()).await.unwrap() > 0);
     assert_eq!(place::end_all_sign_ins(f.root.path()).await.unwrap(), 0);
@@ -656,6 +664,10 @@ async fn all_sign_ins_end_in_both_databases() {
         .await
         .unwrap();
     assert_eq!(count(&file, "SELECT COUNT(*) FROM docs").await, 0);
+    // Off, whatever the file looks like, and the next opening takes it for a copy.
+    let off = "SELECT COUNT(*) FROM client_connections WHERE enabled=0 AND epoch>1 AND revision>1";
+    assert_eq!(count(&file, off).await, 1);
+    assert_eq!(count(&file, "SELECT COUNT(*) FROM client_file").await, 0);
     close_pool(&file).await;
 
     // A client's file that is missing stops nothing else, and the error names its group.

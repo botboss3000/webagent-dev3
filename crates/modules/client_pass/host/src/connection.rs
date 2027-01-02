@@ -119,6 +119,7 @@ async fn read(
             .await?;
         answer["enabled"] = json!(connection.enabled);
         answer["revision"] = json!(connection.revision);
+        answer["restored_at"] = json!(connection.restored_at);
         answer["connection_id"] = json!(connection.id);
         answer["keys"] = keys
             .iter()

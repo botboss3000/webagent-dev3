@@ -10,7 +10,8 @@ use sqlx::{sqlite::SqliteRow, FromRow, Row, Sqlite, SqlitePool, Transaction};
 use webagent_platform::secret::SecretBytes;
 
 /// The tables of a client group's file beside those every file of accounts has.
-pub(crate) const CLIENT_TABLES: [&str; 4] = [
+pub(crate) const CLIENT_TABLES: [&str; 5] = [
+    "client_file",
     "client_connections",
     "client_connection_keys",
     "client_identities",
@@ -28,9 +29,12 @@ const REFUSALS_KEPT_FOR: i64 = 30 * 86_400;
 
 pub(crate) async fn schema(file: &SqlitePool) -> Result<()> {
     sqlx::raw_sql(
-        "CREATE TABLE IF NOT EXISTS client_connections(id TEXT PRIMARY KEY,
+        "CREATE TABLE IF NOT EXISTS client_file(id INTEGER PRIMARY KEY CHECK(id=1),
+            mark TEXT NOT NULL);
+        CREATE TABLE IF NOT EXISTS client_connections(id TEXT PRIMARY KEY,
             kind TEXT NOT NULL UNIQUE,enabled INTEGER NOT NULL,epoch INTEGER NOT NULL,
-            revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL);
+            revision INTEGER NOT NULL,created_at INTEGER NOT NULL,updated_at INTEGER NOT NULL,
+            restored_at INTEGER);
         CREATE TABLE IF NOT EXISTS client_connection_keys(kid TEXT PRIMARY KEY,
             connection_id TEXT NOT NULL REFERENCES client_connections(id),value BLOB NOT NULL,
             created_at INTEGER NOT NULL,last_used_at INTEGER);
@@ -56,6 +60,9 @@ pub struct Connection {
     /// Rises when the connection is switched off: what was let in before ends.
     pub epoch: i64,
     pub revision: i64,
+    /// When a backup of the file was noticed: off since then, and keys that had been removed may be
+    /// back. `None` again once the owner has switched the connection on.
+    pub restored_at: Option<i64>,
 }
 
 impl FromRow<'_, SqliteRow> for Connection {
@@ -65,6 +72,7 @@ impl FromRow<'_, SqliteRow> for Connection {
             enabled: row.try_get("enabled")?,
             epoch: row.try_get("epoch")?,
             revision: row.try_get("revision")?,
+            restored_at: row.try_get("restored_at")?,
         })
     }
 }
@@ -123,7 +131,8 @@ pub enum NotChanged {
     NoKey,
 }
 
-const SELECT: &str = "SELECT id,enabled,epoch,revision FROM client_connections WHERE kind='pass'";
+const SELECT: &str =
+    "SELECT id,enabled,epoch,revision,restored_at FROM client_connections WHERE kind='pass'";
 
 impl<C: RecordCodec> Repository<'_, C> {
     fn clients_only(&self) -> Result<()> {
@@ -132,6 +141,51 @@ impl<C: RecordCodec> Repository<'_, C> {
             "The app's own accounts have no client connection"
         );
         Ok(())
+    }
+
+    /// Compares `mark`, which tells the file in use from every copy of it, with the one written at
+    /// the last opening. Another one, or none beside a connection, means that a backup was put
+    /// back: every connection goes off before anybody can use it, and the owner is told. One that
+    /// was off gets the same, because its removed keys are back too, also when an earlier restore
+    /// switched it off. Epoch and revision rise above every one given since the backup. Returns
+    /// whether anything went that way.
+    pub async fn notice_restored_file(&self, mark: &str) -> Result<bool> {
+        self.clients_only()?;
+        const MARK: &str = "SELECT mark FROM client_file WHERE id=1";
+        let known: Option<String> = sqlx::query_scalar(MARK)
+            .fetch_optional(self.accounts)
+            .await?;
+        if known.as_deref() == Some(mark) {
+            return Ok(false);
+        }
+        let mut tx = self.accounts.begin_with("BEGIN IMMEDIATE").await?;
+        // Another program may have opened the file meanwhile.
+        let known: Option<String> = sqlx::query_scalar(MARK).fetch_optional(&mut *tx).await?;
+        if known.as_deref() == Some(mark) {
+            return Ok(false);
+        }
+        let changed = sqlx::query(
+            "UPDATE client_connections SET enabled=0,epoch=MAX(epoch+1,unixepoch()),
+            revision=MAX(revision+1,unixepoch()),updated_at=unixepoch(),restored_at=unixepoch()",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        sqlx::query("INSERT OR REPLACE INTO client_file(id,mark) VALUES(1,?)")
+            .bind(mark)
+            .execute(&mut *tx)
+            .await?;
+        if changed > 0 {
+            crate::repository::audit(
+                &mut tx,
+                self,
+                "client_pass_changed",
+                &json!({"change": {"enabled": false, "restored": true}}),
+            )
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(changed > 0)
     }
 
     /// `None`: nobody set one up in this group.
@@ -283,7 +337,7 @@ impl<C: RecordCodec> Repository<'_, C> {
         } else if keys_in(&mut tx, &connection.id).await? == 0 {
             return Ok(Err(NotChanged::NoKey));
         } else {
-            sqlx::query("UPDATE client_connections SET enabled=1 WHERE id=?")
+            sqlx::query("UPDATE client_connections SET enabled=1,restored_at=NULL WHERE id=?")
                 .bind(&connection.id)
                 .execute(&mut *tx)
                 .await?;
@@ -409,6 +463,21 @@ async fn switch_off(tx: &mut Transaction<'_, Sqlite>, connection: &str) -> Resul
         .execute(&mut **tx)
         .await?;
     Ok(())
+}
+
+/// The operator's command after a backup was put back: switches every connection in `db` off and
+/// forgets which file it was, so that the next opening treats it as a copy and tells the owner.
+/// Returns how many were on.
+pub(crate) async fn end_all(db: &mut sqlx::SqliteConnection) -> Result<u64> {
+    let ended = sqlx::query(
+        "UPDATE client_connections SET enabled=0,epoch=MAX(epoch+1,unixepoch()),
+        revision=MAX(revision+1,unixepoch()) WHERE enabled=1",
+    )
+    .execute(&mut *db)
+    .await?
+    .rows_affected();
+    sqlx::query("DELETE FROM client_file").execute(db).await?;
+    Ok(ended)
 }
 
 pub(crate) async fn holds(

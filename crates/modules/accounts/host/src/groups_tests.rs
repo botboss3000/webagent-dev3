@@ -343,6 +343,129 @@ async fn opening_a_group_puts_its_index_right() {
     assert!(f.store.account_by_id(&of_b).await.unwrap().is_some());
 }
 
+/// Puts a copy of `file` in its place, as somebody does who restores a backup.
+fn put_back(file: &std::path::Path) {
+    let backup = file.with_extension("backup");
+    std::fs::copy(file, &backup).unwrap();
+    std::fs::remove_file(file).unwrap();
+    // A file system that hands out the same number again still gives another time of creation.
+    std::thread::sleep(std::time::Duration::from_millis(20));
+    std::fs::copy(&backup, file).unwrap();
+    std::fs::remove_file(backup).unwrap();
+}
+
+#[tokio::test]
+async fn a_backup_put_back_switches_the_sign_in_from_the_website_off() {
+    let mut f = Fixture::new().await;
+    let now = async |f: &Fixture| {
+        let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+        open.repository()
+            .client_connection()
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let switch_on = async |f: &Fixture, seen: i64| {
+        let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+        let done = open.repository().switch_connection(true, seen, 2).await;
+        done.unwrap().unwrap();
+    };
+    let told = async |f: &Fixture| -> i64 {
+        let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+        sqlx::query_scalar("SELECT COUNT(*) FROM events WHERE kind='client_pass_changed'")
+            .fetch_one(open.pool())
+            .await
+            .unwrap()
+    };
+    let key = {
+        let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+        let made = open.repository().add_connection_key(1).await;
+        made.unwrap().unwrap()
+    };
+    switch_on(&f, now(&f).await.revision).await;
+    let (on, events) = (now(&f).await, told(&f).await);
+    assert!(on.enabled && on.restored_at.is_none());
+
+    // The next start of the program finds the same file and writes nothing.
+    f.restart().await;
+    assert_eq!((now(&f).await, told(&f).await), (on.clone(), events));
+
+    // Only this file is put back; app.db stays as it is.
+    f.restart().await;
+    put_back(&f.file(&f.a));
+    let off = now(&f).await;
+    assert!(!off.enabled && off.restored_at.is_some());
+    // Above whatever was given between the backup and now.
+    assert!(off.epoch > 1_700_000_000 && off.revision > 1_700_000_000);
+    assert_eq!(told(&f).await, events + 1);
+    f.restart().await;
+    assert_eq!((now(&f).await, told(&f).await), (off.clone(), events + 1));
+
+    // A backup from before the owner switched on again: what was let in since then stays out too.
+    let file = f.file(&f.a);
+    let second = file.with_extension("second");
+    f.restart().await;
+    std::fs::copy(&file, &second).unwrap();
+    switch_on(&f, off.revision).await;
+    let between = now(&f).await;
+    f.restart().await;
+    std::fs::remove_file(&file).unwrap();
+    std::fs::rename(&second, &file).unwrap();
+    let off = now(&f).await;
+    assert!(!off.enabled && off.epoch > between.epoch && off.revision > on.revision);
+
+    // Switched on again it stays on, and what was let in before the backup stays out.
+    switch_on(&f, off.revision).await;
+    f.restart().await;
+    let again = now(&f).await;
+    assert!(again.enabled && again.restored_at.is_none());
+    let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+    let holds = async |epoch| {
+        let holds = open.repository();
+        let holds = holds.connection_holds(&again.id, epoch, key.id()).await;
+        holds.unwrap()
+    };
+    assert!(holds(again.epoch).await && !holds(on.epoch).await);
+    drop(open);
+
+    // Without a mark, or with one from where no time of creation could be read, it counts as a copy.
+    let number = {
+        use webagent_platform::fs::MetadataExt;
+        std::fs::metadata(f.file(&f.a)).unwrap().ino()
+    };
+    for other in [
+        "DELETE FROM client_file".to_owned(),
+        format!("UPDATE client_file SET mark='{number}:-'"),
+    ] {
+        let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+        sqlx::raw_sql(&other).execute(open.pool()).await.unwrap();
+        drop(open);
+        f.restart().await;
+        let off = now(&f).await;
+        assert!(!off.enabled && off.restored_at.is_some(), "{other}");
+        switch_on(&f, off.revision).await;
+    }
+
+    // One that was off is told too: its removed keys are back. A group without one has nothing to say.
+    {
+        let open = groups::open(&f.store, f.a.clone()).await.unwrap();
+        let seen = now(&f).await.revision;
+        let done = open.repository().switch_connection(false, seen, 3).await;
+        done.unwrap().unwrap();
+    }
+    f.restart().await;
+    put_back(&f.file(&f.a));
+    put_back(&f.file(&f.b));
+    assert!(now(&f).await.restored_at.is_some());
+    let other = groups::open(&f.store, f.b.clone()).await.unwrap();
+    assert!(other
+        .repository()
+        .client_connection()
+        .await
+        .unwrap()
+        .is_none());
+}
+
 #[tokio::test]
 async fn a_clients_file_never_gives_the_rights_of_an_app_account() {
     let f = Fixture::new().await;

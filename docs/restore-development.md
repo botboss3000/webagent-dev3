@@ -38,7 +38,9 @@ When such a backup is restored, keep this order. Until step 6 every program of t
    holds the newest changes and goes back with it (docs/account-databases.md, "Every later start"). If other databases stay as they are, the
    backup's `encryption.key` must be the same as the present one, or nobody can read them any more.
 3. Run the app's program with `--end-all-sign-ins` on the restored state folder, as the user who owns
-   `db/app.db`. It ends every sign-in, one-time link and widget credential the backup brought back.
+   `db/app.db`. It ends every sign-in, one-time link and widget credential the backup brought back, and switches off the sign-in
+   from clients' websites. Never leave this step out, also when a whole disk or machine was set back, a copy was written into
+   the existing files, or the files moved away in step 1 are moved back to undo a restore: the app can't notice those by itself.
 4. As the same user, run the two groups of statements below on `db/app.db`, after `PRAGMA foreign_keys=ON;` in the
    same connection: only then do waiting deliveries go together with the connections they belong to.
 5. If the host has the protected copy of account events, run its program once (docs/audit-copy.md). Otherwise

@@ -60,7 +60,8 @@ switched that on; it is off as shipped.** A client's group has an ID `acc_` and 
 | `account_groups` | Each group: owner, its file's ID, state (`making`, `in_use`, `deleting`) |
 | `account_index` | Who belongs to which group; `pending` while an account is being made or deleted |
 
-The group's file also holds its sign-in from the client's website: the connection, its keys and the list of refused passes (`client_connections`,
+The group's file also holds its sign-in from the client's website: the connection, its keys and the list of refused passes, and which file it was at
+the last opening (`client_file`, `client_connections`,
 `client_connection_keys`, `client_identities`, `client_sign_in_refusals`; [website-sign-in.md](website-sign-in.md)).
 
 **Finding somebody.** `AccountsStore` (`crates/modules/accounts/host/src/lib.rs`) looks an ID up in the app's own file first, then
@@ -246,15 +247,18 @@ every program of it stopped, run the app's program with `--end-all-sign-ins` on 
 every sign-in, one-time link, widget credential, event reader and notification device, in `app.db` and every group's file, and
 withdraws every invitation link to a shared chat. Website visitors without an account can't get back to
 their earlier chats after it: they have no password to sign in with. If a group's file doesn't open, everything else is
-ended first and the command then fails, naming the group; repeat it once that is settled. Four things it leaves to a person:
+ended first and the command then fails, naming the group; repeat it once that is settled. It also switches off the sign-in
+from every client's website. Three things it leaves to a person:
 
 - Outside agents have a step of their own (docs/restore-development.md).
 - Webhooks that were removed or changed since the backup are there again: look through every agent's webhooks once the app runs.
 - Computers paired for bridge models are in `db/bridge.db`. If the backup holds that file, one that was revoked since is paired
   again. Once the app runs, revoke those that should be gone: an administrator those of the shared models before the app is
   reachable from outside, everybody else their own afterwards.
-- Keys for the website sign-in that were removed since the backup are there again, and whoever has one can come in as any of
-  that client's people. Remove them again before the app is reachable from outside ([website-sign-in.md](website-sign-in.md)).
+
+Website sign-in keys removed since the backup are back too. Each owner looks through them before switching the sign-in on again;
+the card says so. The app notices a file put back by itself, but not a copy written into the existing file (`cp` over it,
+`sqlite3 .restore`), a whole disk set back, or the original file moved aside and later moved back. So the command is a must after every restore ([website-sign-in.md](website-sign-in.md)).
 
 Block those people again and give new passwords while the app runs but is not reachable from outside yet: the command
 changes no account, password or passkey. docs/restore-development.md has the whole order.

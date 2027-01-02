@@ -319,7 +319,7 @@ mod tests {
     ];
 
     /// Tables that hold account records. No code outside this crate names one, except [`OUTSIDE`].
-    const TABLES: [&str; 20] = [
+    const TABLES: [&str; 21] = [
         "user_accounts",
         "user_profiles",
         "account_instance",
@@ -336,6 +336,7 @@ mod tests {
         "tier_changes",
         "tier_change_counter",
         "push_device",
+        "client_file",
         "client_connections",
         "client_connection_keys",
         "client_identities",

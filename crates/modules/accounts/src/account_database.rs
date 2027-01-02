@@ -254,6 +254,9 @@ pub async fn end_sign_ins(db: &mut SqliteConnection, app: bool) -> Result<u64> {
             .await?
             .rows_affected();
     }
+    if is_there(&mut tx, "client_connections").await? {
+        ended += crate::client_connections::end_all(&mut tx).await?;
+    }
     tx.commit().await?;
     Ok(ended)
 }

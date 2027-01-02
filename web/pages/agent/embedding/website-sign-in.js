@@ -34,7 +34,7 @@ export function createWebsiteSignIn(stack, request, {agentId}) {
       shared.length ? 'The same people and keys count for ' + shared.join(', ') + '.' : '',
       unread ? `For ${unread} of your agents this could not be read.` : ''].filter(Boolean).join(' '));
     if (!now.keys.some(key => key.kid === fresh?.kid)) fresh = null;
-    body.replaceChildren(...[fresh && secretPart(fresh), keys(), refused(), now.keys.length ? instructions() : null].filter(Boolean));
+    body.replaceChildren(...[now.restored_at && restoredPart(), fresh && secretPart(fresh), keys(), refused(), now.keys.length ? instructions() : null].filter(Boolean));
   }
 
   /** Runs one change and draws what the server then has; a refusal is said, over fresh values. */
@@ -80,6 +80,15 @@ export function createWebsiteSignIn(stack, request, {agentId}) {
   async function newKey(button) {
     button.disabled = true;
     await change(async () => { fresh = await request(path + '/keys', 'POST', {}); return null; });
+  }
+
+  /** After a backup: the owner looks through the keys, and switching on ends this. */
+  function restoredPart() {
+    const part = node('div', 'site-sign-in-part');
+    part.setAttribute('role', 'note');
+    part.append(node('h3', 'record-label', 'Switched off: a backup was put back'),
+      node('p', 'record-meta', `On ${when(now.restored_at)} a backup of these accounts was put back, so keys you had removed may be here again. Remove every key your server no longer uses, then switch this on.`));
+    return part;
   }
 
   function secretPart(key) {
