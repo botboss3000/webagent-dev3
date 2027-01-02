@@ -1678,7 +1678,8 @@ def unknown_broker_id(selected, others):
     item = others[0]
     session = (item.get("provenance") or {}).get("session_name") or "another chat"
     return (head + "%s is another chat's task (session \"%s\", %s). broker_id selects only this chat's tasks. "
-            "Read it with build_work status task_id %s (no broker_id); to work on it, take it over with "
+            "Its draft files cannot be read from this chat: omit broker_id for published source. "
+            "Read its state with build_work status task_id %s (no broker_id); to work on it, take it over with "
             "build_work take_over task_id %s." % (item.get("task_id"), session, item.get("status"), item.get("task_id"), item.get("task_id")))
 
 FAILED_RELEASE_REOPEN="This task's last release failed and nothing was deployed. Reopen it with build_work action=reopen (expected_revision, expected_epoch and request_id from build_work status); it keeps your draft and claims. Use broker_id=new only for separate work."
@@ -19975,7 +19976,10 @@ class Broker:
                 # #94: status naming another chat's task by broker_id reads it like status task_id (#308 read-only row).
                 if others and name=="build_work"and args.get("action")=="status":
                     return {**{k:v for k,v in args.items()if k!="broker_id"},"task_id":selected},None
-                raise ValueError(unknown_broker_id(selected,others))
+                error=ValueError(unknown_broker_id(selected,others))
+                # Set here: the word "Unknown" would be read as an unsupported argument (#371).
+                error.error_kind="other_chat_task"if others else"not_found"
+                raise error
             if selected is None and current and current["status"]!="open"and creates:
                 # A source write right after the current task's failed release reopens that task, not new work.
                 if name in files and self.scheduler.failed_release(current):

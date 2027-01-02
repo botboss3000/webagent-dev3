@@ -3145,10 +3145,15 @@ class AutomaticBrokerIdentityTests(unittest.TestCase):
         self.workspace=str(uuid.uuid4());self.trusted={**self.trusted,"session_id":self.workspace,"session_name":"Reader chat"}
         status=self.call("build_work",{"action":"status","broker_id":bid})
         self.assertEqual((status["own"],status["other"][0]["task_id"],status["other"][0]["read_only"]),([],bid,True))
-        with self.assertRaisesRegex(ValueError,r"^Unknown Broker ID in this caller session: .*another chat's task \(session \"Owner chat\".*status task_id .*take_over task_id"):
+        with self.assertRaisesRegex(ValueError,r"^Unknown Broker ID in this caller session: .*another chat's task \(session \"Owner chat\".*status task_id .*take_over task_id")as other:
             self.call("build_work",{"action":"review","broker_id":bid})
-        with self.assertRaisesRegex(ValueError,"no broker task is named never-begun"):
+        with self.assertRaisesRegex(ValueError,"no broker task is named never-begun")as none:
             self.call("build_work",{"action":"status","broker_id":"never-begun"})
+        # #371: the kind names the mistake, not "unsupported", on a draft read too.
+        with self.assertRaisesRegex(ValueError,"omit broker_id for published source")as read:
+            self.call("file_read",{"path":"docs/first.md","broker_id":bid})
+        self.assertEqual([fixtures.host.rejection_kind(caught.exception,str(caught.exception))for caught in(other,none,read)],
+                         ["other_chat_task","not_found","other_chat_task"])
 
     def test_stale_digest_and_spent_request_id_name_the_remedy(self):
         first=self.write_new();bid=first["broker_id"]

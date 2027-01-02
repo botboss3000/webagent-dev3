@@ -5280,7 +5280,8 @@ inputs"). Code: `unified_files` in `host.py` (#149).
 `broker_id` naming another chat's task is refused with "Unknown Broker ID in this caller
 session: <label> is another chat's task (session "<name>", <status>)", which names the
 read (`build_work status task_id <label>`) and `take_over`; a label no task has says so and
-points to `status` with no arguments. `status` itself with such a `broker_id` returns the
+points to `status` with no arguments. The refusal's `error_kind` is `other_chat_task` for another
+chat's task and `not_found` for an unknown label (#371). `status` itself with such a `broker_id` returns the
 same read-only `other` row as `status task_id` (#308). The refusal keeps its "Unknown
 Broker ID" prefix: App Default Save reads it as "task gone". Code:
 `broker_arguments` and `unknown_broker_id` in `host.py` (#94).
