@@ -3146,6 +3146,8 @@ def hung_test(text):
 # broker itself reads.
 GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/brand/","v3/ui/","v3/docs/","v3/plugins/","v3/services/","v3/abilities/","v3/config/")
 GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
+# Edited live many times a day and read by no broker test: each edit made the next release run its whole gate again (#723).
+GATE_LIVE_ONLY=("v3/config/system/build-lessons.json",)
 # These test files compare the broker with the app's own files: they run on the whole tree, again in every release.
 # A gate test that fails only without those files fails the gate until its file is listed here.
 GATE_WHOLE_TREE=("test_ability_files","test_app_shell_android","test_audit_rerun_words","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_modes","test_build_audit_wiring",
@@ -3160,7 +3162,7 @@ GATE_CHANCE_FILES=3
 
 def gate_tree(files):
     """The part of a source tree ({path: (mode, bytes)}) the broker test gate runs on."""
-    return {name:value for name,value in files.items()if not name.startswith(GATE_LEFT_OUT)or name.startswith(GATE_KEPT)}
+    return {name:value for name,value in files.items()if(not name.startswith(GATE_LEFT_OUT)or name.startswith(GATE_KEPT))and name not in GATE_LIVE_ONLY}
 
 def gate_inputs(files,recipe):
     """What a gate run on gate_tree(files) depends on, as digests: one per top folder (a file at the top counts as its own)
@@ -3169,7 +3171,7 @@ def gate_inputs(files,recipe):
     for name,(_mode,body)in sorted(gate_tree(files).items()):
         entry=parts.setdefault("/".join(name.split("/")[:2]),hashlib.sha256())
         entry.update(json.dumps([name,len(body)]).encode()+b"\0"+hashlib.sha256(body).digest())
-    how=json.dumps([list(recipe),GATE_LEFT_OUT,GATE_KEPT,PYTHON_TEST_WATCHDOG,PYTHON_TEST_LIMIT])
+    how=json.dumps([list(recipe),GATE_LEFT_OUT,GATE_KEPT,GATE_LIVE_ONLY,PYTHON_TEST_WATCHDOG,PYTHON_TEST_LIMIT])
     return {"recipe":hashlib.sha256(how.encode()).hexdigest(),**{top:entry.hexdigest()for top,entry in parts.items()}}
 
 def skipped_tests(text):
@@ -3237,6 +3239,104 @@ def broker_gate_tests(root,changed):
     while more:={name for name,used in refs.items()if name not in reach and(used&reach or"*"in used and reach)}:
         reach|=more
     return sorted(name for name in refs if name in reach or name in readers)
+
+def front_tree(tree, code, holders, live, checkout):
+    """The source an install's own release is expected to publish, as {path: (mode, bytes)}, and the paths it changes: the
+    task's draft merged onto the live source (live files: the checkout's), its broker code as it will run (code, which
+    may carry other tasks' uncommitted installs), and those tasks' changed tests, which belong to that code (#725).
+    Third value: test files to leave out, because their task changed its draft's code again after its install, so its
+    newer tests need not fit the installed code."""
+    merged, changed = release.candidate((tree / "baseline.tar").read_bytes(), swap_safe_snapshot(tree, TASK_CONTEXT), live,
+                                        context_digest, allow_empty=True, checkout=checkout)
+    files = dict(release.entries(merged, context_digest)); changed = set(changed)
+    def put(name, value):
+        if name not in files or files[name][1] != value[1]:
+            files[name] = value; changed.add(name)
+    left_out = set()
+    for path in sorted(code.iterdir()):
+        if path.is_file() and not path.is_symlink() and path.suffix != ".md":
+            put("v3/build-service/" + path.name, (0o644, path.read_bytes()))
+    for holder in holders:
+        try:
+            drafted = [release.entries(blob, context_digest) for blob in ((holder / "baseline.tar").read_bytes(), swap_safe_snapshot(holder, CONTEXT))]
+        except FileNotFoundError:
+            continue  # its release is live and its draft gone: the live source has its tests
+        before, after = ({n: v for n, v in side.items() if n.startswith("v3/tests/")} for side in drafted)
+        if not _draft_code_in(drafted[0], drafted[1], code):
+            left_out |= {n for n, v in after.items() if before.get(n, (0, None))[1] != v[1] and n not in changed}
+            continue
+        for name, value in after.items():
+            if before.get(name, (0, None))[1] == value[1] or files.get(name, (0, None))[1] == value[1]:
+                continue
+            mine = files.get(name)
+            if mine is None and name in before:
+                continue  # this task deleted it
+            joined = value if mine is None or name in before and mine[1] == before[name][1] else release.merge_lines(before.get(name), value, mine)
+            if joined is not None:  # the same lines in both: this task's stay
+                put(name, joined)
+        for name in before:
+            if name not in after and files.get(name, (0, None))[1] == before[name][1]:
+                del files[name]; changed.add(name)
+    return files, sorted(changed), left_out
+
+
+def _draft_code_in(before, after, code):
+    """Whether the folder code holds every line a draft adds to broker code."""
+    for name, (_mode, body) in after.items():
+        old = before.get(name, (0, b""))[1]
+        if not name.startswith("v3/build-service/") or name.endswith(".md") or name.count("/") != 2 or old == body:
+            continue
+        there = code / name.rsplit("/", 1)[1]
+        if not there.is_file() or set(body.splitlines()) - set(old.splitlines()) - set(there.read_bytes().splitlines()):
+            return False
+    return True
+
+
+def front_gate(tree, code, ask, live, checkout, jobs, scratch, command):
+    """The install front check (lifecycle.front_run, as the service account): the release's own broker test gate, run before
+    the install on the source its release will publish (front_tree), so that release finds the gate done (_gate_proof) and
+    nothing waits for it after the install (#723). ask: {"task", "holders": tree hashes, "previous": {"inputs", "files"} of
+    an earlier pass}. jobs: the broker's job records, where a passed gate check of the task counts as well (#492).
+    command(argv, timeout): Runner.command's contract. Returns the result lifecycle.front_check keeps."""
+    root = scratch / "tree"
+    try:
+        files, changed, left_out = front_tree(tree, code, [tree.parent / name for name in ask.get("holders") or ()], live, checkout)
+    except release.SourceConflict as error:
+        return {"passed": False, "error": "this task and the live source changed the same lines (" + str(error).partition(": ")[2]
+                + "): apply again to rebase, then install again"}
+    for name, (_mode, body) in files.items():
+        if not release.inspection_path(name):  # never the private inspection copies
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(body)
+    broker = Broker.__new__(Broker)  # only its test gate: no state, no threads
+    broker.runner, broker.jobs, events = types.SimpleNamespace(command=command), jobs, []
+    broker._current_release_blob = lambda: live
+    broker.log_event = lambda kind, job=None, detail=None: events.append(detail)
+    left_out = {Path(name).stem for name in left_out}
+    targets = [name for name in broker_gate_tests(root, changed) if name not in left_out]
+    if not targets:
+        return {"passed": True, "files": [], "skipped": "no broker test reaches a changed module"}
+    image = CONFIG.get("scheduler", {}).get("ui_test_image")
+    inputs = gate_inputs(release.entries(release.snapshot(root, CONTEXT, context_digest), context_digest), Broker._python_test_argv(image, "TREE", ()))
+    previous = ask.get("previous") or {}
+    if previous.get("inputs") == inputs and set(targets) <= set(previous.get("files") or ()):
+        return {"passed": True, "reused": True}
+    job = {"task_id": ask.get("task"), "release_root": str(root)}
+    part, _reason = broker._gate_proof(job, targets)
+    proof = part["python_gate_proof"] if part else None
+    reply = {"inputs": inputs, "files": targets, **({"check": part["job_id"]} if part else {})}
+    try:
+        broker.python_test_check(job, root, targets, ask.get("seconds", 540), gate=True, proof=proof)
+        reply["passed"] = True
+    except TimeoutError as error:
+        reply.update(passed=False, error=str(error))
+    except RuntimeError as error:
+        failed = getattr(error, "failed_tests", None)
+        reply.update(passed=False, failed=failed or [], error=None if failed else str(error)[-900:], log=str(error)[-4000:])
+    result = job.get("python_test_result") or {}
+    return {**reply, "known": result.get("failing_on_published_too") or [], "ran": result.get("ran") or 0, "by_chance": events,
+            "gate_proof": job.get("python_gate_proof") or (proof if reply["passed"] else None)}
+
 
 # Collapse runs of control bytes or escaped bytes (a printed tar blob) so one test cannot fill the job log.
 def readable_log(text):
@@ -26070,6 +26170,27 @@ class Broker:
                 best = other
         return best, (None if best else reason)
 
+    @staticmethod
+    def _front_gate_record(job):
+        """The task's passed install front check as a check for _gate_proof, None, or why it cannot be read: root's receipt of the same gate, run on
+        the bytes this release was expected to have (front_gate)."""
+        key = job.get("ownership_id")
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
+            return None
+        try:
+            fd = os.open(Path(CONFIG["service_dir"]).parent.parent / "front-checks" / (key + ".json"), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                receipt = json.loads(stream.read(4 * 1024 * 1024)) if info.st_uid == 0 and not info.st_mode & 0o022 else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as error:
+            return "the install's front check record cannot be read (%s)" % type(error).__name__
+        # A failure excused by the published source leaves no gate_proof.
+        if not isinstance(receipt, dict) or not receipt.get("passed") or not isinstance(receipt.get("gate_proof"), dict):
+            return None
+        return {"job_id": "front-check", "finished_at": receipt.get("at"), "python_gate_proof": receipt["gate_proof"]}
+
     def _gate_proof(self, job, targets):
         """A passed gate check of this task whose tests could read nothing that differs from this release: the same bytes
         in every file of gate_tree, the same image and recipe (gate_inputs), and every gate file run. Returns (check job or
@@ -26082,8 +26203,11 @@ class Broker:
                   and (other.get("python_test_result") or {}).get("status") == "passed"
                   and not other["python_test_result"].get("new_failures") and not other["python_test_result"].get("failing_on_published_too")
                   and isinstance(other.get("python_gate_proof"), dict)]
+        front = self._front_gate_record(job)
+        if isinstance(front, dict):
+            checks.append(front)
         if not need or not checks:
-            return None, "no passed gate check of this task recorded what its tests could read"
+            return None, front if isinstance(front, str) else "no passed gate check of this task recorded what its tests could read"
         files = release.entries(release.snapshot(Path(job["release_root"]), CONTEXT, context_digest), context_digest)
         now, reason = gate_inputs(files, self._python_test_argv(image, "TREE", ())), None
         for other in sorted(checks, key=lambda other: other.get("finished_at") or 0, reverse=True):
@@ -26121,7 +26245,8 @@ class Broker:
                 reused = [t for t in targets if t not in GATE_WHOLE_TREE]
                 job["python_gate_choice"] = {"source": "check_part", "job_id": part["job_id"], "files": len(reused), "inputs": proof["inputs"],
                                              "ran_again": [t for t in targets if t in GATE_WHOLE_TREE] + [t for t in proof["whole"] if t.split(".")[0] in reused]}
-                job["python_gate"] = "Reused python_test check %s for %d gate files: nothing they can read changed. " % (part["job_id"], len(reused)) \
+                job["python_gate"] = "Reused %s for %d gate files: nothing they can read changed. " % (
+                    "the install's front check" if part["job_id"] == "front-check" else "python_test check " + part["job_id"], len(reused)) \
                     + (self.python_test_check(job, Path(job["release_root"]), targets, 540 + more_seconds(job), gate=True, proof=proof)
                        if job["python_gate_choice"]["ran_again"] else "")
             job["python_gate_choice"]["seconds"] = round(time.monotonic() - started, 1)

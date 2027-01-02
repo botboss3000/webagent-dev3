@@ -1264,10 +1264,10 @@ class SupervisorTests(unittest.TestCase):
         with mock.patch.object(lifecycle, "secure_dirs", lambda path: Path(path).mkdir(parents=True, exist_ok=True)):
             self.assertEqual(lifecycle.merge_holders(tree, old, [{"file": "host.py"}], merged), [])
             ran = []
-            runner = lambda v, t, code, names, timeout, scratch: (ran.append((Path(code), names)), ("Ran 1 test\nOK\n", True))[1]
+            runner = lambda v, t, code, *rest: (ran.append(Path(code)), {"passed": True, "files": ["test_host_joint"], "ran": 1})[1]
             result = lifecycle.front_check(value, merged, tree, lifecycle.install_safety({}), ["host.py"], runner=runner)
         self.assertTrue(result["passed"])
-        self.assertEqual(ran, [(merged, ["test_host_joint"])])
+        self.assertEqual(ran, [merged])
         self.assertEqual((merged / "host.py").read_bytes(), b"A\nb\nc\nd\nE\n")
         lifecycle.front_checked(value, tree, merged)
         # The helper side: those merged bytes go live; its own merge agrees.

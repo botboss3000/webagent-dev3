@@ -97,7 +97,8 @@ place" and "Settings for one build".
 Broker test gate: a `host_service_deploy` runs every broker test file that reaches a changed `build-service` module in
 its own phase, `broker_tests`. A changed or deleted `tests/test_*.py` file also starts the gate, with itself and the test
 files that import it, whatever the release's lane. A passed `python_test` check of the same task on byte-identical inputs that ran every
-gate file replaces that run (`buildctl check --check python_test --python-test gate` runs exactly that set); the
+gate file replaces that run (`buildctl check --check python_test --python-test gate` runs exactly that set). A broker install runs
+the same gate before it goes live, and its release then repeats only the tests that read the app's own files; the
 receipt's `python_gate_choice` says whether the gate ran, was reused or was not needed. When no broker test reaches the
 changed files, that check completes as `not_applicable` instead of failing. A release can be ordered with a broker install: the local
 `broker-cycle.py install` sends that order by default (12-31), any other `broker_install` needs

@@ -397,6 +397,158 @@ class ReleaseGateTests(unittest.TestCase):
         with patch.object(host, "PYTHON_TEST_WATCHDOG", host.PYTHON_TEST_WATCHDOG + "#"):
             self.assertEqual(len(self.release_gate(self.TREE, [PASSED, PASSED])[1]), 2)
 
+    def test_a_live_edit_of_the_build_lessons_never_reruns_the_gate(self):
+        """#723: sessions edit that file many times a day, and no broker test reads the live one."""
+        self.counted_check()
+        runs = self.release_gate(self.changed("v3/config/system/build-lessons.json"), [PASSED])[1]
+        self.assertEqual([names for _files, names in runs], [["test_builds_page_contract"]])
+        self.assertNotIn("v3/config/system/build-lessons.json", host.gate_tree(self.changed("v3/config/system/build-lessons.json")))
+
+    def front_receipt(self, **change):
+        """An install's front-check receipt whose gate ran on TREE, as root writes it; returns the release job of its task."""
+        check = {}
+        self.gate_run(self.broker, check, self.TREE, [PASSED, PASSED])
+        folder = Path(self.temp.name) / "install/front-checks"
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / ("a" * 64 + ".json")).write_text(json.dumps({"passed": True, "at": 5.0, "gate_proof": check["python_gate_proof"], **change}))
+        return {**self.gate_release(self.broker, str(self.root)), "ownership_id": "a" * 64}
+
+    def release_after_install(self, job, tree, outputs, owner=0, mode=0o644):
+        real = os.fstat
+        def fstat(fd):
+            info = list(real(fd)); info[0] = info[0] & ~0o777 | mode; info[4] = owner
+            return os.stat_result(info)
+        with patch.dict(host.CONFIG, {"service_dir": str(Path(self.temp.name) / "install/releases/r1")}), patch.object(host.os, "fstat", fstat):
+            return self.gate_run(self.broker, job, tree, outputs, call=lambda: self.broker._python_gate(job))
+
+    def test_an_installs_passed_front_check_counts_in_its_own_release(self):
+        """#723: about 30 of 40 broker releases ran the whole gate (7-9 min) again right after an install that had just run
+        the broker tests, while every other release waited for them."""
+        job = self.front_receipt()
+        runs = self.release_after_install(job, self.TREE, [PASSED])
+        self.assertEqual([names for _files, names in runs], [["test_builds_page_contract"]])
+        self.assertEqual((job["python_gate_choice"]["source"], job["python_gate_choice"]["job_id"]), ("check_part", "front-check"))
+        self.assertIn("Reused the install's front check for 2 gate files", job["python_gate"])
+
+    def test_an_unreadable_front_check_record_is_named(self):
+        job = self.front_receipt()
+        (Path(self.temp.name) / "install/front-checks" / ("a" * 64 + ".json")).chmod(0)
+        if os.geteuid():
+            self.assertEqual(len(self.release_after_install(job, self.TREE, [PASSED, PASSED])), 2)
+            self.assertIn("front check record cannot be read (PermissionError)", json.dumps(job["python_gate_choice"]))
+
+    def test_a_front_check_that_does_not_cover_this_release_never_counts(self):
+        for label, receipt, tree, kw in (("other code", {}, self.changed("v3/build-service/host.py"), {}), ("not passed", {"passed": False}, self.TREE, {}),
+                                         ("an excused failure", {"gate_proof": None}, self.TREE, {}), ("not root's file", {}, self.TREE, {"owner": 1000}),
+                                         ("writable by others", {}, self.TREE, {"mode": 0o666})):
+            with self.subTest(label):
+                job = self.front_receipt(**receipt)
+                self.assertEqual(len(self.release_after_install(job, tree, [PASSED, PASSED], **kw)), 2)
+                self.assertEqual(job["python_gate_choice"]["source"], "ran")
+        job = {**self.front_receipt(), "ownership_id": "b" * 64}  # another task's install
+        self.assertEqual(len(self.release_after_install(job, self.TREE, [PASSED, PASSED])), 2)
+
+    def draft(self, name, base, files):
+        """A task's draft folder: baseline.tar with base and the tree with files (None: deleted)."""
+        folder = Path(self.temp.name) / "trees" / name
+        host.release.extract(folder, fixtures.context(extra={**base, **{k: v for k, v in files.items() if v is not None}}), host.context_digest)
+        for path, text in files.items():
+            if text is None: (folder / path).unlink()
+        (folder / "baseline.tar").write_bytes(fixtures.context(extra=base))
+        return folder
+
+    LINES = "one\ntwo\nthree\nfour\nfive\n"
+
+    def front(self, mine, base=None, live=None, holders=(), code=None, outputs=(PASSED,), ask=None, jobs=None):
+        """front_gate for a draft changing mine, over live source; returns (result, runs as [(names, {path: text}), ...])."""
+        base = {"v3/build-service/host.py": self.LINES, "v3/build-service/README.md": "docs\n", "v3/tests/test_a.py": 'load("build-service/host.py")\n',
+                "v3/tests/test_z.py": "import json\n", **(base or {})}
+        scratch = Path(tempfile.mkdtemp(dir=self.temp.name))
+        tree, outputs, runs = self.draft(scratch.name, base, mine), list(outputs), []
+        folder = scratch / "code"; folder.mkdir()
+        for path in (tree / "v3/build-service").iterdir(): (folder / path.name).write_bytes(path.read_bytes())
+        for name, text in (code or {}).items(): (folder / name).write_text(text)
+        names = [self.draft(scratch.name + "-h%d" % i, base, files).name for i, files in enumerate(holders)]
+        def command(argv, timeout):
+            mount = Path(next(a for a in argv if a.startswith("type=bind"))[len("type=bind,src="):].split(",dst=")[0])
+            runs.append((argv[argv.index(str(host.PYTHON_TEST_LIMIT)) + 1:], {p.relative_to(mount).as_posix(): p.read_text() for p in mount.rglob("*") if p.is_file()}))
+            value = outputs.pop(0)
+            if isinstance(value, Exception): raise value
+            return value
+        with patch.object(host, "STATE", Path(self.temp.name)), patch.dict(host.CONFIG["scheduler"], {"ui_test_image": self.IMAGE}):
+            return host.front_gate(tree, folder, {"task": "gate-task", "holders": names, **(ask or {})}, fixtures.context(extra={**base, **(live or {})}),
+                                   None, jobs or {}, scratch, command), runs
+
+    def test_the_front_check_runs_the_releases_gate_on_what_it_will_publish(self):
+        mine = {"v3/build-service/host.py": self.LINES.replace("one", "ONE")}
+        # Committed meanwhile: another line of the same file, and the test that goes with it (#725).
+        live = {"v3/build-service/host.py": self.LINES.replace("five", "FIVE"), "v3/tests/test_a.py": 'load("build-service/host.py")  # new\n'}
+        both = self.LINES.replace("one", "ONE").replace("five", "FIVE")
+        result, runs = self.front(mine, live=live, code={"host.py": both, "README.md": "the draft's copy"})
+        self.assertEqual([names for names, _files in runs], [["test_a"]])
+        self.assertEqual(runs[0][1]["v3/build-service/host.py"], both)
+        self.assertEqual(runs[0][1]["v3/tests/test_a.py"], live["v3/tests/test_a.py"])
+        self.assertEqual(runs[0][1]["v3/build-service/README.md"], "docs\n")
+        self.assertEqual((result["passed"], result["files"], result["ran"]), (True, ["test_a"], 1))
+        # The record is the one a release of exactly this source looks for.
+        published = {name: (0o644, text.encode()) for name, text in runs[0][1].items()}
+        self.assertEqual(result["gate_proof"], {"inputs": host.gate_inputs(published, self.broker._python_test_argv(self.IMAGE, "TREE", ())), "files": ["test_a"], "whole": []})
+        self.assertEqual(result["inputs"], result["gate_proof"]["inputs"])
+
+    def test_the_tests_of_a_stacked_install_come_with_its_code(self):
+        """#725: the merged code of another open install ran against this task's older copy of that task's tests."""
+        use = 'load("build-service/host.py")\n'
+        base = {"v3/tests/test_old.py": use, "v3/tests/test_both.py": use + self.LINES, "v3/tests/test_mine.py": use, "v3/tests/test_dropped.py": use}
+        holder = {"v3/tests/test_a.py": use + "# holder\n", "v3/tests/test_new.py": use + "# added\n", "v3/tests/test_old.py": None,
+                  "v3/tests/test_both.py": use + self.LINES.replace("five", "FIVE"), "v3/tests/test_mine.py": use + "# holder\n", "v3/tests/test_dropped.py": use + "# holder\n"}
+        mine = {"v3/build-service/host.py": "mine\n", "v3/tests/test_both.py": use + self.LINES.replace("one", "ONE"), "v3/tests/test_mine.py": use + "# mine\n", "v3/tests/test_dropped.py": None}
+        result, [(names, files)] = self.front(mine, base=base, holders=[holder], code={"host.py": "mine and holder\n"})
+        self.assertEqual(names, ["test_a", "test_both", "test_mine", "test_new"])
+        self.assertEqual(files["v3/tests/test_a.py"], use + "# holder\n")
+        self.assertEqual(files["v3/tests/test_both.py"], use + self.LINES.replace("one", "ONE").replace("five", "FIVE"))
+        self.assertEqual(files["v3/tests/test_mine.py"], use + "# mine\n")
+        self.assertTrue(result["passed"])
+
+    def test_a_holders_tests_written_after_its_install_are_left_out(self):
+        """Its draft went on after the install: the new tests need not fit the installed code this install carries."""
+        use = 'load("build-service/host.py")\n'
+        holder = {"v3/build-service/host.py": self.LINES + "fixed after its install\n", "v3/tests/test_a.py": use + "# needs the fix\n"}
+        mine = {"v3/build-service/host.py": "mine\n"}
+        base = {"v3/tests/test_b.py": use}
+        result, [(names, files)] = self.front(mine, base=base, holders=[holder], code={"host.py": "mine and holder\n"})
+        self.assertEqual((names, result["files"], files["v3/tests/test_a.py"]), (["test_b"], ["test_b"], use))
+        [(names, _files)] = self.front(mine, base=base, holders=[holder], code={"host.py": "mine\nfixed after its install\n"})[1]
+        self.assertEqual(names, ["test_a", "test_b"])
+
+    def test_a_clash_with_live_source_refuses_and_says_how_to_go_on(self):
+        result, runs = self.front({"v3/tests/test_a.py": "mine\n"}, live={"v3/tests/test_a.py": "theirs\n"})
+        self.assertEqual(runs, [])
+        self.assertEqual((result["passed"], result["error"]), (False, "this task and the live source changed the same lines (tests/test_a.py): "
+                                                                     "apply again to rebase, then install again"))
+
+    def test_an_earlier_pass_or_a_passed_check_of_the_same_source_is_not_run_again(self):
+        mine = {"v3/build-service/host.py": "mine\n"}
+        first, _runs = self.front(mine)
+        again, runs = self.front(mine, ask={"previous": {"inputs": first["inputs"], "files": first["files"]}})
+        self.assertEqual((again, runs), ({"passed": True, "reused": True}, []))
+        self.assertEqual(len(self.front({"v3/build-service/host.py": "other\n"}, ask={"previous": {"inputs": first["inputs"], "files": first["files"]}})[1]), 1)
+        # #492: a passed gate check of this task, run on the same bytes.
+        check = {"job_id": "c1", "operation": "check", "check_task": "python_test", "task_id": "gate-task", "status": "completed", "finished_at": 1.0,
+                 "python_test_result": {"status": "passed"}, "python_gate_proof": first["gate_proof"]}
+        result, runs = self.front(mine, jobs={"c1": check})
+        self.assertEqual((result["passed"], result["check"], result["gate_proof"], runs), (True, "c1", first["gate_proof"], []))
+        self.assertEqual(len(self.front(mine, jobs={"c1": {**check, "task_id": "another"}})[1]), 1)
+
+    def test_a_failing_or_stopped_front_check_names_why(self):
+        mine = {"v3/build-service/host.py": "mine\n", "v3/tests/test_x.py": 'load("build-service/host.py")\n'}
+        result, _runs = self.front(mine, outputs=[failed("test_new"), failed("test_new"), PASSED])
+        self.assertEqual((result["passed"], result["failed"], result["gate_proof"]), (False, ["test_x.A.test_new"], None))
+        result, _runs = self.front(mine, outputs=[TimeoutError("the front check passed its upper limit (1200 s) and was stopped")])
+        self.assertEqual((result["passed"], result["error"]), (False, "the front check passed its upper limit (1200 s) and was stopped"))
+        result, _runs = self.front(mine, outputs=[RuntimeError("the test container ended with exit code 137")])
+        self.assertIn("exit code 137", result["error"])
+        self.assertEqual(self.front({"v3/docs/a.md": "text\n"})[0], {"passed": True, "files": [], "skipped": "no broker test reaches a changed module"})
+
     def test_only_a_completed_check_without_any_failure_and_with_its_record_counts(self):
         for change in ({"status": "failed"}, {"status": "cancelled"}, {"status": "running"}, {"status": "stale"}, {"task_id": "other-task"},
                        {"python_test_result": {"status": "failed"}}, {"python_test_result": None}, {"operation": "build_deploy"},

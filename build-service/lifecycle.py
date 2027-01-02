@@ -1,5 +1,5 @@
 """Operator installation and lifecycle; no agent-controlled paths or commands."""
-import argparse,errno,hashlib,importlib.util,json,os,pwd,shutil,subprocess,uuid,time,fcntl,re
+import argparse,errno,hashlib,importlib.util,json,os,pwd,shutil,subprocess,sys,tempfile,uuid,time,fcntl,re
 from pathlib import Path
 def module(name,path):
  spec=importlib.util.spec_from_file_location(name,path);m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m);return m
@@ -599,7 +599,6 @@ def is_staged(value,tree_dir):
 def merge_file(ours,base,theirs,folder):
  """`git merge-file -p ours base theirs` on three byte strings, written as files of those names in a fresh folder inside
  folder (git's working folder too). Returns the merged bytes, or None on a conflict or a git error."""
- import tempfile
  with tempfile.TemporaryDirectory(prefix=".merge-",dir=folder) as scratch:
   for name,body in (("ours",ours),("base",base),("theirs",theirs)):Path(scratch,name).write_bytes(body)
   out=subprocess.run(["/usr/bin/git","merge-file","-p","ours","base","theirs"],cwd=scratch,env=dict(GIT_ENV),capture_output=True,timeout=60)
@@ -980,30 +979,8 @@ def trial_folder(account,scratch,make):
  remove_tree(scratch)
  if make:scratch.mkdir(mode=0o700);os.chown(scratch,account.pw_uid,account.pw_gid)
 # The front check (install queue step 1, 12-23): the broker tests run on exactly the bytes an install would put live.
-# The line run_front_tests adds when the test container ended with another exit code than unittest's own.
-FRONT_EXIT="front check container exit code: "
 EXIT_NAMES={5:"no tests ran",137:"killed",125:"docker error",126:"command not runnable",127:"command not found",143:"stopped"}
-def front_unfinished(output,limit):
- """Why a front check did not finish: its container's exit code, else the time limit."""
- found=re.findall(re.escape(FRONT_EXIT)+r"(-?\d+)",output or "")
- if not found:return "the front check passed its upper limit (%d s) and was stopped"%limit
- code=int(found[-1])
- return ("the front check's test container ended with exit code %d%s before the tests finished; request the install again"
-         %(code," ("+EXIT_NAMES[code]+")" if code in EXIT_NAMES else ""))
-FRONT_FAILURE=re.compile(r"^(?:FAIL|ERROR): (\S+) \(([^)]+)\)",re.M)
-def front_test_names(tests,changed):
- """Only the broker test modules (tests/test_*.py) that name a changed broker module, e.g. "lifecycle.py" or "import lifecycle";
- a changed test file runs itself."""
- stems={n[:-3] for n in changed if n.endswith(".py")}
- names=[]
- for path in sorted(Path(tests).glob("test_*.py")):
-  text=path.read_text(errors="replace")
-  if path.stem in stems or any(re.search(r"\b"+re.escape(s)+r"\.py\b|\bimport\s+"+re.escape(s)+r"\b",text) for s in stems):names.append(path.stem)
- return names
-def front_failures(output):
- """Failed test ids (module.Class.test) from `unittest -v` output; a module that failed to import is named as such."""
- return sorted({(m[2] if not m[2].startswith("unittest.") else m[1]+" (import failed)") for m in FRONT_FAILURE.finditer(output)})
-# The most test output a front check keeps in root's memory: the tail, where unittest prints its failures and totals.
+# The output of one test run kept in memory: its end, which holds the failures and the counts.
 FRONT_OUTPUT_BYTES=4<<20
 def bounded_run(command,timeout,limit=FRONT_OUTPUT_BYTES):
  """subprocess.run(command, stdout and stderr together, text) that keeps only the last limit bytes of output, so a
@@ -1022,114 +999,102 @@ def bounded_run(command,timeout,limit=FRONT_OUTPUT_BYTES):
   raise subprocess.TimeoutExpired(command,timeout,stderr=bytes(tail))
  reader.join(5)
  return subprocess.CompletedProcess(command,process.returncode,bytes(tail).decode(errors="replace"),"")
-def run_front_tests(value,tree_dir,code,names,timeout,scratch):
- """Run the named broker test modules on the tree's tests with code as its build-service, in the pinned test image:
- no network, read-only, the app user (as the broker's python checks run). Returns (output, finished). A run past
- timeout is stopped (its container removed) and reported unfinished."""
- image=(value.get("scheduler") or {}).get("ui_test_image")
- if not isinstance(image,str) or not re.fullmatch(r"sha256:[a-f0-9]{64}",image):raise RuntimeError("front check: no pinned test image (scheduler.ui_test_image)")
- scratch=Path(scratch);remove_tree(scratch);scratch.mkdir(parents=True,mode=0o755);scratch.chmod(0o755)
- # The tree's whole v3 folder, as python_test_check builds it: tests read repo files (Dockerfile, deploy.sh,
- # build.rs, docs) beside tests/ (review 12-23 M2-1). Its own build-service is replaced by the install bytes; data/
- # (private inspection snapshots) is left out, as python_test_check leaves it out.
- source=Path(tree_dir)/"v3"
- skip=lambda depth,name:name=="__pycache__" or (depth==0 and name in ("build-service","target","data"))
- # Root copies through folder handles and never follows a link (12-23, Night S X6): the tree's files only as the service
- # account's, the install bytes as root's or its; a link or anything else refuses, naming its path. Files 0644, folders 0755.
- uid=value.get("service_uid",os.getuid());seen=[0,0]
- copied=time.time();copy_folder(source,scratch/"v3",{uid},skip,seen)
- copy_folder(code,scratch/"v3/build-service",{ROOT_UID,uid},seen=seen)
- # How long the scratch took to build, kept in the receipt (front_check) to watch it against the limit.
- value.setdefault("_front_copy_seconds",[]).append(round(time.time()-copied,1))
- name="webagent-front-check-"+Path(tree_dir).name[:16]
+def run_front_tests(value,tree,code,ask,timeout,config_path):
+ """The front check itself (host.front_gate), as the service account: root reads nothing of the task tree here, which that
+ account can swap at any moment (#480). Returns the child's result; raises RuntimeError when it gives none."""
+ account=pwd.getpwnam(value["service_account"]);name=front_container(tree)
  # Front checks never overlap (the host helper runs installs and their trials one at a time under its install.lock,
  # host_helper.py supervise), so any front-check container still here is a leftover
  # of a trial killed from outside (helper timeout or stop): remove it, whichever tree it was for (review 12-23).
  listed=subprocess.run(["docker","ps","-a","--filter","name=^/webagent-front-check-","--format","{{.Names}}"],capture_output=True,text=True)
- for old in sorted({n for n in (listed.stdout or "").split() if re.fullmatch(r"webagent-front-check-[0-9a-f]{1,16}",n)}|{name}):
-  subprocess.run(["docker","rm","-f",old],capture_output=True)
- command=["docker","run","--rm","--name",name,"--network","none","--init","--read-only","--cap-drop","ALL","--security-opt","no-new-privileges",
-          "--user",str(value["app_uid"])+":"+str(value["app_gid"]),"--memory","1g","--pids-limit","256","--cpus","2",
-          "--tmpfs","/tmp:rw,size=512m,mode=1777","--env","HOME=/tmp","--env","PYTHONDONTWRITEBYTECODE=1",
-          "--mount","type=bind,src="+str(scratch)+",dst=/candidate,readonly","--workdir","/candidate/v3/tests",
-          "--entrypoint","python3",image,"-B","-m","unittest","-v",*names]
+ front_clear({n for n in (listed.stdout or "").split() if re.fullmatch(r"webagent-front-check-[0-9a-f]{1,16}",n)}|{name})
+ # Its own host.py, beside this file: the running release's, or the staged copy's when that carries the install.
+ command=["/usr/bin/python3","-I","-B",str(Path(__file__).resolve()),"front-run","--config",str(config_path),"--install-tree",Path(tree).name,"--code",str(code)]
  try:
-  out=bounded_run(command,timeout)
+  # The child stops its tests at the limit; the rest is for building the source and answering.
+  out=subprocess.run(command,user=account.pw_uid,group=account.pw_gid,extra_groups=os.getgrouplist(account.pw_name,account.pw_gid),
+                     input=json.dumps({**ask,"seconds":timeout}),capture_output=True,text=True,timeout=timeout+300,cwd="/",
+                     env={"PATH":"/usr/local/bin:/usr/bin:/bin","WEBAGENT_BUILD_CONFIG":str(config_path),"HOME":account.pw_dir,"PYTHONDONTWRITEBYTECODE":"1"})
+ except subprocess.TimeoutExpired:raise RuntimeError("the front check gave no answer within %d s"%(timeout+300)) from None
+ finally:front_clear({name})
+ try:
+  reply=json.loads(out.stdout.strip().splitlines()[-1]) if out.returncode==0 else None
+  if isinstance(reply,dict) and isinstance(reply.get("passed"),bool):return reply
+ except (ValueError,IndexError):pass
+ lines=(out.stderr or out.stdout).strip().splitlines()
+ raise RuntimeError("the front check could not run: "+(lines[-1][:600] if lines else "exit %d"%out.returncode))
+def front_clear(names):
+ for name in sorted(names):subprocess.run(["docker","rm","-f",name],capture_output=True)
+def front_container(tree):return "webagent-front-check-"+Path(tree).name[:16]
+def front_run(args,ask):
+ """`lifecycle.py front-run` (run_front_tests starts it as the service account): builds the source this install's release
+ will publish and runs that release's test gate on it, every container within one time limit. Returns the result."""
+ if os.geteuid()==0:raise PermissionError("The front check runs as the service account")
+ if not args.install_tree or not re.fullmatch(r"[0-9a-f]{64}",args.install_tree):raise ValueError("Exact reviewed tree hash required")
+ value=cfg.load(args.config);state=Path(value["state_root"]);trees=state/"coordination/trees";name=front_container(args.install_tree)
+ host=module("front_check_host",Path(__file__).resolve().parent/"host.py");end=time.time()+float(ask["seconds"])
+ def command(argv,timeout):
+  """Runner.command for the gate's `docker run`: under this check's container name and what is left of its limit."""
+  left=min(timeout,end-time.time())
+  if left<1:raise TimeoutError("the front check passed its upper limit (%d s) and was stopped"%ask["seconds"])
+  try:out=bounded_run(host.no_core_dumps([*argv[:2],"--name",name,*argv[2:]]),left)
+  except subprocess.TimeoutExpired:
+   front_clear({name})
+   raise TimeoutError("the front check passed its upper limit (%d s) and was stopped"%ask["seconds"] if left<timeout else "one test run of the front check took over %d s and was stopped"%timeout) from None
+  if not out.returncode:return out.stdout
   # unittest exits 0 or 1; anything else (137 killed, 125 docker error) is not a finished run (review 12-23).
-  text=(out.stdout or "")+(out.stderr or "")
-  if out.returncode not in (0,1):text+="\n"+FRONT_EXIT+str(out.returncode)+"\n"
-  return text,out.returncode in (0,1)
- except subprocess.TimeoutExpired as error:
-  subprocess.run(["docker","rm","-f",name],capture_output=True)
-  return str(error.stderr or "")[-2000:] if not isinstance(error.stderr,bytes) else error.stderr.decode(errors="replace")[-2000:],False
- finally:remove_tree(scratch)
-def front_check(value,code,tree_dir,settings,merged=(),runner=None,staged=None,source=None):
- """The broker tests on exactly these install bytes (code: the tree's own broker files, or the stacked copy carrying
- merged holders' files), before anything holds or drains. Failures the installed release has too are known, not this
- change's. A passing result is kept by code digest (install_root/front-checks/<tree>.json) and reused for the same
- bytes. Returns the result; its "passed" says whether the install may go on. With a staged copy (12-23, Night S),
- tree_dir is the copy, source the task tree whose tests and other v3 files the check reads (they only feed tests run
- as the app account), and staged the copy's digest: the receipt records it, and only a pass with it is reused."""
- code,tree_dir=Path(code),Path(tree_dir);runner=runner or run_front_tests;source=Path(source or tree_dir)
- path=Path(value["install_root"])/"front-checks"/(tree_dir.name+".json")
- if staged and not (source/"v3/tests").is_dir():raise RuntimeError("front check: the task tree has no tests folder ("+str(source)+")")
- base=tree_base(tree_dir);changed=sorted(p.name for p in code.iterdir() if p.is_file() and base.get(p.name)!=p.read_bytes())
- tests=[n for n in changed if n.endswith(".py")]
- names=front_test_names(source/"v3/tests",tests) if tests else []
- # The receipt covers the code and the test files that judge it: a later test edit never reuses an old pass.
- suite=hashlib.sha256()
- for name in names:suite.update(name.encode()+b"\0"+(source/"v3/tests"/(name+".py")).read_bytes()+b"\0")
- digest=code_digest(code)+":"+suite.hexdigest()[:32]
+  code=out.returncode
+  error=RuntimeError("the test container ended with exit code %d%s before the tests finished; request the install again. %s"
+                     %(code,", "+EXIT_NAMES[code] if code in EXIT_NAMES else "",out.stdout[-600:]))
+  if code==1:error.log=out.stdout
+  raise error
+ jobs={}
+ for path in state.glob("*.json"):  # this task's recent gate checks, which count as in its release
+  try:
+   if not re.fullmatch(r"[0-9a-f-]{36}\.json",path.name) or time.time()-path.stat().st_mtime>86400:continue
+   job=json.loads(path.read_text())
+   if job.get("check_task")=="python_test" and job.get("task_id")==ask.get("task"):jobs[path.stem]=job
+  except (OSError,ValueError,AttributeError):continue
+ try:checkout=host.Runner().snapshot()
+ except Exception:checkout=None  # the broker is down: the live files of the last release then stand in
+ mounts=state/"python-test-mounts";mounts.mkdir(mode=0o700,parents=True,exist_ok=True)
+ if mounts.is_symlink():raise ValueError("Python test mount directory symlink")
+ for left in mounts.glob("front-*"):remove_tree(left)  # a front check killed from outside; they never overlap
+ with tempfile.TemporaryDirectory(dir=mounts,prefix="front-") as scratch:
+  return host.front_gate(trees/args.install_tree,Path(args.code),ask,current_release_blob(state),checkout,jobs,Path(scratch),command)
+def front_check(value,code,tree_dir,settings,merged=(),runner=None,staged=None,task=None,holders=(),config_path=None):
+ """The gate this install's own release will run, before anything holds or drains, on exactly these install bytes (code: the
+ tree's own broker files, or the stacked copy carrying merged holders' files; holders: those holders' trees, whose tests
+ belong to them). The result is kept (install_root/front-checks/<tree>.json), reused for the same bytes, and counts in the
+ release (host._front_gate_record). Returns it; its "passed" says whether the install may go on. With a staged copy
+ (12-23, Night S) tree_dir is the copy and staged its digest: the receipt records it, and only a pass with it is reused."""
+ code,tree_dir=Path(code),Path(tree_dir)
+ path=Path(value["install_root"])/"front-checks"/(tree_dir.name+".json");digest=code_digest(code)
  try:old=json.loads(path.read_text()) if path.is_file() else {}
  except (OSError,ValueError):old={}
- if old.get("passed") and old.get("code_sha256")==digest and (staged is None or old.get("staged_sha256")==staged):
+ same=old.get("passed") and str(old.get("code_sha256","")).split(":")[0]==digest and (staged is None or old.get("staged_sha256")==staged)
+ base=tree_base(tree_dir);changed=sorted(p.name for p in code.iterdir() if p.is_file() and base.get(p.name)!=p.read_bytes())
+ ask={"task":task,"holders":sorted(holders),"previous":{"inputs":old.get("gate_inputs"),"files":old.get("tests")} if same else None}
+ started=time.time()
+ try:reply=(runner or run_front_tests)(value,tree_dir,code,ask,settings["front_check_timeout_seconds"],config_path)
+ except RuntimeError as error:reply={"passed":False,"error":str(error)}
+ if same and reply.get("reused"):
   # Same bytes, but say how they are stacked now: install-check-warning reads "merged" to find the code (review 12-24).
   if old.get("merged")!=sorted(merged)[:40]:old["merged"]=sorted(merged)[:40];secure_dirs(path.parent);atomic(path,old)
   return {**old,"reused":True}
- result={"tree":tree_dir.name,"code_sha256":digest,"changed":changed[:40],"merged":sorted(merged)[:40],"tests":names,"at":time.time(),
-         **({"staged_sha256":staged} if staged else {})}
- if not names:
-  result.update(passed=True,skipped="no broker test reaches a changed module")
- else:
-  # Root builds and chmods the scratch, so it lives under the root-owned install_root, never in a folder another
-  # account could swap for a link mid-copy (review 12-23 F2-3).
-  scratch=Path(value["install_root"])/"front-check-scratch"/tree_dir.name;secure_dirs(scratch.parent);started=time.time()
-  limit=settings["front_check_timeout_seconds"]
-  output,finished=runner(value,source,code,names,limit,scratch)
-  failed=front_failures(output);known=[]
-  # Only a test module the task left as it was at its base can hold a known failure: a new or edited test fails on
-  # the installed release too (the feature is not there yet), and that must refuse, not pass (review 12-23).
-  same=tree_tests_unchanged(tree_dir,{f.split(".")[0] for f in failed},source)
-  left=limit-(time.time()-started)
-  if finished and failed and same and left>=1:
-   # The same tests on the installed broker's files, inside what is left of the one limit: a failure it has too is
-   # not this install's.
-   live,done=runner(value,source,Path(value["service_dir"]),sorted(same),int(left),scratch)
-   known=sorted(f for f in set(failed)&set(front_failures(live)) if f.split(".")[0] in same) if done else []
-  new=[f for f in failed if f not in known]
-  ran=re.findall(r"^Ran (\d+) tests?",output,re.M)
-  result.update(copy_seconds=value.pop("_front_copy_seconds",[]),seconds=round(time.time()-started,1),failed=new[:40],known=known[:40],ran=int(ran[-1]) if ran else 0,
-                passed=finished and bool(ran) and not new,
-                error=None if finished else front_unfinished(output,settings["front_check_timeout_seconds"]))
-  if finished and not ran and not new:result["error"]="the broker tests did not run: "+output[-600:]
- secure_dirs(path.parent);atomic(path,result)
+ listed=lambda key:[str(v) for v in reply.get(key) or []]
+ result={"tree":tree_dir.name,"code_sha256":digest+":"+hashlib.sha256(json.dumps(reply.get("inputs"),sort_keys=True).encode()).hexdigest()[:32],
+         "changed":changed[:40],"merged":sorted(merged)[:40],"tests":listed("files"),"at":time.time(),**({"staged_sha256":staged} if staged else {}),
+         "seconds":round(time.time()-started,1),"passed":reply["passed"] is True and not reply.get("reused"),"failed":listed("failed")[:40],"known":listed("known")[:40],
+         "ran":int(reply.get("ran") or 0),"error":reply.get("error"),"gate_inputs":reply.get("inputs"),"gate_proof":reply.get("gate_proof"),
+         **{key:reply[key] for key in ("skipped","check","log") if reply.get(key)}}
+ if reply.get("by_chance"):
+  result["by_chance"]=[str((row or {}).get("test")) for row in reply["by_chance"]]
+  for row in reply["by_chance"]:steward_spool(value["state_root"],"test_by_chance",row)
+ # The release reads it as the service account (host._front_gate_record); under the host helper's umask the folder is root's alone.
+ secure_dirs(path.parent);os.chmod(path.parent,0o755);atomic(path,result)
  return result
-def tree_tests_unchanged(tree_dir,modules,current=None):
- """The test modules among these that the task's tree holds exactly as at its base (baseline.tar). current: the task
- tree holding the test files when tree_dir is a staged copy, whose baseline.tar still has the base's v3/tests members."""
- import tarfile
- names={"v3/tests/"+m+".py":m for m in modules if re.fullmatch(r"\w+",m)}
- if not names:return set()
- with tarfile.open(Path(tree_dir)/"baseline.tar") as archive:
-  base={m.name:archive.extractfile(m).read() for m in archive.getmembers() if m.isfile() and m.name.startswith("v3/tests/")}
- # A shared helper under tests/ (not a test_ module) that the task changed or added can break an unchanged test
- # module: then no failure is known (review 12-23).
- now=Path(current or tree_dir)
- tests=now/"v3/tests";shared={"v3/tests/"+str(p.relative_to(tests)) for p in tests.rglob("*.py") if not p.name.startswith("test_") and "__pycache__" not in p.parts}
- shared|={n for n in base if n.endswith(".py") and not n.rsplit("/",1)[1].startswith("test_")}
- if any(not (now/n).is_file() or base.get(n)!=(now/n).read_bytes() for n in shared):return set()
- return {m for n,m in names.items() if n in base and (now/n).is_file() and (now/n).read_bytes()==base[n]}
-def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.time,staged=None,source=None):
+def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.time,staged=None,config_path=None):
  """The front of the install queue checks its install bytes while keeping its place (front_check_mark pauses the
  front timeout). If the bytes change during the check (another install committed or went live, so the stack differs)
  the check repeats on the new bytes, at most three times. A failure gives the turn to the next tree and leaves board
@@ -1138,7 +1103,8 @@ def front_turn(value,tree_dir,code,stale,states,settings,stack_again,now=time.ti
  merged=lambda s:sorted({h["file"] for h in s or ()})
  for _ in range(3):
   front_check_mark(state,tree,now(),True)
-  try:result=front_check(value,code,tree_dir,settings,merged(stale),staged=staged,source=source)
+  holders=set(stacked_trees(stale or (),read_lineage(value["install_root"])))-{tree}
+  try:result=front_check(value,code,tree_dir,settings,merged(stale),staged=staged,task=task,holders=holders,config_path=config_path)
   finally:front_check_mark(state,tree,now(),False)
   if not result["passed"]:break
   again,stale_again=stack_again()
@@ -1265,10 +1231,10 @@ def trial(args):
  if not args.install_tree or not re.fullmatch(r"[0-9a-f]{64}",args.install_tree):raise ValueError("Exact reviewed tree hash required")
  value=cfg.load(args.config);tree_dir=Path(value["state_root"])/"coordination/trees"/args.install_tree
  # --staged DIR (12-23, Night S): the root helper's copy of the approved bytes. The conflict check, stacking, the trial
- # and the config import read only that copy; the front check's tests and other v3 files still come from the task tree
- # (source), as they only feed tests run as the app account. A copy that is not root-only refuses here, before this
- # tree joins the queue or anything holds or drains.
- source=tree_dir;staged=getattr(args,"staged",None)
+ # and the config import read only that copy; the front check takes the draft's tests from the task tree, as the service
+ # account (run_front_tests). A copy that is not root-only refuses here, before this tree joins the queue or anything
+ # holds or drains.
+ staged=getattr(args,"staged",None)
  if staged:tree_dir,staged=staged_tree(value,args.install_tree,staged)
  installed=Path(value["service_dir"]);code=tree_dir/"v3/build-service"
  states=task_states(value["state_root"]);front_seconds=60*int(((value.get("scheduler")or{}).get("park_after_minutes"))or 15)
@@ -1314,7 +1280,7 @@ def trial(args):
  install_turn(value["state_root"],args.install_tree,states,time.time(),front_seconds,blocked=True,check_seconds=limit)
  # Any refusal or error from here on gives the front to the next install at once instead of holding it (M2-2).
  try:
-  code,front=front_turn(value,tree_dir,code,stale,states,settings,stacked,staged=staged,source=source)
+  code,front=front_turn(value,tree_dir,code,stale,states,settings,stacked,staged=staged,config_path=args.config)
   # Before draining: the config this install would write must suit both releases (installdry, 12-21).
   try:dry=config_dry_run(args.config,code)
   except RuntimeError as error:
@@ -1720,7 +1686,7 @@ def change_settings(config_path,changes):
   for old in sorted(history.glob("settings-*.json"),key=lambda path:path.stat().st_mtime_ns,reverse=True)[SETTINGS_HISTORY:]:old.unlink(missing_ok=True)
   return {"changed":done,"previous":str(kept)}
 def main():
- parser=argparse.ArgumentParser();parser.add_argument("action",choices=("settings","install","trial","trial-run","validate","status","start","stop","drain","resume","reconfigure","resource-policy","leave-queue","effects"))
+ parser=argparse.ArgumentParser();parser.add_argument("action",choices=("settings","install","trial","trial-run","front-run","validate","status","start","stop","drain","resume","reconfigure","resource-policy","leave-queue","effects"))
  parser.add_argument("--config",default=os.environ.get("WEBAGENT_BUILD_CONFIG"));parser.add_argument("--instance",default="development")
  parser.add_argument("--checkout-root");parser.add_argument("--service-account",default="webagent-build")
  parser.add_argument("--api-container");parser.add_argument("--loop-container")
@@ -1742,6 +1708,8 @@ def main():
   if os.geteuid()==0:raise PermissionError("The trial stages run as the service account")
   value=cfg.load(args.config)
   print(json.dumps(run_trial(args.code,value,install_safety(value.get("scheduler")),[s for s in args.stages.split(",") if s],args.scratch)));return
+ if args.action=="front-run":
+  print(json.dumps(front_run(args,json.loads(sys.stdin.read()))));return
  if args.action=="resource-policy":
   if not args.config or not args.candidate_config or not args.task_id:parser.error("Exact current/candidate protected configs and task ID required")
   print(json.dumps(resource_policy(args.config,args.candidate_config,args.task_id,args.dry_run)));return

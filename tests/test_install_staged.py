@@ -260,7 +260,7 @@ class StagedTrialTests(Fixture):
             return {"stale": [], "replaced": []}
 
         def front_turn(value, tree_dir, code, stale, states, settings, stack_again, **kwargs):
-            seen["front"] = (Path(tree_dir), Path(code), kwargs["staged"], Path(kwargs["source"]))
+            seen["front"] = (Path(tree_dir), Path(code), kwargs["staged"])
             return code, {"passed": True}
 
         def dry(config, code):
@@ -278,7 +278,7 @@ class StagedTrialTests(Fixture):
             result = lifecycle.trial(args)
         copy, digest = folder / TREE, lifecycle.staged_tree(self.value, TREE, folder)[1]
         self.assertEqual(seen["conflict"], copy)
-        self.assertEqual(seen["front"], (copy, copy / "v3/build-service", digest, task))
+        self.assertEqual(seen["front"], (copy, copy / "v3/build-service", digest))
         self.assertEqual(seen["dry"], copy / "v3/build-service")
         self.assertEqual(seen["trial"], (copy / "v3/build-service", copy))
         self.assertEqual(result["staged_sha256"], digest)
@@ -632,31 +632,23 @@ class StagedReceiptTests(Fixture):
         # Without a staged copy it is ensure_trial alone, as before.
         self.assertEqual(lifecycle.staged_trial(self.value, tree_dir, None, lambda: {"passed": True}), {"passed": True})
 
-    def test_a_staged_front_check_tests_the_copy_with_the_task_trees_tests_and_reuses_only_its_own_pass(self):
-        uses = b'lifecycle = load("build-service/lifecycle.py")\n'
-        folder = self.staged({"lifecycle.py": b"x = 2\n"}, base={"lifecycle.py": b"x = 1\n"}, tests={"test_life.py": uses})
-        task = self.task_tree({"lifecycle.py": b"x = 9\n"}, tests={"test_life.py": uses, "test_other.py": b"import json\n"})
-        copy = folder / TREE
+    def test_a_staged_front_check_tests_the_copy_and_reuses_only_its_own_pass(self):
+        folder = self.staged({"lifecycle.py": b"x = 2\n"}, base={"lifecycle.py": b"x = 1\n"})
+        self.task_tree({"lifecycle.py": b"x = 9\n"})
+        copy, asked = folder / TREE, []
         digest = lifecycle.staged_tree(self.value, TREE, folder)[1]
-        settings, ran = lifecycle.install_safety({}), []
 
-        def runner(value, tree, code, names, timeout, scratch):
-            ran.append((Path(tree), Path(code), names))
-            return "Ran 1 test\nOK\n", True
-        check = lambda staged, source=task: lifecycle.front_check(self.value, copy / "v3/build-service", copy, settings, runner=runner,
-                                                                  staged=staged, source=source)
+        def runner(value, tree, code, ask, timeout, config_path):
+            asked.append((Path(tree), Path(code), ask["previous"]))
+            return {"passed": True, **({"reused": True} if ask["previous"] else {"files": ["test_life"], "inputs": {"tests": "t1"}, "ran": 1})}
+        check = lambda staged: lifecycle.front_check(self.value, copy / "v3/build-service", copy, lifecycle.install_safety({}), runner=runner, staged=staged)
         result = check(digest)
         self.assertTrue(result["passed"])
         self.assertEqual(result["staged_sha256"], digest)
-        self.assertEqual(ran, [(task, copy / "v3/build-service", ["test_life"])])
         self.assertTrue(check(digest)["reused"])
         self.assertNotIn("reused", check("another copy"))
-        self.assertEqual(len(ran), 2)
-        with self.assertRaisesRegex(RuntimeError, "the task tree has no tests folder"):
-            check(digest, self.root / "gone")
-        # Known failures: base members from the copy's baseline.tar, current files from the task tree; a member missing
-        # from the staged tar counts as missing, so test_other can hold no known failure.
-        self.assertEqual(lifecycle.tree_tests_unchanged(copy, {"test_life", "test_other"}, task), {"test_life"})
+        known = {"inputs": {"tests": "t1"}, "files": ["test_life"]}
+        self.assertEqual(asked, [(copy, copy / "v3/build-service", previous) for previous in (None, known, None)])
 
     def test_a_staged_stacked_install_needs_a_front_check_pass_made_from_that_copy(self):
         folder = self.staged({"host.py": b"h\n"})
@@ -677,7 +669,7 @@ class StagedReceiptTests(Fixture):
 
 
 class FrontCopyTests(Fixture):
-    """X6: the front check's scratch is copied through folder handles; a link is refused, never followed."""
+    """X6: root copies a task's folder through folder handles; a link is refused, never followed."""
 
     def tree(self):
         top = self.task_tree({"lifecycle.py": b"x\n"}, tests={"test_x.py": b"t\n"})
@@ -686,31 +678,17 @@ class FrontCopyTests(Fixture):
         (top / "v3/docs/a.md").write_text("doc\n")
         return top
 
-    def code(self):
-        code = self.root / "code"
-        code.mkdir(exist_ok=True)
-        (code / "host.py").write_text("host\n")
-        return code
-
-    def copy_run(self, tree, code, **value):
-        commands, seen = [], {}
-
-        def run(command, **kwargs):
-            commands.append(command)
-            if command[:2] == ["docker", "run"]:
-                scratch = self.root / "scratch"
-                seen.update({str(p.relative_to(scratch)): stat.S_IMODE(p.stat().st_mode) for p in [scratch, *scratch.rglob("*")]})
-            return subprocess.CompletedProcess(command, 0, "Ran 1 test\nOK\n", "")
-        value = {**self.value, "scheduler": {"ui_test_image": "sha256:" + "0" * 64}, "app_uid": 1100, "app_gid": 1100, **value}
-        # The test container runs through bounded_run (7ccf1accc); docker's other calls still go through subprocess.run.
-        with patch.object(lifecycle.subprocess, "run", run), patch.object(lifecycle, "bounded_run", lambda command, timeout: run(command)):
-            lifecycle.run_front_tests(value, tree, code, ["test_x"], 60, self.root / "scratch")
-        return seen
+    def copy_run(self, tree, service_uid=None):
+        scratch = self.root / "scratch"
+        lifecycle.remove_tree(scratch)
+        scratch.mkdir()
+        lifecycle.copy_folder(tree / "v3", scratch / "v3", {os.getuid() if service_uid is None else service_uid})
+        return {str(p.relative_to(scratch)): stat.S_IMODE(p.stat().st_mode) for p in scratch.rglob("*")}
 
     def refuses(self, tree, needle, **value):
         secret = self.root / "secret"
         with self.assertRaisesRegex(PermissionError, "Copy refused: " + needle):
-            self.copy_run(tree, self.code(), **value)
+            self.copy_run(tree, **value)
         if secret.exists():
             copies = [p for p in (self.root / "scratch").rglob("*") if p.is_file() and not p.is_symlink()]
             self.assertFalse([p for p in copies if p.read_bytes() == secret.read_bytes()])
@@ -725,7 +703,6 @@ class FrontCopyTests(Fixture):
         for name, how, needle in cases:
             with self.subTest(name):
                 lifecycle.remove_tree(self.state / "coordination/trees")
-                lifecycle.remove_tree(self.root / "code")
                 (self.root / "second").unlink(missing_ok=True)
                 tree = self.tree()
                 how(tree)
@@ -754,30 +731,18 @@ class FrontCopyTests(Fixture):
             with self.subTest(limits=limits), patch.object(lifecycle, "COPY_LIMITS", limits):
                 self.refuses(tree, needle)
 
-    def test_the_skip_rule_destination_and_modes_are_as_before(self):
+    def test_bytecode_is_left_out_and_modes_are_fixed(self):
         tree = self.tree()
-        (tree / "v3/target/debug").mkdir(parents=True)
-        (tree / "v3/target/debug/big").write_text("artifact")
-        (tree / "v3/data").mkdir()
-        (tree / "v3/data/admin.db").write_text("private snapshot")
-        (tree / "v3/web/target").mkdir(parents=True)
-        (tree / "v3/web/target/kept.js").write_text("only the top-level target is skipped")
         (tree / "v3/tests/__pycache__").mkdir()
         (tree / "v3/tests/__pycache__/x.pyc").write_bytes(b"pyc")
-        code = self.code()
-        (code / "__pycache__").mkdir()
-        (code / "__pycache__/host.pyc").write_bytes(b"pyc")
         umask = os.umask(0o077)
         try:
-            modes = self.copy_run(tree, code)
+            modes = self.copy_run(tree)
         finally:
             os.umask(umask)
-        self.assertEqual({k: modes[k] for k in (".", "v3", "v3/docs", "v3/docs/a.md", "v3/web/target/kept.js", "v3/build-service/host.py")},
-                         {".": 0o755, "v3": 0o755, "v3/docs": 0o755, "v3/docs/a.md": 0o644, "v3/web/target/kept.js": 0o644,
-                          "v3/build-service/host.py": 0o644})
-        for gone in ("v3/target", "v3/data", "v3/tests/__pycache__", "v3/build-service/__pycache__", "v3/build-service/lifecycle.py"):
-            self.assertNotIn(gone, modes)
-        self.assertFalse((self.root / "scratch").exists())  # removed after the run, as before
+        self.assertEqual({k: modes[k] for k in ("v3", "v3/docs", "v3/docs/a.md", "v3/build-service/lifecycle.py")},
+                         {"v3": 0o755, "v3/docs": 0o755, "v3/docs/a.md": 0o644, "v3/build-service/lifecycle.py": 0o644})
+        self.assertNotIn("v3/tests/__pycache__", modes)
 
 
 class RootFake:

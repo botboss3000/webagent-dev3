@@ -171,9 +171,10 @@ the live checkout or containers by hand. All commands below run **on the server*
    release skips its gate only when a passed check of the same task ran every gate file on byte-identical
    inputs. Otherwise a passed check still counts for the tests that could read nothing that changed since. Gate runs
    use a tree without the app's own files (`GATE_LEFT_OUT`: `src`, `crates`, `web`, `docs`, `abilities`, most of
-   `config`, ...; `GATE_KEPT` stays), so no test there can depend on them. The check records digests of every file in that
+   `config`, ...; `GATE_KEPT` stays, except `GATE_LIVE_ONLY`, the live build lessons), so no test there can depend on them. The check records digests of every file in that
    tree, of the image and of the container recipe (`python_gate_proof`); only when all of them equal the release's own,
-   and every gate file ran, is that part reused (`_gate_proof`). Test files that compare the broker with the app's files
+   and every gate file ran, is that part reused (`_gate_proof`). The install's front check leaves the same record and counts
+   the same way ("Front check"). Test files that compare the broker with the app's files
    (`GATE_WHOLE_TREE`), and tests that skip themselves without those files, run on the whole tree, again in every
    release; one that fails only without them fails the gate until its file is listed. A check that failed, was cancelled
    or has no record never counts this way, nor one with a failure excused by the published source (on identical
@@ -2765,16 +2766,25 @@ a rebase clears that. At the front, a same-lines conflict gives the turn to the 
 
 **Front check (12-23).** When the trial finds the install at the front of the line (or the line
 empty), the tree joins the line at the front, so nothing else installs during its turn, and
-`front_turn` runs the broker tests on exactly the install bytes: the tree's broker files, or the
-stacked copy that merged other open tasks' uncommitted installs (a clean three-way merge only; the
-merged files are named in the result and in a failure's board note). The test modules are those
-under `tests/` that name a changed broker module (`front_test_names`); they run in the pinned test
-image (`scheduler.ui_test_image`), no network, read-only, as the app user, from the tree's own
-`tests/`. A failure the installed release has too is known, not the install's, unless the task changed
-that test file or the shared test helpers (`tree_tests_unchanged`). A passing result is kept in
-`install_root/front-checks/<tree>.json` and reused for the same code, test files and staged copy. While
+`front_turn` runs the task's own release gate ("Broker test gate" above) before the install, on the source that
+release will publish with the install bytes as its broker (`host.front_tree`): the draft merged onto the live
+source and the checkout's live files, so tests other releases committed meanwhile fit the code; the tree's broker
+files, or the stacked copy that merged other open tasks' uncommitted installs (a clean three-way merge only; the
+merged files are named in the result and in a failure's board note); and, with a stacked copy, those tasks' changed
+tests, merged the same way (#725; where both changed the same lines this task's stay). A task that changed its draft's
+broker code again after its install keeps its changed test files out of the check, because they need not fit the
+installed code; the release then runs them. A draft that clashes with the
+live source is refused with the advice to apply again. Root starts the check as the service account
+(`lifecycle.py front-run`, `host.front_gate`, limits and containers in `front_run`) and reads nothing of the task tree
+for it (#480); root alone writes its answer to `install_root/front-checks/<tree>.json`, with the gate's choice of
+files, failures the published source has too (`known`), chance failures (`by_chance`, also an event for the Steward)
+and `gate_proof`. The release after the install then counts that record as it counts a passed gate check
+(`_front_gate_record`; only root's file, and only when every file the tests can read is the same) and runs just the
+whole-tree part, 20 to 40 s: until 2027-01-02 it ran the whole gate again, 7 to 9 min in which every other release
+waited (#723). A passed gate check of the task on the same source is reused the other way round (#492), and an
+earlier pass for the same code, source and staged copy is not run again. While
 the check runs, the entry's `checking_since` pauses the 15-minute front timeout (`front_check_mark`
-moves `front_since` on by the check's length); the check has its own upper limit,
+moves `front_since` on by the check's length); the check has its own upper limit for all its test runs together,
 `install_safety.front_check_timeout_seconds` (1200 s), after which it is stopped and fails, and a
 `checking_since` older than that no longer protects the front (a broker restart mid-check). If the
 install bytes change during the check (a holder committed or was reverted, so the stack differs) the
@@ -2934,8 +2944,8 @@ a fresh name in its folder and renamed (`write_in`, never a fixed `.tmp` or a ch
 (0700) and the runtime folder (0751) get their owner and mode through a handle (`set_folder_owner`); the install
 trial's scratch folder is made and removed by a child process running as the service account (`trial_folder`);
 `setfacl` runs with `-P` after each folder on its way is checked; the stale-tree guard's `git log` runs as
-`/usr/bin/git` with `GIT_ENV` from `/`, as the checkout's owner when root starts it; and the front check copies
-the task tree into its scratch folder through handles (`copy_folder`): a link, fifo, socket, device, a file with
+`/usr/bin/git` with `GIT_ENV` from `/`, as the checkout's owner when root starts it; the front check runs as the
+service account (`run_front_tests`); and a stacked copy is made through handles (`copy_folder`): a link, fifo, socket, device, a file with
 a second link or of another owner refuses, naming its path (16 MiB a file, 4 GiB and 200,000 entries in all).
 `lifecycle.py effects --config C` lists every path an install writes outside its release folder and whether a
 restore puts it back (`install_effects`); `lifecycle.py leave-queue --config C --install-tree H` takes a refused
@@ -2951,8 +2961,9 @@ copy. The installer is the running release's when its `install()` takes `staged`
 bytes only root can write), else the install refuses; `install.py` accepts only
 `<install_root>/staged/<id>/<tree>/v3/build-service` or `<install_root>/merged/<tree>`, every folder on the way
 root's. Trial and front-check receipts record the copy's digest (`staged_sha256`) and a pass is reused only for
-that copy. The front check's test files and other v3 files still come from the task tree: they only feed tests
-run as the app account. `lifecycle.py` carries the line `STAGED_INSTALL = 1` so the host helper knows it can. The
+that copy. The front check takes the draft's tests and other files from the task tree, as the service account.
+Its answer is that account's word, like the trial stages': which bytes may go live still rests on the approved files
+alone (`check_installed`). `lifecycle.py` carries the line `STAGED_INSTALL = 1` so the host helper knows it can. The
 host helper makes that copy for every approved `broker_install`.
 
 **Rescue by hand when the broker is down (Night S, 12-23).** There is no rescue command. First stop the helper
