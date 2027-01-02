@@ -1778,6 +1778,49 @@
       "approved_by": "Compaction fallback",
       "approved_at": "2027-01-02",
       "review_after": "2027-02-01"
+    },
+    {
+      "id": "broker-test-reads-app-file",
+      "hint": "Most broker tests run without the app's own files (src, crates, web, docs, plugins, abilities, most of config): one that opens one passes locally and refuses the install. Write what it needs in the test, or list the file in GATE_WHOLE_TREE.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_engine_*.py",
+        "tests/test_executor_*.py",
+        "tests/test_broker_*.py"
+      ],
+      "tests": [],
+      "errors": [
+        "No such file or directory: '/candidate/v3/"
+      ],
+      "evidence": [
+        "request:ec9ac01c (broker install refused, task broker-small-fixes)"
+      ],
+      "state": "active",
+      "approved_by": "Broker issue fixes",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "extension-layer-moved",
+      "hint": "Drawing something in the extension's layer? Pages add elements to <html>; moving the layer behind them closes an open popover. Test on a page that keeps adding elements, in packed Firefox too: it has no isVisible.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/browser-extension/overlay.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:7eb982df-7200-4991-a515-e581b8d9048d"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }
