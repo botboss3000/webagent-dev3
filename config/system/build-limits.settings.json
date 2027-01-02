@@ -83,7 +83,7 @@
       "unit": "runs",
       "min": 1,
       "max": 10,
-      "notes": "One build can set its own number for itself. Changes to access, payment and deletion ask the user instead of going on. Used at once."
+      "notes": "One build can set its own number for itself. Changes to access, payment and deletion, and builds the audit sent back before, ask the user instead of going on. Used at once."
     },
     {
       "id": "system.build_limits.audit_pause_failures",
