@@ -283,9 +283,15 @@ export async function renderAbilities(host, send, options) {
   const status = node('p', 'v3-ability-status');
   status.setAttribute('role', 'status');
   status.textContent = options.administratorNotice || '';
+  // The skills' own text, read when somebody first searches; the results are then drawn once more.
+  const skillTexts = [];
+  const loadSkillTexts = () => {
+    const waiting = skillTexts.splice(0);
+    if (waiting.length) void Promise.all(waiting.map(load => load())).then(() => search.apply());
+  };
   const search = createPageSearch({ label: 'Search abilities',
     placeholder: 'Search abilities, skills, tools and prompts', value: searchText, root: page,
-    onQuery: value => { searchText = value.trim(); } });
+    onQuery: value => { searchText = value.trim(); if (searchText) loadSkillTexts(); } });
   // Every change here waits in the draft: its control turns orange, as on Models, until Save, Reset, an
   // undo or a change back. A tint is sized to its control, so it is drawn again whenever the page moves.
   const paintDraft = () => {
@@ -655,14 +661,14 @@ export async function renderAbilities(host, send, options) {
       return row;
     };
     const indexAbility = (ability) => {
-      for (const skill of (ability.skills || [])) {
+      for (const skill of (ability.general_skills || [])) {
         const row = addSearchRow(ability, {title: skill.title || skill.skill_id, desc: skill.when_to_use || '', kind: 'skill', text: skill.skill_id || ''});
         const skillId = skill.skill_id || 'core';
-        request(scope + '/abilities/' + encodeURIComponent(ability.id) + '/skills/' + encodeURIComponent(skillId) + '/content')
+        skillTexts.push(() => request(scope + '/abilities/' + encodeURIComponent(ability.id) + '/skills/' + encodeURIComponent(skillId) + '/content')
           .then(result => {
             const content = result?.content || '';
             if (content) row.dataset.search = [row.dataset.search, content].filter(Boolean).join(' ');
-          }).catch(() => {});
+          }).catch(() => {}));
       }
       for (const tool of (ability.tools || [])) {
         addSearchRow(ability, {title: tool.name, desc: tool.description || '', kind: 'tool', toolName: tool.name});

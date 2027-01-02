@@ -4,6 +4,7 @@
 // GET /sessions/{id}/tracker (administrators only), loaded when the chat opens and after
 // each agent reply.
 import {createExpandList} from '../../components/expand-list/expand-list.js';
+import {administratorRead} from '../core/administrator.js';
 
 const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
 const STATUS = {open: 'pending', in_progress: 'in-progress', unverified: 'need-help', resolved: 'completed', wontfix: 'completed', duplicate: 'completed'};
@@ -23,8 +24,8 @@ export function entryRow(entry) {
   };
 }
 
-/** The section's provider for details.js: `session()` names the open chat, `request` calls the API. */
-export function createIssuesChip({session = () => '', request, host, onChange = () => {}} = {}) {
+/** The section's provider for details.js: `session()` names the open chat, `request` calls the API, `allowed()` says whether this person may read the tracker. */
+export function createIssuesChip({session = () => '', request, host, onChange = () => {}, allowed = administratorRead} = {}) {
   let entries = [], loading = 0, shown = false;
   const list = createExpandList({label: 'Issues'});
   function draw() {
@@ -43,11 +44,12 @@ export function createIssuesChip({session = () => '', request, host, onChange = 
     const id = session(), ticket = ++loading;
     if (!id) return;
     try {
+      if (!await allowed() || ticket !== loading) return;
       const fresh = await request('/sessions/' + encodeURIComponent(id) + '/tracker');
       if (ticket !== loading || id !== session()) return;
       entries = fresh.entries || [];
       draw(); onChange();
-    } catch { /* Kept as it was (non-administrators are refused); the next reply retries. */ }
+    } catch { /* Kept as it was; the next reply retries. */ }
   }
   return {
     refresh,

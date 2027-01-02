@@ -106,6 +106,15 @@ test('shared notices float without a visible composer, replace by key and close 
  fail=false;await undo.onclick();assert.equal(undone,1);assert.equal(stack.children.length,0);
  context.showNotification({title:'Other',timeout:0});dismiss.onclick();stack.children[0].querySelector('.chat-action-actions').children[0].onclick();assert.equal(stack.children.length,0);
 });
+test('a shared notice looks for the panel of a real message box, not an example on the page',()=>{
+ const asked=[],real=new E();real.closest=()=>({getClientRects:()=>[1]});
+ const example=new E();example.id='chat-action-panel';
+ const document={body:new E('body'),createElement:t=>new E(t),getElementById:()=>example,querySelectorAll:()=>[],
+  querySelector:s=>{asked.push(s);return s.startsWith('#composer #chat-action-panel')?real:null;}};
+ const context=vm.createContext({document,setTimeout,clearTimeout});vm.runInContext(panelSource(),context);
+ context.showNotification({title:'Saved',timeout:0});
+ assert.equal(real.children.length,1);assert.equal(example.children.length,0);assert.match(asked[0],/data-chat-preview/);
+});
 test('refreshes keep unchanged cards, carry typed input across changes, defer during selection and remove finished runs',async()=>{
  const host=new E(),{api,root}=await moduleAt('chat-action-panel.js',host);
  const ui=api.mountChatActionPanel({root,guard:fn=>fn,request:async()=>({routes:[]}),note:()=>{}});

@@ -95,6 +95,7 @@ const request = async (url, method = 'GET', body) => {
     if (path.endsWith('/repository-connections')) return {load_failed:true};
     if (path.endsWith('/source-control/sites')) return {load_failed:true};
     if (path.endsWith('/tool-use')) return {tools:[]};
+    if (path.endsWith('/abilities/web_access/skills/core/content')) return {content:'Pack an umbrella when rain is likely.'};
     if (path.endsWith('/tools/get_weather/skill-content')) return {content:'Use the weather tool for forecasts.',
       definition:{type:'function',name:'get_weather',description:'Weather',
         parameters:{type:'object',properties:{city:{type:'string',description:'City name'}},required:['city']}}};
@@ -593,6 +594,35 @@ test('the prompts start with the profile, which links to its fields', async () =
       const box = await link.boundingBox();
       assert.ok(box.x >= 0 && box.x + box.width <= viewport.width, JSON.stringify(box));
       if (process.env.SHOT_DIR) await page.screenshot({path: process.env.SHOT_DIR + '/profile-' + viewport.width + '.png'});
+      await page.close();
+    }
+  } finally {
+    await browser?.close();
+    await new Promise(resolve => server.close(resolve));
+  }
+});
+
+test('the search finds a skill by its text, read only once somebody searches', async () => {
+  const server = await serve();
+  let browser;
+  try {
+    const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
+    browser = await chromium.launch({executablePath: process.env.CHROMIUM_PATH || '/snap/bin/chromium', headless: true, args: ['--no-sandbox']});
+    for (const width of [390, 1200]) {
+      const page = await browser.newPage({viewport: {width, height: 900}});
+      page.setDefaultTimeout(8000);
+      await page.goto('http://127.0.0.1:' + server.address().port + '/');
+      await waitForChart(page, '1,000 tokens');
+      const reads = () => page.evaluate(() => window.fixture.requests.filter(item => /\/skills\/[^/]+\/content$/.test(item.url)).length);
+      assert.equal(await reads(), 0, 'no skill text before a search');
+      const field = page.locator('.page-search input');
+      await field.fill('umbrella');
+      const found = page.locator('.page-search-matches .ability-skill-row');
+      await found.waitFor();
+      assert.equal(await found.count(), 1);
+      const after = await reads();
+      await field.fill('umbrell');
+      assert.equal(await reads(), after, 'each text is read once');
       await page.close();
     }
   } finally {

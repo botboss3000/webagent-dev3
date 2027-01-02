@@ -3333,7 +3333,7 @@ export function mountModelTable(host, opts = {}) {
     const name = rowDisplayName(p);
     if (!await confirmDeleteModel(name)) return;
     try {
-      await adapter.deleteMyModel(p.entry_id);
+      await adapter.deleteMyModel('byo:' + p.entry_id);
       await reload();
       setModelStatus(`Deleted ${name} from My Models.`, true);
     } catch (error) {

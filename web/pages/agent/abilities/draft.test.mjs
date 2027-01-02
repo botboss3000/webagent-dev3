@@ -289,3 +289,11 @@ test('a new prompt slot waits for Save, and one taken meanwhile is held back', a
   draft.changes()[0].undo();
   assert.equal(draft.changes().length, 0);
 });
+
+test('a waiting duplicate-results choice shows in the field its control reads', async () => {
+  const {request} = server();
+  const draft = createAbilityDraft(request);
+  await draft.request('/agents/a/abilities');
+  await draft.request('/agents/a/abilities/web/tools/fetch/result-deduplication', 'PUT', {expected_revision: 5, included: false});
+  assert.equal((await draft.request('/agents/a/abilities')).abilities[0].tools[0].result_deduplication, false);
+});

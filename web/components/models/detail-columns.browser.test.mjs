@@ -135,7 +135,7 @@ try{
   assert.equal(await page.evaluate(()=>window.calls.deleted.length),0,where+': Cancel deletes nothing');
   await cell('own','delete').getByRole('button').click();await ask.getByRole('button',{name:'Delete'}).click();
   await page.waitForFunction(()=>window.calls.deleted.length===1);
-  assert.deepEqual(await page.evaluate(()=>window.calls.deleted),['own'],where+': deleted from My Models');
+  assert.deepEqual(await page.evaluate(()=>window.calls.deleted),['byo:own'],where+': deleted from My Models');
   assert.equal(await cell('shared','delete').getByRole('button').count(),0,where+': no Delete for a model that is not the caller\'s');
   // Leave takes a second press.
   const saves=await page.evaluate(()=>window.calls.saves.length),leave=cell('shared','leave').getByRole('button');

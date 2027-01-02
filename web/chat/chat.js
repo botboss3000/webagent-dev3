@@ -17,6 +17,7 @@ import { paintFrame } from '../components/appearance/appearance.js';
 import { AGENT_FILES, SHARED_FILES, agentStylesOf, isLightTheme, loadChatConfig, refreshChatConfig } from '../components/chat-config/chat-config.js';
 import { lookAction } from './core/look-update.js';
 import { fontStack } from '../components/appearance/fonts.js';
+import { brand } from '../shared-assets/brand/brand.js';
 
 const TONES = { page:'--bg-0', elev:'--bg-elev', tint:'--bg-tint', tint_2:'--bg-tint-2', tint_strong:'--bg-tint-strong', accent:'--accent', accent_soft:'--accent-soft', danger:'--danger' };
 
@@ -166,9 +167,24 @@ async function agentIdentity(request, agent) {
     const found = (Array.isArray(body) ? body : body.agents || []).find((item) => item.id === agent);
     if (found) return { name: found.name || agent, avatar_color: found.avatar_color || '', avatar_image: found.avatar_image || '' };
   } catch {
-    /* the title falls back to the session row */
+    // Signed out, the roster is refused: the agent that greets visitors goes by the app's name, as in the sidebar.
+    if (window.__webagentSignedOut?.agent === agent) return { name: brand.name };
   }
   return null;
+}
+
+/** Shows that the chat could not load, with a button that runs `retry`, in place of what `host` held. */
+function showUnavailable(host, retry) {
+  host.disconnectChat?.();
+  host.disconnectChat = null;
+  host.dataset.chatMount = '';
+  const box = document.createElement('div');
+  box.className = 'chat-unavailable';
+  box.setAttribute('role', 'alert');
+  const again = Object.assign(document.createElement('button'), { type: 'button', className: 'btn btn-sm', textContent: 'Try again' });
+  again.addEventListener('click', () => { again.disabled = true; retry(); });
+  box.append(Object.assign(document.createElement('p'), { textContent: 'The chat could not load.' }), again);
+  host.replaceChildren(box);
 }
 
 /* Revalidates the mount's files with the server (an unchanged file is a 304): the four an agent may
@@ -247,10 +263,16 @@ export async function mountChat(host, mount = 'desktop', agent = '', transport =
   if (host.dataset.chatMount === identity) return host;
   const swapped = Boolean(host.dataset.chatMount) && host.dataset.chatAgent !== mountAgent;
   // First paint is this agent's look: its resolved files are revalidated before anything is drawn.
-  const partial = fetch(PARTIAL, { headers: { accept: 'text/html' } });
+  const partial = fetch(PARTIAL, { headers: { accept: 'text/html' } }).catch(() => null);
   await refreshMount(configAgent, profile);
   const response = await partial;
-  if (!response.ok) throw new Error(`chat shell ${response.status}`);
+  if (!response?.ok) {
+    // For example while the app restarts. A host page with its own sign-in sets the chat up itself, so it starts over.
+    console.warn('chat: the page could not load, status', response?.status ?? 'none');
+    showUnavailable(host, () => (transport ? window.location.reload()
+      : void mountChat(host, mount, agent, transport, opening, agentMeta, skipOpenSession)));
+    return host;
+  }
   host.disconnectChat?.();
   host.querySelector('#chat-messages')?.disposeScroll?.();
   host.replaceChildren();

@@ -163,3 +163,17 @@
 [data-frame-clip] > .chat-surface {
   overflow: clip;
 }
+
+/* The chat could not load: the sentence and its button in the middle of the panel. */
+.chat-unavailable {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  height: 100%;
+  padding: 16px;
+  color: var(--fg-2);
+  text-align: center;
+}
+.chat-unavailable p { margin: 0; }

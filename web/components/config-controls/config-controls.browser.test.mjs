@@ -80,6 +80,14 @@ try{
   field=await radii('select[aria-label="pill"]');
   assert.ok(field.bl>1&&field.br>1,'an outside press gives the field its corners back');
 
+  // Another box scrolling on the page leaves an open list alone; the page moving the field closes it.
+  await page.evaluate(()=>{const box=document.createElement('div');box.id='beside';box.style.cssText='position:fixed;right:0;bottom:0;width:40px;height:40px;overflow:auto';box.innerHTML='<div style="height:400px"></div>';document.body.append(box);});
+  await press('pill');
+  await page.evaluate(()=>{document.getElementById('beside').scrollTop=100;});await wait(100);
+  assert.equal(await page.locator('.ctl-select-panel').count(),1,'an unrelated scroll keeps it open');
+  await page.evaluate(()=>{document.getElementById('beside').remove();document.dispatchEvent(new Event('scroll'));});await wait(100);
+  assert.equal(await page.locator('.ctl-select-panel').count(),0,'a scroll of the page closes it');
+
   // A square field stays square, open or closed.
   await press('square');
   list=await radii('.ctl-select-panel');field=await radii('select[aria-label="square"]');

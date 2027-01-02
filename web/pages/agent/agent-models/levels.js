@@ -5,7 +5,7 @@
 // (docs/model-assignment.md, Models per member level); they wait in the page's save pill.
 import {createConfigList, createSelectRow} from '../../../components/config-rows/config-rows.js';
 import {diffPaths, draftPatch, getAt, setAt} from '../../../components/appearance/appearance-model.js';
-import {above, levelEntries} from './level-rules.js';
+import {above, inherited, levelEntries} from './level-rules.js';
 import {cardSection} from './pickers.js';
 
 const EFFORTS = [['none', 'None'], ['minimal', 'Minimal'], ['low', 'Low'], ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'Extra high'], ['max', 'Max']];
@@ -65,10 +65,10 @@ export function createModelLevels(host, {request, agentId, draft, order, names, 
     };
     const models = mine.map(id => [id, draft.modelName(id)]);
     const as = value => 'As the level above' + (value ? ' (' + value + ')' : '');
-    const standard = above(record, order, level, ['standard']) || roster.roles?.standard?.entry_id;
+    const standard = inherited(record, order, level, roster, mine);
     row('Default model', 'What new chats start on.', ['standard'], models, as(standard && draft.modelName(standard)));
     for (const [id, label] of modes) {
-      const own = above(record, order, level, ['mode_models', id]) || roster.mode_models?.[id];
+      const own = inherited(record, order, level, roster, mine, id);
       row(label, 'The model in this chat mode.', ['mode_models', id], models, as(own && draft.modelName(own)));
     }
     const cap = above(record, order, level, ['max_effort']);

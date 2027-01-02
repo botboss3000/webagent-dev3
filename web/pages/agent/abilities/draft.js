@@ -121,7 +121,7 @@ export function createAbilityDraft(request, {changed = () => {}} = {}) {
           if (!tool) continue;
           if (parts[4] === 'mode') tool.mode = body.visibility;
           else if (parts[4] === 'execution') Object.assign(tool, {execution: {...(tool.execution || {}), ...body.settings}});
-          else tool.include_in_result_deduplication = body.included;
+          else tool.result_deduplication = body.included;
         }
       }
       // This level's own drafted choices, and what a level above it is about to lose.

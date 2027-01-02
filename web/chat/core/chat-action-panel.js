@@ -13,7 +13,8 @@ const ADD_CREDIT={label:'Add credit',kind:'approve',run:()=>location.assign(plan
 // the notice when they succeed and show their error otherwise. A notice with actions stays until it
 // is used or dismissed, and an action's error keeps it open, so neither vanishes before it is read.
 export function showNotification({key,title,message='',actions=[],timeout=10000,documentObject=globalThis.document}) {
-  const panel=documentObject.getElementById('chat-action-panel');
+  // The chat's own panel: an example on the Components page has the same id, outside a message box or in a preview.
+  const panel=typeof documentObject.querySelector==='function'?documentObject.querySelector('#composer #chat-action-panel:not([data-chat-preview] *)'):documentObject.getElementById('chat-action-panel');
   let host=panel?.closest('#composer')?.getClientRects().length?panel:documentObject.getElementById('app-notifications');
   if(!host){host=documentObject.createElement('div');host.id='app-notifications';host.setAttribute('aria-live','polite');documentObject.body.append(host);}
   const chatMount=typeof documentObject.querySelector==='function'?documentObject.querySelector('[data-chat-mount]:not([data-chat-preview],[data-chat-preview] *)'):null;

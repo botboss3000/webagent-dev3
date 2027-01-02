@@ -149,7 +149,8 @@ export function joinList(input, {onRefused, action} = {}) {
     panel.style.bottom = up ? window.innerHeight - rect.top - 1 + 'px' : '';
   };
   const outside = event => { if (event.target !== input && !panel?.contains(event.target)) close(); };
-  const reflow = event => { if (!panel?.contains(event.target)) close(); };
+  // Only a box the field is in moves the field; a chat scrolling beside it leaves the list open.
+  const reflow = event => { if (!event.target.contains || event.target.contains(input)) close(); };
   const shut = () => close();
   function open() {
     if (panel || input.matches(':disabled')) return;
