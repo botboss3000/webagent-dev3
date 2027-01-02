@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STAND_MS, cookiesFor, createSignIns, HOLD_MS, originOf, seen } from './signin.js';
+import { LOOK, STAND_MS, cookiesFor, createSignIns, HOLD_MS, originOf, seen } from './signin.js';
 
 const SITE = 'https://shop.example';
 const field = (selector, value, hint = selector) => ({ selector, value, hint });
@@ -39,7 +39,7 @@ test('no card after a wrong password, before a code, on an error page or without
 });
 
 test('codes, cards, new and repeated passwords are never held', () => {
-  for (const hint of ['one-time-code', 'otp', 'PIN', 'passcode', 'cc-csc cvc', 'new-password', 'Confirm password']) {
+  for (const hint of ['one-time-code', 'otp', 'otp_code', 'user_otp', 'otp1', 'otpcode', 'OTP Input', 'Log In Code', 'user Pin', 'pin_code', 'pincode', 'PIN', 'passcode', 'cc-csc cvc', 'new-password', 'Confirm password']) {
     const { its } = make();
     its.typed(1, form('123456', { passwords: [field('#p', '123456', hint)] }));
     assert.equal(its.holds(1), false, hint);
@@ -48,6 +48,107 @@ test('codes, cards, new and repeated passwords are never held', () => {
   its.typed(1, form());
   its.typed(1, form('a', { passwords: [field('#a', 'a'), field('#b', 'b')] }));
   assert.equal(its.holds(1), false);
+});
+
+test('a code in a field that does not say so is never held', () => {
+  const code = (value, over = {}) => look({ passwords: [{ ...field('#x', value, 'x'), ...over }] });
+  const read = (its, page, ...values) => { for (const value of values) its.typed(1, page(value)); return its.take(its.offer(1, inside, ok)?.id, inside.url, ok.cookies)?.login ?? null; };
+  const mail = look({ url: SITE + '/who', user: field('#mail', 'ann@x.example') });
+  // A user name, and then a code: read at any moment while it is typed.
+  for (const [why, page, ...values] of [['digits', code, '1', '12'], ['8 digits', code, '12345678'], ['a field for digits', (value) => code(value, { digits: true }), 'a1']]) {
+    const { its } = make();
+    its.typed(1, mail);
+    assert.equal(read(its, page, ...values), null, why);
+  }
+  const user = { user: field('#user', 'ann') };
+  for (const [why, page, ...values] of [
+    ['letters', code, 'A', 'A7', 'A7K2QX'], ['digits first', code, '4821', '4821A7'], ['nothing first', code, '', 'A7K2'], ['the user name still shows', (value) => look({ ...user, passwords: [field('#x', value)] }), 'A7K2'],
+    ['a field of the same name', (value) => look({ passwords: [field('#pass', value, 'Enter what we sent you')] }), 'A7K2'], ['an empty user name', (value) => look({ user: field('#user', ''), passwords: [field('#x', value)] }), 'A7K2'],
+  ]) {
+    const { its } = make();
+    its.typed(1, form());
+    assert.equal(read(its, page, ...values), null, why);
+    its.typed(1, code('R2D2', { selector: '#rec' }));
+    assert.equal(its.offer(1, inside, ok)?.password ?? false, false, why + ': nor another one after it');
+  }
+  const { its } = make();
+  its.typed(1, form());
+  its.typed(1, code('A7K2'));
+  its.typed(1, form('pw-2'));
+  assert.equal(read(its, form, 'pw-2').password.value, 'pw-2', 'the next sign-in is asked about');
+});
+
+test('a password is held whole, also when it begins with digits, is long, or is typed again', () => {
+  const pass = (value) => look({ url: SITE + '/pass', passwords: [field('#pass', value)] });
+  for (const values of [['2024', '2024Summer'], ['123456789'], ['wrong', 'right-1'], ['', 'pw']]) {
+    const { its } = make();
+    its.typed(1, look({ url: SITE + '/who', user: field('#mail', 'ann') }));
+    for (const value of values) its.typed(1, pass(value));
+    const { login } = its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies);
+    assert.deepEqual([login.user.value, login.password.value, login.url, login.two_pages], ['ann', values.at(-1), SITE + '/who', true]);
+  }
+  const { its } = make();
+  its.typed(1, form('2024'));
+  its.typed(1, pass('2024Summer'));
+  assert.equal(its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies).login.two_pages, false, 'one page, tried again');
+  const other = make().its;
+  other.typed(1, form());
+  other.typed(1, form('pw-2', { user: field('#user', 'bob'), passwords: [field('#p2', 'pw-2')] }));
+  assert.equal(other.take(other.offer(1, inside, ok).id, inside.url, ok.cookies).login.user.value, 'bob', 'somebody else signs in');
+});
+
+test('another user name after going back is the one that is saved', () => {
+  const who = (name, at) => look({ url: SITE + at, user: field('#mail', name) });
+  const pass = (value, selector = '#pass') => look({ url: SITE + '/pass', passwords: [field(selector, value)] });
+  for (const between of [[pass('wrong')], [pass('pw-1'), pass('A7K2', '#x')]]) {
+    const { its } = make();
+    for (const page of [who('ann', '/u'), ...between, who('bob', '/u?retry=1'), pass('pw-2')]) its.typed(1, page);
+    const { login } = its.take(its.offer(1, inside, ok).id, inside.url, ok.cookies);
+    assert.deepEqual([login.user.value, login.password.value], ['bob', 'pw-2']);
+  }
+});
+
+test('after a code nothing holds back what the agent finds', () => {
+  const { its } = make();
+  its.typed(1, form());
+  its.typed(1, look({ passwords: [field('#x', 'A7K2')] }));
+  assert.equal(its.offer(1, inside, ok), null);
+  assert.equal(its.holds(1), false);
+  assert.equal(its.offer(1, inside, { ...ok, agent: true }).password, false);
+});
+
+test('boxes for digits wait for a way to sign out: a code is typed there, or a postal code', () => {
+  const { its } = make();
+  its.typed(1, form());
+  const boxes = look({ url: SITE + '/home', boxes: true });
+  assert.equal(its.offer(1, boxes, ok), null);
+  its.typed(1, { ...boxes, url: SITE + '/login' });
+  assert.equal(its.offer(1, { ...boxes, signOut: true }, ok).password, true);
+});
+
+/** LOOK in a page with these fields: { type, name, ... } with the attributes as written. */
+function answerOf(...fields) {
+  const made = fields.map((its) => ({ type: 'text', name: '', id: '', value: '', placeholder: '', autocomplete: '', form: null, labels: [], checkVisibility: () => true, getBoundingClientRect: () => ({ height: 20 }), compareDocumentPosition: () => 4, getAttribute: (key) => its[key] ?? null, ...its }));
+  const page = { querySelectorAll: (what) => (what === 'input' ? made : []) };
+  return seen(new Function('document', 'location', 'CSS', 'return ' + LOOK)(page, { href: SITE }, { escape: (it) => it }), SITE);
+}
+
+test('what the page is asked tells codes from postal codes', () => {
+  for (const its of [{ name: 'otp_code' }, { name: 'userOtp' }, { id: 'OTPInput' }, { autocomplete: 'one-time-code' }]) assert.equal(answerOf(its).code, true, JSON.stringify(its));
+  for (const its of [{ name: 'pincode' }, { placeholder: 'Enter PIN code' }, { name: 'zip', inputmode: 'numeric', maxlength: '5' }]) assert.equal(answerOf(its).code, false, JSON.stringify(its));
+  for (const its of [{ inputmode: 'numeric', maxlength: '6' }, { pattern: '[0-9]*', maxlength: '6' }, { pattern: '\\d{6}', maxlength: '6' }, { pattern: '^[0-9]{6}$', maxlength: '6' }]) assert.equal(answerOf(its).boxes, true, JSON.stringify(its));
+  assert.equal(answerOf(...Array(6).fill({ maxlength: '1' })).boxes, true);
+  assert.equal(answerOf({ name: 'q' }, { name: 'amount', inputmode: 'numeric' }).boxes, false);
+  const [a, b] = answerOf({ type: 'password', name: 'userPIN', inputmode: 'numeric' }, { type: 'password', name: 'pw' }).passwords;
+  assert.deepEqual([a.hint, a.digits, b.digits], ['user PIN', true, false]);
+});
+
+test('words that only contain those letters are a password all the same', () => {
+  for (const hint of ['current-password', 'shopping_password', 'spinner', 'hotpass', 'current-password pw Opinion']) {
+    const { its } = make();
+    its.typed(1, form('pw', { passwords: [field('#p', 'pw', hint)] }));
+    assert.equal(its.holds(1), true, hint);
+  }
 });
 
 test('a password shown in plain letters meanwhile is dropped, as it may have been changed', () => {
@@ -145,12 +246,22 @@ test('only a saved session that is still signed in is renewed', () => {
   for (const [why, page, cookies] of [
     ['password field', form(''), newer],
     ['sign in where sign out stood', look({ signIn: true }), newer],
+    ['the protected cookie is empty', inside, [cookie({ value: '' })]],
     ['the protected cookie is gone', inside, [cookie({ name: 'visitor', httpOnly: false })]],
   ]) {
     const all = start();
     assert.equal(renew(all, page, cookies), null, why);
     assert.equal(renew(all, inside, [cookie({ value: 'c' })]), null, why + ': it does not start again by itself');
   }
+  const unsure = start();
+  const neither = look({ url: SITE + '/' });
+  assert.equal(renew(unsure, neither, newer), null, 'a page that shows neither may be one after a sign-out');
+  for (const other of [neither, look({ url: SITE + '/', signIn: true, signOut: true })]) assert.equal(unsure.its.renew(SITE, [inside, other], newer) ?? (unsure.clock.at += STAND_MS, unsure.its.renew(SITE, [inside, other], newer)), null, 'nor with one of several');
+  unsure.its.renew(SITE, [inside], newer);
+  unsure.its.renew(SITE, [neither], newer);
+  unsure.clock.at += STAND_MS;
+  assert.equal(unsure.its.renew(SITE, [inside], newer), null, 'the time counts anew');
+  assert.equal(renew(unsure, inside, newer).cookies[0].value, 'b', 'signed in all the same: it goes on');
   const gone = start();
   gone.allowed.clear();
   assert.equal(renew(gone, inside, newer), null);

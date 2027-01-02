@@ -16,7 +16,7 @@ wait for it. It says what is saved, where it is used and how to remove it.
 
 | It appears | When |
 | --- | --- |
-| After the person signs in | They typed a password, and then the page asked for no password or code for 1.5 seconds, offers no "sign in" without a "sign out", loaded without an error and has cookies. A wrong password or a code step in between brings none |
+| After the person signs in | They typed a password, and then the page asked for no password or code for 1.5 seconds, offers no "sign in" without a "sign out", loaded without an error and has cookies. A wrong password or a code step in between brings none, as far as the page shows it: digit boxes beside a "sign out", or a text field named only "PIN" (often a postal code), don't count as a code step, and then the card comes early with the password itself |
 | When the agent first reads a website that is signed in already | The page shows a "sign out" control in one of the known languages. Without a password only the session can be saved, and the card says so |
 
 All of this must hold, and the server decides it (`keeper` in `host/sign_ins.rs`): the person has an account and is no visitor; the agent's Browser setting is
@@ -28,7 +28,7 @@ website decides when that is. A session without a password never takes away a sa
 ## What the person typed
 
 - It is read in the worker only (`LOOK` in `signin.js`), after the person's own keys, in the main page of their tab, and only when one single password field shows that is not for a new
-  password, a code, a PIN or a card. The user name is the field before it, or that of the page before. A code is known only by certain words in the field's name, label or other hints, such as one-time, OTP, PIN or verification code (`CODE` in `signin.js`). Any other single password field that wants a code is held like a password.
+  password, a code, a PIN or a card. The user name is the field before it, or that of the page before. A code is known only by certain words in the field's name, label or other hints, such as one-time, OTP, PIN or verification code, also inside a name like `otp_code` or `userPin` (`CODE` in `signin.js`). The value is never held either when the field takes only digits or 1 to 8 digits stand in it, so a password of 8 digits or fewer is not offered. After a password, another single field counts as one for a code unless another user name stands beside it; then neither is held. What is left: a code with letters in a field that says nothing, without a password before it, in the very field the password was in, beside a user name written differently than before, or after the card had already appeared, is held like a password.
 - It stays in the worker's memory and is dropped with the tab, its sleep, another website, **Not now**, 5 minutes, or a website that is no longer allowed. The page around the browser, the card, the chat, the log and the agent only
   get the website's name and a number.
 - After **Save** the worker sends it straight to `POST /api/v3/browser/page/sign-in`. The card's number counts once, for the tab, website and values it was made for.
@@ -51,9 +51,9 @@ One save is one step in the person's own store: all of it or nothing.
 ## Kept up to date
 
 While the person goes on using the website in the app, newer cookies replace the saved ones: compared every 10 seconds, and when the app is hidden. A change is sent only after it has stood for 1.5
-seconds, with every open page of the website looking signed in; a session that changes faster than that is not sent. What the pages show decides. It ends when
+seconds, with every awake page of the website having a "sign out" and no "sign in", hidden ones in the page included; a session that changes faster than that is not sent. A page with neither or both may be one after a sign-out: then the saved session stays as it is. It ends when
 
-- a page of the website asks for a password, or shows "sign in" without "sign out", or a protected cookie of the save is gone;
+- a page of the website asks for a password, or shows "sign in" without "sign out", or a protected cookie of the save is gone or empty;
 - the person types a password on that website's page again, as it may be another account: only the card's **Update** starts it again;
 - the website is no longer allowed, or the browsing data is cleared;
 - the sign-in was removed or saved again elsewhere: a renewal names the save it belongs to (`version`) and never makes a new record.
@@ -67,8 +67,8 @@ person out at the website, and a renewal that arrives later changes nothing. Cle
 
 ## Limits
 
-- A sign-out or a change of account the website's open pages don't show can't be recognised: no "sign in" and no password field afterwards, a page that was not loaded again, or a sign-in on another
-  address or in a frame. Then the newer session is saved.
+- A sign-out is not recognised while an old page still has "sign out" and no "sign in", nor is a change of account without a password typed on that website's page: on another address, in a frame, or with a link or code by e-mail. Then the newer session is saved.
+- A website whose "sign out" is in none of the known languages, or is added only when its menu opens, or whose pages always have "sign in" too, is not kept up to date: the session of the last **Save** or **Update** stays.
 - The person's own agents can use the entries of a sign-in saved on another owner's agent in a sign-in of their own (`save_login`). Removing the first one takes the entries with it, and the second has to be set up again.
 - A website may refuse the same session from another address or ask for a code: the agent then says that it needs the person.
 - Pages that sign in through another website's address, or in a frame, are not offered with a password; the session is.
