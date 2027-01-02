@@ -96,6 +96,14 @@ pub fn may_move(visibility: &Value) -> bool {
     visibility["settings"][ABILITY]["browser"] == PAGE_SERVER
 }
 
+/// The setting for the person's own browser that goes on in the server browser once it is gone.
+pub const OWN_SERVER: &str = "own_server";
+
+/// Whether the agent goes on in the server browser when the person's own browser is gone.
+pub fn own_may_move(visibility: &Value) -> bool {
+    visibility["settings"][ABILITY]["browser"] == OWN_SERVER
+}
+
 /// Whether the chat's record decides the browser.
 pub fn reads_chat_record(visibility: &Value) -> bool {
     may_move(visibility) || visibility["settings"][ABILITY]["browser"] == "both"

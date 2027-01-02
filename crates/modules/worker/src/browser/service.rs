@@ -117,6 +117,9 @@ struct State {
     /// navigation (what save_login keeps) and every vault value typed, scrubbed from
     /// results.
     site: Option<String>,
+    /// Whether a login saved without a session has signed in on `site`, and the last one tried.
+    login_works: bool,
+    login_tried: Option<(Vec<Value>, String)>,
     steps: Vec<Value>,
     login_url: String,
     secrets: BTreeSet<String>,
@@ -876,6 +879,8 @@ impl Service {
             preview: trusted.preview.as_ref().map(Preview::key),
             pages: trusted.pages.clone(),
             site: None,
+            login_works: false,
+            login_tried: None,
             steps: Vec::new(),
             login_url: String::new(),
             secrets: BTreeSet::new(),
@@ -1182,6 +1187,7 @@ impl Service {
         }
         wd::cdp(state.driver(), "Network.clearBrowserCookies", json!({})).await?;
         state.site = origin;
+        state.login_works = false;
         if let Some(site) = site.filter(|site| !site.cookies.is_empty()) {
             wd::cdp(
                 state.driver(),
@@ -1278,14 +1284,28 @@ impl Service {
             }
         };
         let origin = &site.origin;
-        if !signin(state).await? {
+        // A login saved without a session was never signed in here, whatever the page shows.
+        let never = !state.login_works && site.cookies.is_empty() && !site.steps.is_empty();
+        if !never && !signin(state).await? {
             return Ok(json!({"site":origin,"site_login":"restored"}));
         }
         if site.steps.is_empty() {
             return Ok(json!({"site":origin,"site_login":"expired",
                 "next_step":"The saved sign-in expired and has no steps to sign in again: sign in step by step, then save_login"}));
         }
+        let login = (site.steps.clone(), site.login_url.clone());
+        // A wrong password is not sent again and again: a login saved anew has other entries.
+        if never && state.login_tried.as_ref() == Some(&login) {
+            return Err(Fault::NotReady {
+                kind: "signin_failed",
+                message: "The saved login did not sign in when it was tried in this browser, so it was not typed again. Sign in step by step and save_login again".into(),
+                errors: None,
+            });
+        }
         wd::get(state.driver(), &site.login_url).await?;
+        if never {
+            state.login_tried = Some(login);
+        }
         for step in &site.steps {
             Self::replay(state, step, secrets).await?;
         }
@@ -1301,6 +1321,8 @@ impl Service {
                 errors: Self::page_errors(state).await,
             });
         }
+        state.login_works = true;
+        state.login_tried = None;
         Ok(json!({"site":origin,"site_login":"signed_in_again",
             "site_cookies":Self::site_cookies(state, origin).await?}))
     }

@@ -1880,6 +1880,35 @@ async fn saved_sign_in_is_kept_restored_and_signs_in_again() {
         (json!(false), json!("expired")),
         "{expired}"
     );
+    // Saved without a session: the steps sign in on the first visit, although the page asks for
+    // nothing, and only then.
+    navigate("https://other.example.org/", None).await;
+    driver.page().signin = false;
+    driver.page().typed.clear();
+    let mut login_only = login.clone();
+    login_only["cookies"] = json!([]);
+    for how in ["signed_in_again", "restored"] {
+        let visit = navigate("https://example.com/account", Some(&login_only)).await;
+        assert_eq!(visit["site_login"], how, "{visit}");
+        assert_eq!(driver.page().typed.len(), 2);
+    }
+    // One that does not sign in is typed once, also after another website was open, and is never
+    // called restored, even on a page that asks for nothing.
+    navigate("https://other.example.org/", None).await;
+    driver.page().typed.clear();
+    driver.page().signin = true;
+    for asks in [true, false] {
+        driver.page().signin = asks;
+        let visit = navigate("https://example.com/account", Some(&login_only)).await;
+        assert_eq!(visit["error_kind"], "signin_failed", "{visit}");
+        assert_eq!(driver.page().typed.len(), 2);
+        navigate("https://other.example.org/", None).await;
+    }
+    // Saved anew, it is tried.
+    login_only["login_url"] = json!("https://example.com/login?new");
+    let visit = navigate("https://example.com/account", Some(&login_only)).await;
+    assert_eq!(visit["site_login"], "signed_in_again", "{visit}");
+    assert_eq!(driver.page().typed.len(), 4);
     let signed_in = f
         .call(json!({"action":"save_login","origin":"https://example.com"}))
         .await;

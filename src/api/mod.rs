@@ -844,6 +844,10 @@ pub(super) fn router(app: App) -> Router {
         .route("/api/v3/browser/next", post(crate::browser::next))
         .route("/api/v3/browser/ack", post(crate::browser::ack))
         .route("/api/v3/browser/result", post(crate::browser::result))
+        .route(
+            "/api/v3/browser/sign-in",
+            post(crate::browser::extension_sign_in),
+        )
         .route("/api/v3/auth/register", post(registration::register))
         .route(
             "/api/v3/auth/guest-login",

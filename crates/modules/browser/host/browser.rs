@@ -24,7 +24,7 @@ use webagent_person_requests::{close_panel, ended_as, stage_notice, Notice, Outc
 
 #[path = "sign_ins.rs"]
 mod sign_ins;
-pub(crate) use sign_ins::page_sign_in;
+pub(crate) use sign_ins::{extension_sign_in, page_sign_in};
 
 /// `{id, user, pending, args, sites, blocked_hosts, state, created, ...}` per queued action,
 /// under its user.

@@ -48,6 +48,17 @@ One save is one step in the person's own store: all of it or nothing.
 - A password saved this way is typed only into a password field (`password_only`), by the agent's `browser_sign_in` and by the saved steps alike; anywhere else the server browser refuses. The Git tools, Cloudflare and plugins refuse an entry with this `purpose`, and no credential form or token page can replace it.
 - On an agent of another owner the sign-in is kept apart, beside the person's own, and opens for that owner's agents only (PERSONAL-REACH). The person's own agents don't open it, but can type its vault entries on that website, as they can all of the person's.
 
+## From the person's own browser
+
+The server part is there. The card in the browser extension is in progress (broker task `extension-save-sign-in`), and the Browser setting it needs is planned (**My browser, then server**, stored as `own_server`); until an agent has that setting, no login is offered or taken.
+`POST /api/v3/browser/sign-in` (`extension_sign_in` in `host/sign_ins.rs`) takes a login from a linked browser, with the device's secret:
+
+- Only the user name and the password, never cookies: the session of somebody's everyday browser stays there. The record has no cookies, so the server browser signs in with the saved steps on its
+  first visit, whatever the page shows, and keeps the session it gets itself. If that fails, the login is not typed again in that browser.
+- The request names an action that browser was given in the last 20 minutes. It tells the chat and so the agent: another browser's action, an old one or one nobody took counts for nothing.
+- The same conditions as above hold, with the setting `own_server`. The chat is looked up for the person, who may be in it as its owner or as somebody it is shared with. On another owner's agent the person must have agreed to the website too, and it must have been in the agent's list when the action was ordered.
+- It answers with what may be offered and the name of the saved version, never with anything saved.
+
 ## Kept up to date
 
 While the person goes on using the website in the app, newer cookies replace the saved ones: compared every 10 seconds, and when the app is hidden. A change is sent only after it has stood for 1.5

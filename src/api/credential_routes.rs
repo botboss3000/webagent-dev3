@@ -451,6 +451,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/browser/page/live"),
     public("/api/v3/browser/next"),
     public("/api/v3/browser/result"),
+    public("/api/v3/browser/sign-in"),
     // The Browser page: signed-in people only, with their agent (docs/browser-page.md).
     none("/api/v3/browser/page/sign-in"),
     none("/api/v3/browser/site-request"),

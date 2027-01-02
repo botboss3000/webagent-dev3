@@ -68,7 +68,7 @@ pub(crate) async fn page_sign_in(
         .filter(|chat| chat.len() <= 64)
         .take(MAX_CHATS)
         .collect();
-    let keeper = match keeper(&app, &user, &agent).await? {
+    let keeper = match keeper(&app, &user, &agent, access::browser_choice::may_move).await? {
         Some(keeper) if page_opens(&app, &user, &agent, &chats, origin).await? => keeper,
         _ if input["action"] == "ask" => return Ok(Json(json!({"offer":false}))),
         _ => {
@@ -80,46 +80,14 @@ pub(crate) async fn page_sign_in(
     };
     let cookies = || rules::sign_ins::cookies(&input["cookies"], origin).ok_or_else(bad);
     Ok(Json(match input["action"].as_str() {
-        Some("ask") => {
-            let saved = keeper
-                .store
-                .get(&site_key(origin, &keeper.reach))
-                .await?
-                .filter(|saved| keeper.reach.admits(saved["owner"].as_str()));
-            json!({"offer":true,"saved":saved.as_ref().map(rules::sign_ins::edition),
-                "signs_in":saved.as_ref().is_some_and(rules::sign_ins::signs_in),
-                "owner_only":!keeper.reach.all()})
-        }
+        Some("ask") => offer(&keeper, origin).await?,
         Some("save") => {
             let login = match &input["login"] {
                 Value::Null => None,
                 login => Some(rules::sign_ins::login(login, origin).ok_or_else(bad)?),
             };
             let replaces = input["replaces"].as_str();
-            match save(&keeper, origin, replaces, cookies()?, login).await? {
-                Kept::Saved(version) => json!({"saved":true,"version":version}),
-                Kept::Better => return Err(refused(
-                    "A sign-in with a password is already saved for this website, so it was kept.",
-                )),
-                Kept::NotOurs => {
-                    return Err(refused(
-                        "The sign-in saved for this website can't be changed with this agent.",
-                    ))
-                }
-                Kept::Newer => {
-                    return Err(refused(
-                        "A sign-in for this website was saved or removed meanwhile, so nothing was changed.",
-                    ))
-                }
-                Kept::Full => {
-                    return Err(refused(
-                        "Your saved passwords are full (100). Remove one, then sign in again.",
-                    ))
-                }
-                Kept::TooLarge => {
-                    return Err(refused("This website's sign-in is too large to save."))
-                }
-            }
+            answer(save(&keeper, origin, replaces, cookies()?, login).await?)?
         }
         Some("renew") => {
             let version = input["version"].as_str().ok_or_else(bad)?;
@@ -129,12 +97,136 @@ pub(crate) async fn page_sign_in(
     }))
 }
 
+/// What the card may say about `origin`: what is kept there now.
+async fn offer(keeper: &Keeper, origin: &str) -> Result<Value> {
+    let saved = keeper
+        .store
+        .get(&site_key(origin, &keeper.reach))
+        .await?
+        .filter(|saved| keeper.reach.admits(saved["owner"].as_str()));
+    Ok(
+        json!({"offer":true,"saved":saved.as_ref().map(rules::sign_ins::edition),
+        "signs_in":saved.as_ref().is_some_and(rules::sign_ins::signs_in),
+        "owner_only":!keeper.reach.all()}),
+    )
+}
+
+/// What a Save answers.
+fn answer(kept: Kept) -> Result<Value, ApiError> {
+    Err(refused(match kept {
+        Kept::Saved(version) => return Ok(json!({"saved":true,"version":version})),
+        Kept::Better => {
+            "A sign-in with a password is already saved for this website, so it was kept."
+        }
+        Kept::NotOurs => "The sign-in saved for this website can't be changed with this agent.",
+        Kept::Newer => {
+            "A sign-in for this website was saved or removed meanwhile, so nothing was changed."
+        }
+        Kept::Full => "Your saved passwords are full (100). Remove one, then sign in again.",
+        Kept::TooLarge => "This website's sign-in is too large to save.",
+    }))
+}
+
+/// The same for the person's own browser, asked by its extension with the device's secret:
+/// `{action, call, origin}` with `ask` → as above; `save` with `replaces` and `login` →
+/// `{saved, version}`. Only a login is kept, never cookies, and nothing saved is ever given out
+/// but the name of its version. `call`: an action this browser was given lately, which names the chat.
+pub(crate) async fn extension_sign_in(
+    State(app): State<App>,
+    headers: HeaderMap,
+    Json(input): Json<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let device = super::admit(&app, &headers).await?;
+    let bad = || ApiError(StatusCode::BAD_REQUEST, "Not a sign-in to save".into());
+    let origin = rules::sign_ins::origin(&input["origin"]).ok_or_else(bad)?;
+    let call = json!({"id":input["call"]});
+    let id = super::call_id(&call)?;
+    let asks = match input["action"].as_str() {
+        Some("ask") => true,
+        Some("save") => false,
+        _ => return Err(bad()),
+    };
+    let Some(keeper) = extension_keeper(&app, &device, id, origin).await? else {
+        if asks {
+            return Ok(Json(json!({"offer":false})));
+        }
+        return Err(ApiError(
+            StatusCode::FORBIDDEN,
+            "Sign-ins for this website can't be saved with this agent now".into(),
+        ));
+    };
+    if asks {
+        return Ok(Json(offer(&keeper, origin).await?));
+    }
+    let login = rules::sign_ins::login(&input["login"], origin).ok_or_else(bad)?;
+    let replaces = input["replaces"].as_str();
+    let kept = save(&keeper, origin, replaces, Vec::new(), Some(login)).await?;
+    Ok(Json(answer(kept)?))
+}
+
+/// Where a login typed in `device`'s browser is kept: for the agent of a chat that had an action
+/// done there lately, on a website that agent may use in this chat and the person agreed to.
+async fn extension_keeper(
+    app: &App,
+    device: &super::Device,
+    id: &str,
+    origin: &str,
+) -> Result<Option<Keeper>> {
+    let store = &app.store;
+    let key = format!("{}{}:{id}", super::CALLS, device.user);
+    let given = |call: &Value| {
+        call["device"] == device.id.as_str()
+            && matches!(
+                call["state"].as_str(),
+                Some("claimed" | "replied" | "failed")
+            )
+            && !rules::stale(call, now())
+    };
+    let Some(call) = store.get(&key).await?.filter(given) else {
+        return Ok(None);
+    };
+    let sid = call["session"].as_str().unwrap_or_default();
+    // Looked up for this person: the chat is in its owner's own database, and they may have left it.
+    let Ok(place) = crate::shared_chat::resolve(app, sid, &device.user).await else {
+        return Ok(None);
+    };
+    let agent = place.agent_id;
+    let moves = access::browser_choice::own_may_move;
+    let Some(keeper) = keeper(app, &device.user, &agent, moves).await? else {
+        return Ok(None);
+    };
+    if !page_opens(app, &device.user, &agent, &[sid], origin).await? {
+        return Ok(None);
+    }
+    if super::needs_consent(store, &device.user, &agent).await? {
+        let sites = call["sites"].as_array().into_iter().flatten();
+        let sites: Vec<String> = sites
+            .filter_map(|it| it.as_str().map(str::to_owned))
+            .collect();
+        // A website allowed only since, or only in the browser inside the app, was not agreed to.
+        if rules::site_entry(origin, &sites).is_none() {
+            return Ok(None);
+        }
+        let agreed = super::agreed_sites(&keeper.store, &agent, &sites).await?;
+        let visit = json!({"action":"open","url":origin});
+        if rules::consent_refusal(&visit, &sites, &agreed).is_err() {
+            return Ok(None);
+        }
+    }
+    Ok(Some(keeper))
+}
+
 /// Where `user` keeps sign-ins for `agent`, when the agent goes on in the server browser for them
 /// once the app is closed: its setting, this person's permission there, and never a visitor.
-async fn keeper(app: &App, user: &str, agent: &str) -> Result<Option<Keeper>> {
+async fn keeper(
+    app: &App,
+    user: &str,
+    agent: &str,
+    moves: fn(&Value) -> bool,
+) -> Result<Option<Keeper>> {
     let of_agent = app.store.for_agent(agent).await?;
     let mut abilities = of_agent.agent_abilities_for(agent).await?;
-    if !access::browser_choice::may_move(&abilities) {
+    if !moves(&abilities) {
         return Ok(None);
     }
     let access = app.store.live_access(user, agent).await?;
