@@ -43,6 +43,9 @@ The order of steps for one call:
    Resume. Resume is refused when part of a reply had already arrived or a tool effect is
    uncertain (section 4).
 
+A Compaction call with no retry or backup left does none of steps 3 and 4: its summary is asked for
+in pieces or from the chat's own model at once ([compaction.md](../compaction.md#summarizer)).
+
 **An offline bridge client has its own resume schedule.** A bridge model whose paired client is
 offline (the model call never left the server) skips the same-model retries and switches to the
 backup model at once. With no backup left, the run resumes on

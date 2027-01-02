@@ -263,41 +263,72 @@ class MarkNotInstalledTests(unittest.TestCase):
             self.job["status"] = "completed"
             with self.assertRaisesRegex(ValueError, "only an uncertain"): self.mark()
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class PublicationOrderTests(unittest.TestCase):
-    """12-20: a Rust release ready to publish goes ahead of a page release that has not started publishing."""
-    def waiting_rust(self):
-        return {"job_id": "rust", "operation": "build_deploy", "status": "running", "phase": "waiting_publication",
-                "publication_wait": {"resource": "deploy_lock", "state": "waiting"}}
-    def test_a_page_release_lets_a_waiting_rust_release_go_first(self):
-        rust = self.waiting_rust()
-        ui, broker, job, _ = unit([], operation="ui_deploy", jobs={"rust": rust})
-        broker.deploy_lock = threading.Lock(); broker.stopping = False; broker.job_cancellations = {}
-        broker._batch_lease = lambda job: None
-        ui.wait_timeout = 4.0
-        def rust_publishes():
-            time.sleep(0.5); rust["phase"] = "capturing_rollback"; rust["publication_wait"]["state"] = "acquired"
-        threading.Thread(target=rust_publishes, daemon=True).start()
-        started = time.monotonic(); ui.acquire(job)
-        self.assertGreaterEqual(time.monotonic() - started, 0.45)  # held back while the Rust release waited
-        self.assertEqual(ui.holder["job_id"], "j"); broker.deploy_lock.release()
-    def test_it_never_holds_back_past_half_its_wait_limit(self):
-        ui, broker, job, _ = unit([], operation="ui_deploy", jobs={"rust": self.waiting_rust()})
-        broker.deploy_lock = threading.Lock(); broker.stopping = False; broker.job_cancellations = {}
-        broker._batch_lease = lambda job: None
-        ui.wait_timeout = 1.0
-        started = time.monotonic(); ui.acquire(job)
-        self.assertLess(time.monotonic() - started, 0.9); broker.deploy_lock.release()
-    def test_a_rust_release_never_holds_back(self):
-        other = dict(self.waiting_rust(), job_id="other")
-        ui, broker, job, _ = unit([], operation="build_deploy", jobs={"other": other})
-        broker.deploy_lock = threading.Lock(); broker.stopping = False; broker.job_cancellations = {}
-        broker._batch_lease = lambda job: None
-        started = time.monotonic(); ui.acquire(job)
-        self.assertLess(time.monotonic() - started, 0.3); broker.deploy_lock.release()
+    """#1065: the publication lock goes to the waiter that came first; a Rust release ready to publish counts as earlier (12-20)."""
+    def setUp(self):
+        self.ui, self.broker, _, _ = unit([], operation="ui_deploy", jobs={})
+        self.broker.deploy_lock = threading.RLock(); self.broker.stopping = False; self.broker.job_cancellations = {}
+        self.broker._batch_lease = lambda job: None
+        self.order, self.threads = [], []
+        self.ui.acquire(self.job("holder")); self.addCleanup(lambda: [t.join(5) for t in self.threads])
+
+    def job(self, name, operation="ui_deploy"):
+        return {"job_id": name, "operation": operation, "status": "running"}
+
+    def come(self, name, operation="ui_deploy", purpose="publication", slow=0.0):
+        """Another release starts to wait; slow: it looks at the lock that much later than the others."""
+        job, before = self.job(name, operation), len(self.ui.line)
+        def run():
+            try: self.ui.acquire(job, purpose)
+            except PermissionError: return
+            self.order.append(name); time.sleep(0.02); self.ui.release_locks(None)
+        if slow:
+            real = self.ui.cancelled
+            self.ui.cancelled = lambda asked: (time.sleep(slow) if asked is job else None, real(asked))[1]
+        self.threads.append(threading.Thread(target=run, daemon=True)); self.threads[-1].start()
+        deadline = time.monotonic() + 3
+        while len(self.ui.line) == before and time.monotonic() < deadline: time.sleep(0.005)
+        return job
+
+    def finish(self):
+        self.ui.release_locks(None)
+        for thread in self.threads: thread.join(5)
+        self.assertEqual(self.ui.line, {})
+        return self.order
+
+    def test_the_first_to_come_goes_first_even_when_it_looks_last(self):
+        self.come("first", slow=0.15)
+        for name in ("second", "third", "fourth"): self.come(name)
+        self.assertEqual(self.finish(), ["first", "second", "third", "fourth"])
+
+    def test_a_rust_release_passes_page_releases_that_came_just_before_it(self):
+        self.come("page"); self.come("rust-1", "build_deploy"); self.come("rust-2", "build_deploy")
+        self.assertEqual(self.finish(), ["rust-1", "rust-2", "page"])
+
+    def test_a_page_release_that_waited_longer_is_passed_by_no_later_one(self):
+        self.ui.wait_timeout = 0.4
+        self.come("page"); time.sleep(0.3)
+        self.come("rust", "build_deploy")
+        self.assertEqual(self.finish(), ["page", "rust"])
+
+    def test_only_a_rust_release_ready_to_publish_counts_as_earlier(self):
+        self.come("page"); self.come("rust", "build_deploy", "capture_publication_base")
+        self.assertEqual(self.finish(), ["page", "rust"])
+
+    def test_a_cancelled_waiter_leaves_the_line_and_a_held_back_one_names_who_is_next(self):
+        gone = self.come("gone", slow=0.05); self.come("next")
+        gone["revoked"] = True
+        self.assertEqual(self.finish(), ["next"])
+        self.ui.line["x"] = ((0, 0, "ahead"), "publication")
+        waiter = self.come("behind"); deadline = time.monotonic() + 3
+        while "publication_wait" not in waiter and time.monotonic() < deadline: time.sleep(0.01)
+        self.assertEqual(waiter["publication_wait"]["owner"], {"job_id": "ahead"})
+        del self.ui.line["x"]; self.threads[-1].join(5); self.assertEqual(self.order, ["next", "behind"])
+
+    def test_the_thread_that_holds_the_lock_takes_it_again_past_a_waiter(self):
+        self.come("waits")
+        started = time.monotonic(); self.ui.acquire(self.job("holder")); self.assertLess(time.monotonic() - started, 1)
+        self.broker.deploy_lock.release(); self.assertEqual(self.finish(), ["waits"])
 
 
 class CheckRerunTests(unittest.TestCase):
@@ -372,3 +403,7 @@ class CheckRerunTests(unittest.TestCase):
         report = fixtures.host.rerun_report(jobs[-1], jobs)
         self.assertEqual((report["tests"], report["releases"], report["counts"]), ([A], 3, {A: 2}))
         self.assertIsNone(fixtures.host.rerun_report(jobs[2], jobs))
+
+
+if __name__ == "__main__":
+    unittest.main()

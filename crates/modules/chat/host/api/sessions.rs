@@ -1545,7 +1545,8 @@ pub(crate) async fn session_mode_set(
     .await
 }
 /// The person's choice of browser for this chat: `server`, `own`, or `agent` (let the agent
-/// choose again, which removes the choice); `page` brings a run that went on in the server browser back to the app's.
+/// choose again, which removes the choice); `page` or `own` brings a run that went on in the
+/// server browser back to the app's or the person's own, whichever the agent's setting names.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ChatBrowserBody {
@@ -1578,26 +1579,31 @@ pub(crate) async fn session_browser_set(
         ));
     }
     let key = format!("{}{id}", choice::CHAT_RECORD);
-    let moves = choice::may_move(&visibility);
-    match body.browser.as_str() {
-        "page" if moves => {
+    let home = choice::home(&visibility);
+    match (home, body.browser.as_str()) {
+        (Some(home), asked) if asked == choice::label(home) => {
             // Only a run that went on elsewhere comes back; it hears so at its next call.
             let back = |record: Option<Value>| {
                 let record = record.map(|record| match choice::away_run(&record) {
-                    Some(run) => choice::back_record(run, now()),
+                    Some(run) => choice::back_record(run, home, now()),
                     None => record,
                 });
                 (record, ())
             };
             app.store.update(&key, back).await?;
         }
-        _ if moves => {
+        (Some(choice::Browser::Own), _) => {
+            return Err(bad(
+                "browser must be own: this agent works in the person's own browser",
+            ))
+        }
+        (Some(_), _) => {
             return Err(bad(
                 "browser must be page: this agent works in the app's browser",
             ))
         }
-        "agent" => app.store.delete(&key).await?,
-        browser @ ("server" | "own") => {
+        (None, "agent") => app.store.delete(&key).await?,
+        (None, browser @ ("server" | "own")) => {
             app.store
                 .put(
                     &key,
@@ -1606,7 +1612,7 @@ pub(crate) async fn session_browser_set(
                 )
                 .await?;
         }
-        _ => return Err(bad("browser must be server, own or agent")),
+        (None, _) => return Err(bad("browser must be server, own or agent")),
     }
     Ok(Json(json!({"browser":body.browser})))
 }
@@ -1963,6 +1969,12 @@ async fn delete_one(app: App, id: String, body: crate::store::session::SessionLi
     match deleted {
         SessionPatchOutcome::Saved(value) => {
             crate::phase3_api::purge_browser_folder(&app, &id).await;
+            // They can hold addresses, and stand outside the chat owner's own database.
+            for document in webagent_access::browser_choice::chat_documents(&id) {
+                if app.store.delete(&document).await.is_err() {
+                    tracing::warn!("A deleted chat's browser record was not removed");
+                }
+            }
             Ok(Json(value))
         }
         SessionPatchOutcome::NotFound => {

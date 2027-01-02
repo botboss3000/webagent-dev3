@@ -171,21 +171,23 @@ the live checkout or containers by hand. All commands below run **on the server*
    release skips its gate only when a passed check of the same task ran every gate file on byte-identical
    inputs. Otherwise a passed check still counts for the tests that could read nothing that changed since. Gate runs
    use a tree without the app's own files (`GATE_LEFT_OUT`: `src`, `crates`, `web`, `docs`, `abilities`, most of
-   `config`, ...; `GATE_KEPT` stays), so no test there can depend on them. The check records digests of every file in that
+   `config`, ...; `GATE_KEPT` stays, except `GATE_LIVE_ONLY`, the live build lessons), so no test there can depend on them. The check records digests of every file in that
    tree, of the image and of the container recipe (`python_gate_proof`); only when all of them equal the release's own,
-   and every gate file ran, is that part reused (`_gate_proof`). Test files that compare the broker with the app's files
+   and every gate file ran, is that part reused (`_gate_proof`). The install's front check leaves the same record and counts
+   the same way ("Front check"). Test files that compare the broker with the app's files
    (`GATE_WHOLE_TREE`), and tests that skip themselves without those files, run on the whole tree, again in every
    release; one that fails only without them fails the gate until its file is listed. A check that failed, was cancelled
    or has no record never counts this way, nor one with a failure excused by the published source (on identical
    inputs that one still counts, as before). The receipt's `python_gate_choice` says which: `check` (with its job), `check_part` (its job, the digests and
-   what ran again), `ran` (with the reason no check qualified) or `none` (no broker test reaches a changed module). Each test runs under `PYTHON_TEST_WATCHDOG` (it prints
+   what ran again), `ran` (with the reason no check qualified) or `none` (no broker test reaches a changed module). Each test file runs in a process of its own,
+   four at once (`PYTHON_TEST_PROCESSES`, as many CPUs for the container; #491: one after another took 8 to 10 minutes). Each test runs under `PYTHON_TEST_WATCHDOG` (it prints
    each test's name at its start, the names of failed ones, their tracebacks at the end, and the skipped tests at the very end, so a cut log still names them all): after
    `PYTHON_TEST_LIMIT` (60 s) faulthandler's own thread ends the run even when the test blocks
    or ignores signals, and that test counts as failed. When some fail, the same tests run on published source; failures it shares
    are listed in `python_test_result.failing_on_published_too` and do not fail the check
    (some suites need host access the container lacks), and any other failure does, except by chance: in the gate, a failed
    test whose file the task did not change is run again three times (`GATE_RERUNS`) on the tree it failed on: twice its file by itself, then
-   with all the files it failed among, because something another test left behind breaks it every time but only there. When every
+   with all the files it failed among, because something a test of its own file, or the load of the others, can break it every time but only there. When every
    run passes, the test failed by chance, or the change made it unreliable: it is listed in `python_test_result.by_chance`, does not fail the gate, and becomes a
    `test_by_chance` problem the Steward agent looks into (`docs/broker-steward.md`). A failure in more than three files
    (`GATE_CHANCE_FILES`), a hung test, a file that does not import and a test file the task changed are never chance. Such a check
@@ -253,6 +255,18 @@ the live checkout or containers by hand. All commands below run **on the server*
    `scheduler.install_release_grace_seconds` (300) after the install so its owner can finish (12-21: a page
    release queued during group C's install published first and failed group C's release). The install owner's
    release of any kind goes to the front of the queue.
+   One turn between installs (#530): before an install holds the queue, its trial asks the running broker whether releases go
+   first (`lifecycle.turn_wait`, `buildctl maintenance status --task-id TASK --install-turn`). The install then
+   waits, its request still approved and nothing held, and asks again every minute, while (1) the release of another task's live
+   install runs (one parked or paused for a decision does not count), or is ordered or queued within `install_release_grace_seconds`, or (2) a turn is open and one of its releases can
+   start now. A turn opens when the last live, uncommitted install is gone, for the releases queued at that moment, and ends after
+   `scheduler.install_turn_seconds` (600; 0 gives no turn). A release that waits for its audit, its base task, a pause or a running
+   release does not keep the install waiting, and one queued later does not extend the turn. Live installs and the open turn are
+   in `coordination/install-turn.json`, so the restart of an install keeps them; each turn is the event `install_turn`. The
+   install keeps its front place in the install queue meanwhile. An install whose owner does not release within the grace is
+   stacked over as before, and a broker that is down never holds up its repair. `install-broker` by hand does not ask. Case
+   (2027-01-01): each of four installs held the queue while the release of the one before still ran, so eight releases waited
+   50 minutes without one free moment.
    Holds that end by a clock wake the queue themselves (12-21: after group E's install a release waited 27 min,
    far past the grace, because only a request or a finished job ran the queue): the release grace and the
    install hold's lapse each set a timer for their end plus one second (`Broker._wake_queue_at`, one timer, the
@@ -539,7 +553,9 @@ takes effect. `buildctl settings --set KEY=VALUE` changes one (repeat `--set` fo
 changes one value of a group such as `release_priority` or `sidekick`; `KEY=default` drops the installation's own value):
 `lifecycle.py settings` checks the whole file as root, keeps the file before the change in `history/` (the newest 50, `settings-*.json`), writes it in one
 step, and the broker takes it over at once. A hand edit of the file is taken over within about a minute, or at once with
-`buildctl settings --apply`. The groups are named in `config.py`:
+`buildctl settings --apply`. While the broker is drained for an install or a revert, `--set` and a memory policy change are refused:
+one that fails puts the file back as it was before. A hand edit of a `scheduler` setting made while an install works is carried into the file it writes, but is lost when that
+install fails (#1066). Other values of the file changed by hand in that time are overwritten: change them when no install works. The groups are named in `config.py`:
 
 - **live** (`ADOPT_KEYS`, `RESOURCE_KEYS` and the values of `sidekick` other than its machine and key): used at the next
   decision or the next step; a step that runs keeps what it started with. CPU and memory policy needs the root
@@ -952,8 +968,9 @@ transient unit like the update and puts the newer helper back when the restored 
 answer within 30 s.
 
 `buildctl host request broker_install --session ID` records the asking session, and
-`buildctl host withdraw REQUEST_ID --task TASK --session ID` ends that session's own install while
-it is approved and has not started (docs/host-administrator.md section 3).
+`buildctl host withdraw REQUEST_ID --task TASK --session ID` ends that session's own install until
+it drains: one that waits for its gap ends within seconds and frees its hold on new checks and releases (#714;
+docs/host-administrator/host-helper-actions.md).
 
 ## Local models relay
 
@@ -1035,6 +1052,10 @@ installer never copies (`HAND_INSTALLED`: `local_models_relay.py`, `sidekick_boo
 in a subfolder of build-service/ is never asked to be installed and keeps the full build. A new module the running
 broker does not carry yet is still refused until it is installed; the refusal says to list it in install.py
 `INSTALLED_MODULES`, or in host.py `HAND_INSTALLED` and the tests' `NOT_INSTALLED`, if it is new.
+Deleting an installed module works the same way (#727): delete the file and take it off `INSTALLED_MODULES` in install.py.
+The running broker's installer does the copying from its own, older list; it leaves out a file that is missing when the
+source's list no longer names it, and refuses a missing file that is still listed. Finish then counts the deleted file as
+installed and broker-only (`removed_module`). It works from the first install made by an installer with this rule.
 
 Preflight also reports `checkout_drift` (digest, total, paths) when the checkout
 differs from the deployed release on its own; that digest is the
@@ -1195,7 +1216,7 @@ Compiler checking, test compilation, test execution and release compilation use 
 
 Local operators may explicitly request a `compiler_memory_cap` in bytes for checks or coordinated releases: a multiple of 4096 between `compiler_memory_min_bytes` (default 1 GiB) and `compiler_memory_max_bytes` (default 16 GiB). Only the compile phases (`compile_test`, `compile_release`, `compile_linked`, `plugin_compile`, `plugin_test`) use it; runtime tests and publication retain their normal profiles. Admission retains the configured host reserve and requires actual kernel memory.max readback and zero swap allowance before compiler execution. Receipts record requested/observed cap, recipe, container identity, peak and OOM counters. Any OOM is a failed check and cannot calibrate successful memory history. Without one, `compiler_memory_default_bytes` (default 12 GiB) applies while resource admission is enforced.
 
-Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work, as does a module path ending in `::`. The matching tests run `scheduler.filtered_test_threads` (default 8, a live setting) at a time, going on to every test executable after a failure, and a failure is rerun alone before it counts. A filter that matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
+Test checks may supply test_filter (in-app callers when resource admission is enforced; local operators always) as an ASCII Rust unit-name substring (letters, digits, underscore, colon; maximum 160 characters), or up to 16 comma-separated names: when every name is a test path (contains `::`, as `failing_tests` gives them) they match exactly, otherwise each name matches as a substring, so bare test function names work, as does a module path ending in `::`. The matching tests run `scheduler.filtered_test_threads` (default 8, a live setting) at a time, going on to every test executable after a failure, and a failure is rerun alone before it counts. A name that is nowhere in the draft is refused before the check is queued ("Named tests that do not exist"); a filter that still matches no test fails the check, and other check kinds refuse a filter. It selects runtime tests and enables nocapture for bounded diagnosis, never arbitrary Cargo arguments. The filter is bound to the idempotency signature and public receipt; omitted filters retain full-test behavior.
 
 check=fmt with `fmt_write: true` (`buildctl check --check fmt --fmt-write`, #180) runs rustfmt without `--check` on the check's copy and,
 when the draft is unchanged at the end, writes the formatted text of the task's own changed Rust files (`lint_paths`, nothing else)
@@ -1933,6 +1954,17 @@ as before. The new receipt records `reuse_rule: compiled_inputs` and
 seven components would have been reuses, every one byte-identical to the
 earlier artifact.
 
+A change of settings files alone is the other exception (`settings_previous`, #735: one number in
+`storage-settings.json` ran every crate's tests and a release build, 6 to 11 minutes, and once passed the
+600 s limit). When the only differences are `config/` files the earlier build's release compile did not read
+(`release_inputs` in its receipt), the earlier program is used again and only the tests that can read those files
+run (`settings_crates`): those of each crate whose source mentions the file's name or lists source folders, and,
+when it is mentioned outside a test module, of every crate that uses that crate. So a models setting leaves out the
+accounts, notifications and storage tests, while a storage setting still runs nearly all and saves only the release
+build. A file that is compiled in, any other change beside it or a receipt without that list builds and tests
+everything. The new
+receipt records `reuse_rule: settings_only` and `tested_packages`.
+
 ## Failing UI fixtures: one rerun, then operator judgement
 
 A failed UI fixture run reruns only its failing files once. If they fail again, a `build_deploy` or `ui_deploy` pauses before any deployment effect (`needs_decision`, phase `awaiting_ui_test_decision`, `ui_test_failure` with the files, output tail and recent pass/fail history); unparseable failures and other lanes still fail. The job view's `next_step` names the files and any that failed in two or more recent releases.
@@ -2068,7 +2100,7 @@ use lanes; a re-run's remaining steps and replays of retained tests run in one l
 Why it is off and what was measured: `docs/switched-off-build-features.md`, "Test-skip recording".
 
 Record only (user decision 12-20): nothing is skipped by it, the full suite runs as before, and the existing
-skip (the test-pass ledger, keyed by every non-Rust workspace file) is unchanged. It collects the evidence
+skip (the test-pass ledger, keyed by every workspace file) is unchanged. It collects the evidence
 for a narrower key before anyone trusts one.
 
 - **Trace.** On a fresh dev or stable compile with the mode on (below), the suite script compiles a small `LD_PRELOAD` shim
@@ -2103,11 +2135,17 @@ and loop health checks (readiness does not read the browser); it is joined befor
 a failed check goes on. An automatic restore puts back the browser container this release moved
 aside, starts it and keeps the release's own one as `-failed-build-<job>` (`browser_sync` `restored`). The worker
 container comes back the same way (`worker_sync` `restored`); if it does not get healthy, a new one is made from the
-restored API's image.
+restored API's image, and if that one fails too, the earlier one is started again.
 `automatic_rollback` in the job record is `restored` only when the app's containers then run. With one
 of them stopped it is `incomplete`: the API and loop are back and the release is settled, `not_running` and the
 job's reason name what is down, and `browser_sync` or `worker_sync` says why. The next release that builds
 images replaces a stopped browser or worker container.
+
+`/health/ready` reads neither of the two: pages and chat work without them, and a release waits for that answer before it
+replaces them. The broker looks at both every minute instead (`Runner.followers_down`). One that is stopped, missing or not healthy
+for 2 minutes opens the Steward problem `container_down` on the Builds page, which closes when it is healthy again. Not
+counted: a worker container while the API runs its own, a browser container that does not exist, and the moments a release
+swaps containers.
 
 A `build_deploy` also starts two pieces of work the build does not feed: saving
 the live images for rollback and running the candidate's selected UI fixtures.
@@ -2740,16 +2778,25 @@ a rebase clears that. At the front, a same-lines conflict gives the turn to the 
 
 **Front check (12-23).** When the trial finds the install at the front of the line (or the line
 empty), the tree joins the line at the front, so nothing else installs during its turn, and
-`front_turn` runs the broker tests on exactly the install bytes: the tree's broker files, or the
-stacked copy that merged other open tasks' uncommitted installs (a clean three-way merge only; the
-merged files are named in the result and in a failure's board note). The test modules are those
-under `tests/` that name a changed broker module (`front_test_names`); they run in the pinned test
-image (`scheduler.ui_test_image`), no network, read-only, as the app user, from the tree's own
-`tests/`. A failure the installed release has too is known, not the install's, unless the task changed
-that test file or the shared test helpers (`tree_tests_unchanged`). A passing result is kept in
-`install_root/front-checks/<tree>.json` and reused for the same code, test files and staged copy. While
+`front_turn` runs the task's own release gate ("Broker test gate" above) before the install, on the source that
+release will publish with the install bytes as its broker (`host.front_tree`): the draft merged onto the live
+source and the checkout's live files, so tests other releases committed meanwhile fit the code; the tree's broker
+files, or the stacked copy that merged other open tasks' uncommitted installs (a clean three-way merge only; the
+merged files are named in the result and in a failure's board note); and, with a stacked copy, those tasks' other changed
+files (tests, docs, settings, ability files), merged the same way (#725; where both changed the same lines this task's stay). A task that changed its draft's
+broker code again after its install keeps its changed test files out of the check, because they need not fit the
+installed code; the release then runs them. A draft that clashes with the
+live source is refused with the advice to apply again. Root starts the check as the service account
+(`lifecycle.py front-run`, `host.front_gate`, limits and containers in `front_run`) and reads nothing of the task tree
+for it (#480); root alone writes its answer to `install_root/front-checks/<tree>.json`, with the gate's choice of
+files, failures the published source has too (`known`), chance failures (`by_chance`, also an event for the Steward)
+and `gate_proof`. The release after the install then counts that record as it counts a passed gate check
+(`_front_gate_record`; only root's file, and only when every file the tests can read is the same) and runs just the
+whole-tree part, 20 to 40 s: until 2027-01-02 it ran the whole gate again, 7 to 9 min in which every other release
+waited (#723). A passed gate check of the task on the same source is reused the other way round (#492), and an
+earlier pass for the same code, source and staged copy is not run again. While
 the check runs, the entry's `checking_since` pauses the 15-minute front timeout (`front_check_mark`
-moves `front_since` on by the check's length); the check has its own upper limit,
+moves `front_since` on by the check's length); the check has its own upper limit for all its test runs together,
 `install_safety.front_check_timeout_seconds` (1200 s), after which it is stopped and fails, and a
 `checking_since` older than that no longer protects the front (a broker restart mid-check). If the
 install bytes change during the check (a holder committed or was reverted, so the stack differs) the
@@ -2909,8 +2956,8 @@ a fresh name in its folder and renamed (`write_in`, never a fixed `.tmp` or a ch
 (0700) and the runtime folder (0751) get their owner and mode through a handle (`set_folder_owner`); the install
 trial's scratch folder is made and removed by a child process running as the service account (`trial_folder`);
 `setfacl` runs with `-P` after each folder on its way is checked; the stale-tree guard's `git log` runs as
-`/usr/bin/git` with `GIT_ENV` from `/`, as the checkout's owner when root starts it; and the front check copies
-the task tree into its scratch folder through handles (`copy_folder`): a link, fifo, socket, device, a file with
+`/usr/bin/git` with `GIT_ENV` from `/`, as the checkout's owner when root starts it; the front check runs as the
+service account (`run_front_tests`); and a stacked copy is made through handles (`copy_folder`): a link, fifo, socket, device, a file with
 a second link or of another owner refuses, naming its path (16 MiB a file, 4 GiB and 200,000 entries in all).
 `lifecycle.py effects --config C` lists every path an install writes outside its release folder and whether a
 restore puts it back (`install_effects`); `lifecycle.py leave-queue --config C --install-tree H` takes a refused
@@ -2926,8 +2973,9 @@ copy. The installer is the running release's when its `install()` takes `staged`
 bytes only root can write), else the install refuses; `install.py` accepts only
 `<install_root>/staged/<id>/<tree>/v3/build-service` or `<install_root>/merged/<tree>`, every folder on the way
 root's. Trial and front-check receipts record the copy's digest (`staged_sha256`) and a pass is reused only for
-that copy. The front check's test files and other v3 files still come from the task tree: they only feed tests
-run as the app account. `lifecycle.py` carries the line `STAGED_INSTALL = 1` so the host helper knows it can. The
+that copy. The front check takes the draft's tests and other files from the task tree, as the service account.
+Its answer is that account's word, like the trial stages': which bytes may go live still rests on the approved files
+alone (`check_installed`). `lifecycle.py` carries the line `STAGED_INSTALL = 1` so the host helper knows it can. The
 host helper makes that copy for every approved `broker_install`.
 
 **Rescue by hand when the broker is down (Night S, 12-23).** There is no rescue command. First stop the helper
@@ -3313,7 +3361,7 @@ for each build in it.
 ### Settings for one build
 
 `buildctl build-settings TASK --reason TEXT [--more-minutes N] [--check-minutes N] [--extra-tries N] [--early-audit yes|no]
-[--build-alone yes|no]` (`build_work action=build_settings`) lets a session adjust its own task's build only:
+[--audit-tries N] [--build-alone yes|no]` (`build_work action=build_settings`) lets a session adjust its own task's build only:
 
 - `more_minutes`: added to the time limits of its checks, page tests, broker tests and release steps.
 - `check_minutes`: how long each of its checks may take in all, whatever its kind and number of parts; not for a check whose
@@ -3755,7 +3803,11 @@ bindings. Artifact sealing precedes final descriptor-dependent review binding.
 
 Publication admits one exact candidate at a time, with the same coordinator for
 UI and full backend releases. Stale bases/runtime bindings cause preparation
-outside the lock, at most three attempts before `waiting_publication_base`.
+outside the lock. From the third attempt on the other releases let that job publish first (`UIPublication.turn`), so it
+is not overtaken again; after ten attempts (`MAX_ATTEMPTS`) it stops in `waiting_publication_base` for a decision. Passed page
+tests whose inputs did not change are not run again. Until 2027-01-02 it stopped after three (#938).
+A running release that another release's same-line change will make fail is told so at once, as a queued one is
+(`_check_queued_releases`, #761); reopened and rebased, it uses its finished compile again when no compiled file changed.
 The winning snapshot is installed on the asset filesystem only after durable
 intent. Activation, served-byte/health checks and checked promotion are serialized.
 Full backend releases incorporate intervening compatible UI changes; compiled
@@ -3964,6 +4016,21 @@ Checks retain isolated source capture, ownership, input-integrity validation,
 compiler ceilings and resource admission. They do not deploy, promote source or
 start documentation/index maintenance. They supplement applicable tests and
 optimized linked/live equivalence; release gates still apply.
+
+### Named tests that do not exist
+
+A check that names tests (`test_filter`, a `test:` part, `ui_tests`, `python_tests`) and a UI waiver look each name up in the
+task's own draft before anything is queued (`executor.missing_tests`, called outside the broker lock). It reads source
+files only, about half a second for all Rust files, and compiles nothing.
+
+- **Refused:** a file that is not there, or a name no test can have. The reply starts with `Not in this task's source:` and
+  gives up to 3 nearest real names for each. One wrong name in a list refuses the whole request: the run would leave it out unseen.
+- **Only said in the reply's `note`:** a name that is not found but may be made while the tests run. For Rust that is a word
+  found elsewhere in the code (a macro may use it); for a page test, a file with a computed test name, a name written with a code such as `\u2019`, or a shared test
+  helper; for Python, a class with a parent from another file, a decorator or code that adds tests.
+- A Rust filter counts as present when each of its words is part of a function, module, file or folder name. So a filter
+  can pass this and still match no test; the run then fails as before.
+- Not looked up: a check of the published source, `gate`, and a draft or test file that cannot be read.
 
 ### Speed hints and reused check results
 
@@ -4565,7 +4632,8 @@ builds alone. The merged source is each member's draft applied in queue order on
 (`release.candidate`; live files such as docs and config start from the checkout, and each later member builds on the
 merge so far, #558; `_merge_complete` then checks that every member's changed files hold exactly what its own
 release would ship, and refuses the group otherwise; both also apply when another release lands during the merged build
-and it is put together again, `_rebase_after_ui`); the group gets its own broker-owned job record (`merge_members`, owner
+and it is put together again, `_rebase_after_ui`, which keeps the release it merged onto as
+`candidate_base.tar`, so a job resumed after a decision compares only its own changes, #938); the group gets its own broker-owned job record (`merge_members`, owner
 `broker-merge`, no task) with a synthesized draft whose base holds, for each member's paths, that
 member's own base, so promotion's live-file checks compare each path with its own task's base.
 
@@ -5009,10 +5077,12 @@ inside the publication lock (`_closeout_in_publication`) commits and frees its c
 leaves the re-merge to `_after_publication_work`, called once the lock is released (12-20: the
 re-merge held the slot about 129 s of a 192 s wait). The members of a merged build do the same
 (`_merge_close`), each re-merging onto what is live by then (#1059). A release waits for that lock without a limit and
-goes on by itself when it is free; the wait ends early only with a cancel, a revoke, its lease or a broker stop. The
+goes on by itself when it is free. The lock goes to whoever came first (`UIPublication.acquire`, #1065); only a Rust release
+that is ready to publish counts as 150 s earlier than it came, so it passes page releases that came shortly before it and never one that waited longer; the wait ends early only with a cancel, a revoke, its lease or a broker stop. The
 Builds page names the release it waits for, and past 15 minutes (`STALL_SECONDS`) the monitor and the
 Steward's `stage_stalled` report it with that holder. The snapshots, merges and the merged tree
-(`_stage_draft_base`, built beside the draft) all run outside the broker lock; each draft is then
+(`_stage_draft_base`, built beside the draft in a `.ahead-*` folder of its own, so a rebase sent meanwhile never
+meets it, #719) all run outside the broker lock; each draft is then
 re-checked and swapped in one short broker-lock hold (`_remerge_still_open`: still open, no order, no
 install under way, no queued or running release, still the bytes merged; then two renames). A finish, which snapshots and seals
 under that lock, so either seals the swapped tree or makes the swap skip, and a sealed draft never
@@ -5110,7 +5180,9 @@ only B's own change on top of A, and B's checks run on A plus B.
 - **One level.** `on` is refused when A is itself stacked, has no draft yet, or B already exists (only a new task
   stacks). A must be an isolated task the caller may read that is open or already handed in: closed, with its release
   queued, running, parked or waiting for a decision. Its draft no longer changes then, unless that release fails and A is
-  reopened, which reaches B as any change of A's draft does. The task records `stacked_on`.
+  reopened; that reaches B as any change of A's draft does while B is still stacked (**Unstack** below). A task that is
+  being released alone is refused: its draft still holds the work of the task it was stacked on. The task records
+  `stacked_on`.
 - **Re-fit.** Housekeeping watches A's tree (a stat-only fingerprint). When A's draft changes, B is rebased onto it
   (`rebase_draft` with A's draft as the new base, for live files such as docs and ability files too); earlier check results are stale. Same-line misfits leave B unchanged
   and name the files once. A clean re-fit leaves B a board note without a wake; a misfit wakes B. Other tasks' releases never merge into B
@@ -5229,7 +5301,9 @@ answer as `broker_failures`, the read the app's alert watch already makes; no me
   missing or unknown (`kind: "unknown"`; the broker cannot say why). Known outcomes without an exception (input-drift,
   policy refusals, authority, the task's own compile and test results) are not listed: the task's session sees them. A
   `ValueError` is how the broker refuses a request in words, so a release whose location starts with `ValueError at` is not
-  listed either, although its `failure_line` names it. Each row is `job_id`, `operation`, `phase`,
+  listed either, although its `failure_line` names it. The same holds for `ReplacementUnhealthy`: the released app did not become
+  healthy in its new container. Its `failure_line` gives the container's state, exit code and restarts, and names the
+  set-aside container that keeps the app's log (never the log's text). Each row is `job_id`, `operation`, `phase`,
   `kind`, `finished_at` and `task`, taken from the job registry, plus `reason` (#421): the `<ExceptionType> at <file>.py:<line>`
   that starts the job's `failure_line`, when it has that form, without the message after it. Compile and test failures are the author's own and are not listed.
 
@@ -5240,8 +5314,9 @@ exited on old install notices while their releases ran). A check with `then_rele
 
 ## Re-merge folders of ended tasks (#414)
 
-Live re-merges work in `coordination/trees/<key>.remerge` and `.premerge`, and an interrupted one can leave them
-behind (36 MB each). `artifact_prune.py --merge-folders` also removes those of ended tasks (abandoned, or closed with
+A rebase builds in `coordination/trees/<key>.remerge` and holds the old draft in `.premerge` during the swap; an interrupted
+one can leave them behind (36 MB each). A re-merge after a release uses `<key>.ahead-*` folders, which the broker removes
+when it starts. `artifact_prune.py --merge-folders` also removes those of ended tasks (abandoned, or closed with
 a finished release) past the same grace age. It removes a folder only when every file is generated `__pycache__`
 output (`.pyc`/`.pyo` in `__pycache__`) or a blob that the checkout's Git object store already holds (known to Git, not necessarily reachable from a commit). Special files (FIFOs, devices) keep the folder and are never opened in a blocking way. A folder with any other file, a link or an unreadable file is
 kept, and listed with the reason (`kept_merge_folders`). Without `--apply` it only prints `would remove` lines.

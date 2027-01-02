@@ -528,6 +528,27 @@ async fn a_former_operator_gets_no_alert() {
         "dropped no_access"
     );
 
+    // Asked for by the person themselves: it also comes through the quiet hours they set.
+    let minute = now / 60 % 1440;
+    let clock = |minute: i64| {
+        let minute = minute.rem_euclid(1440);
+        format!("{:02}:{:02}", minute / 60, minute % 60)
+    };
+    let hours = json!({"types": {}, "agents": {}, "quiet": {"on": true, "urgent": false,
+        "from": clock(minute - 60), "to": clock(minute + 60)}});
+    choices::write(&store.app_pool, "olga", &Choices::parse(&hours).unwrap(), 0)
+        .await
+        .unwrap();
+    for (which, said) in [
+        ("remind", "dropped quiet"),
+        (
+            "later",
+            "Helper: Someone in a chat is still waiting for a person.",
+        ),
+    ] {
+        let job = help_job("olga", which, now);
+        assert_eq!(help_said(store, &job, &on, now).await, said, "{which}");
+    }
     let olga = help_job("olga", "ask", now);
     team.help("h1", "taken", asked).await;
     assert_eq!(help_said(store, &olga, &on, now).await, "dropped handled");
@@ -788,4 +809,42 @@ fn an_approval_somebody_else_asked_for_is_read_in_the_app() {
     assert!(whole_approval(&run, "owner").is_some());
     run["requester_user_id"] = json!("guest");
     assert_eq!(whole_approval(&run, "owner"), None);
+}
+
+/// "Try again" stands only where the person may write and the run is over.
+#[test]
+fn only_what_is_over_in_the_persons_own_chat_can_be_tried_again() {
+    let facts = |status: &str, helper| ChatFacts {
+        session: json!({}),
+        run: json!({"id": "r", "status": status}),
+        title: "Trip".into(),
+        helper,
+        rows: Vec::new(),
+        own_messages: Vec::new(),
+        meta: json!({}),
+        public_error: String::new(),
+    };
+    let own = Job {
+        person: "ana".into(),
+        owner_user: Some("ana".into()),
+        ..job("push.stopped")
+    };
+    let theirs = Job {
+        person: "oscar".into(),
+        ..own.clone()
+    };
+    let buttons = |job: &Job, kind, outcome, facts: &ChatFacts| {
+        single(job, kind, outcome, false, facts).buttons
+    };
+    let failed = facts("failed", false);
+    let retry = vec!["retry", "later"];
+    let error = vec!["error", "later"];
+    assert_eq!(buttons(&own, Kind::Stopped, None, &failed), retry);
+    assert_eq!(buttons(&theirs, Kind::Stopped, None, &failed), error);
+    let could_not = Some(Outcome::CouldNot { left_open: false });
+    let ended = facts("completed", false);
+    assert_eq!(buttons(&own, Kind::Completed, could_not, &ended), retry);
+    for other in [facts("paused", false), facts("failed", true)] {
+        assert_eq!(buttons(&own, Kind::Stopped, None, &other), error);
+    }
 }

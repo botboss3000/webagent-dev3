@@ -144,6 +144,10 @@ class InstallWaiting(RuntimeError):
     """The install trial says this install must wait (install queue, or an open holder changing the same lines)."""
 
 
+class InstallWithdrawn(RuntimeError):
+    """The requester withdrew this running install before it drained anything; the text names who."""
+
+
 # The maintenance label an automatic revert drains the broker with: no task has it, so no release starts meanwhile.
 REVERT_LABEL = "broker-auto-revert"
 # The helper's answer to the broker's revert request, beside it (lifecycle.ROLLBACK_DONE).
@@ -1823,7 +1827,14 @@ class Helper:
         and drains only once approved, so the broker keeps building while the request waits for a decision and while the
         trial runs. A refusal after a passed trial also takes the tree out of lifecycle's install queue (leave_queue)."""
         staged, lifecycle = self.stage(self.approved_record(request_id))
-        trial = self.install_trial(args, request_id, lifecycle, staged)
+        try:
+            trial = self.install_trial(args, request_id, lifecycle, staged)
+        except InstallWaiting as error:
+            # Withdrawn during a trial that then joined the install queue again: settle ends it, so its place goes too. A
+            # withdrawal after this look drops the place itself (buildctl), because the trial is over.
+            if self.load(request_id).get("withdrawn_by"):
+                self.leave_queue(args, request_id, lifecycle, error)
+            raise
         unchecked = self.unchecked_install(args["tree_hash"], staged / args["tree_hash"] / "v3/build-service")
         if unchecked:
             self.log({"event": "broker_install_unchecked", "id": request_id, "warning": unchecked})
@@ -1951,6 +1962,7 @@ class Helper:
             return self.busy() + (self.running_checks() if elapsed < check_cap
                                   else self.checks_past_compile() if elapsed < self.PAST_COMPILE_CAP_SECONDS else [])
         while self.clock() - started < cap:
+            self.stop_if_withdrawn(request_id)
             busy = holding()
             if not busy:
                 time.sleep(5)
@@ -1970,13 +1982,23 @@ class Helper:
         found = self.clock() - started < cap
         gap = {"found": found, "waited_seconds": int(self.clock() - started), "waited_on": waited_on, "cap_seconds": cap}
         self.log({"event": "broker_install_gap", "id": request_id, **gap})
-        self.note_install_wait(request_id, {"phase": "draining", "gap": found, "since": started})
+        # Decided under the same file lock as withdraw: from here on a withdrawal is refused, so exactly one wins (#714).
+        with self.lock, self.transition():
+            self.stop_if_withdrawn(request_id)
+            record = self.load(request_id)
+            record["install_wait"] = {"phase": "draining", "gap": found, "since": started, "at": self.clock()}
+            self.save(record)
         return gap
+
+    def stop_if_withdrawn(self, request_id):
+        by = self.load(request_id).get("withdrawn_by")
+        if by:
+            raise InstallWithdrawn(by)
 
     def note_install_wait(self, request_id, value):
         """Best effort: what a waiting install waits for, on its request record (Builds page, buildctl host status)."""
         try:
-            with self.lock:
+            with self.lock, self.transition():  # withdraw writes the same record from another process
                 record = self.load(request_id)
                 record["install_wait"] = {**value, "at": self.clock()}
                 self.save(record)
@@ -2439,8 +2461,10 @@ class Helper:
             yield
 
     def withdraw(self, message):
-        """End the operator's own approved broker install before it starts (#407). Every local session uses the one
-        operator account, so task and session only prevent mistakes; they do not prove which session is calling."""
+        """End the operator's own approved broker install before it starts (#407), or a running one that has not begun to
+        drain (#714): that one ends at its next look, within seconds while it waits for a gap, else after its trial. Every
+        local session uses the one operator account, so task and session only prevent mistakes; they do not prove which
+        session is calling."""
         if set(message) - {"op", "id", "task_id", "session"}:
             raise ValueError("withdraw takes id, task_id and session")
         task, session = message.get("task_id"), message.get("session")
@@ -2458,10 +2482,15 @@ class Helper:
                 raise PermissionError("this install was asked for by another session, or by a version that recorded none")
             by = "requester: " + session
             if record["state"] != "cancelled" or record.get("cancelled_by") != by:  # a repeat gets the same answer
-                if record["state"] != "approved":
-                    raise ValueError("only an approved install that has not started can be withdrawn; this request is "
-                                     + record["state"])
-                self.end_unstarted(record, by)
+                if record["state"] == "running" and (record.get("install_wait") or {}).get("phase") != "draining":
+                    record["withdrawn_by"] = by
+                    self.save(record)
+                    self.log({"event": "withdraw_requested", "id": record["id"], "by": by})
+                elif record["state"] == "approved":
+                    self.end_unstarted(record, by)
+                else:
+                    raise ValueError("an install can be withdrawn until it stops other work; this request is "
+                                     + ("already past that point" if record["state"] == "running" else record["state"]))
             # Another install of the task may hold the same tree's place in the install queue: then it must stay.
             others = [self.load(p.stem) for p in (self.state / "requests").glob("*.json") if p.stem != record["id"]]
             return {**record, "other_install": any(o["action"] == "broker_install" and o["args"].get("task_id") == task
@@ -2520,19 +2549,32 @@ class Helper:
             first = not record.get("waiting_since")
             record.update(state="approved", waiting_for=str(error)[:1000], retry_at=self.clock() + ROLLBACK_SECONDS)
             record.setdefault("waiting_since", self.clock())
-            self.save(record)
+            # Withdrawn during the trial: this process's copy of the record does not know it, so read it again (#714).
+            with self.lock, self.transition():
+                by = self.load(record["id"]).get("withdrawn_by")
+                if by:
+                    self.end_unstarted(record, by)
+                else:
+                    self.save(record)
+            if by:
+                return
             self.log({"event": "waiting", "id": record["id"], "waiting_for": record["waiting_for"][:300]})
             if first:
                 self.board_note(record["args"].get("task_id"), "Automatic: your broker install waits, nothing drained or changed: "
                                 + record["waiting_for"][:700] + ". It starts by itself; request " + record["id"][:12]
                                 + " shows it (buildctl host wait), and buildctl host withdraw drops it when the request recorded your session.", passive=True)
             return
+        except InstallWithdrawn as error:  # nothing drained or changed
+            record.update(state="cancelled", cancelled_by=str(error))
         except Exception as error:  # the log keeps the failure; the caller reads it through status
             # The actionable part (file names, remedy) is printed last, so keep the tail.
             text = str(error)
             record.update(state="failed", error=type(error).__name__ + ": " + (text if len(text) <= 4000 else "…" + text[-4000:]))
         record["finished_at"] = self.clock()
-        self.save(record)
+        # A withdrawal reads and saves the record under this lock: without it, it could put "running" back over the end.
+        # Not self.lock: a caller that waits for this thread may hold it.
+        with self.transition():
+            self.save(record)
         self.log({"event": record["state"], "id": record["id"], "action": record["action"]})
 
     def supervise(self, request_id):

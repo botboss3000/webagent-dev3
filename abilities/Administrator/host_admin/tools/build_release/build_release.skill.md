@@ -44,6 +44,8 @@ writes the formatted text of your own changed Rust files into your draft (send t
 After a round of Rust edits, send these as ONE `check=combined` with `parts` (for example
 `["compile:default", "compile:live", "test:<module>"]`): one test build serves every test part, each part
 reports its own result, and a part already passed on these inputs is skipped.
+A check that names a test or file your draft does not have is refused at once with the nearest real names: correct the
+name or write the test first. A name the `note` calls not found may be made while the tests run; the check goes on.
 `web/` changes pass `ui_test` before finish; `build-service/` changes pass `python_test`.
 Include `compile:core` in that combined check: finish if_checked and then_release take it as evidence only then.
 Add `compile:stable` when you change features, optional crates, ability crates or crate boundaries: it compiles

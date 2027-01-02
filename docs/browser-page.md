@@ -65,8 +65,8 @@ checked like a `hop`:
 | Route | Does |
 | --- | --- |
 | `work` | Waits up to 25 seconds for the next call. `off` means the agent's setting is another browser. |
-| `work/ack` | Takes the call, so only one page does it. Asked again after the person agreed to something and while they have control: refused when the run was stopped. Answers with the number and age of the person's newest own message in the chat (`spoke`), never its words. |
-| `work/result` | The output (at most 200 KB), or an error with `started` when the website may already have been touched. |
+| `work/ack` | Takes the call, so only one page does it. Asked again after the person agreed to something, while they have control, and up to 4 times when the server failed: refused when the run was stopped. Once the call is taken the answer is never an error, so no taken call is dropped. Answers with the number and age of the person's newest own message in the chat (`spoke`), never its words. |
+| `work/result` | The output (at most 200 KB), or an error with `started` when the website may already have been touched, and its `kind`: one fixed word (`TROUBLES` in `page.rs`) that becomes `error_kind`, so the issue list names the cause without a word of the page. |
 
 - The app asks for work only while a chat on the page has a live run with that agent, or its Browser page is shown. The browser then starts
   by itself, also with the Browser page closed. With several app windows open, the one that worked
@@ -96,7 +96,8 @@ window or on another device, which has a browser of its own, it opens the addres
   those of its chat. The person sees and may use them all; what they press or open there is theirs, and on a website the agent may not use it sees nothing.
 - The page shows the tabs of one chat, or those the person opened. A menu leads to the others. Going to another chat brings that chat's tabs
   forward. The view does not change to the agent's tab within 10 seconds of the person using the browser, nor for a chat they are not in.
-- When all 20 are in use, the agent's tab that was unused for longest closes, never one that shows, that the person opened, acted in last or has control of, or in which a question waits.
+- When all 20 are in use, the agent's tab that was unused for longest closes, never one used in a run still at work (or in the last 30 minutes, when the page does not know whether its run is), that shows, that the person opened, acted in last or has control of, or in which a question waits; with none left, no new tab opens.
+- When a tab closes without its agent (to make room, by the person, by the page itself), the agent's next result says which and why once, in `closed_tabs`; a call for that tab says it too. A restart of the browser forgets these reasons.
 - At most 6 tabs have their page loaded: the engine has room for 8 pages and needs one to change websites. The tab unused for longest sleeps, the agent's
   before the person's, and loads its page again when it is selected or the agent uses it; what was typed there is gone.
 - Each app window has its own tabs, also when several are open; a new window starts with those of the window that changed last. A window's tabs are
@@ -168,7 +169,7 @@ the top when it would cover what the agent works on. Without a run there is no b
 - **Hand back**: the button on the bar or under the card in the chat, or the person's next message in that chat, from any window or device. An automation's or another person's message does not count. From
   elsewhere it arrives with the agent's next call. After it the agent must read the page again; only the number of an element the person pointed at still works.
 - **Your turn**: with `browser_read` `your_turn` the agent gives the tab to the person for what only they can do, such as a password or a robot check. Its line (at most 200 characters, shown as
-  text) stands on the bar and under the card. The result of an action tells the agent to do so when the page shows a robot check (`robot_check`) or an empty password, code or card field the app recognises (`only_the_person`); one in a frame of another website only after a read, and boxes named only "Digit 1" not at all. The fields the person fills in then, also all boxes of a pasted code, and password fields in every case, are left out of what the agent reads, also when the page shows the password in plain letters; a field inside a frame of another website only when it looks like one for a secret.
+  text) stands on the bar and under the card. The result of an action tells the agent to do so when the page shows a robot check (`robot_check`) or an empty password, code or card field the app recognises (`only_the_person`); one in a frame of another website only after a read. The fields the person fills in then, also all boxes of a pasted code, and password fields in every case, are left out of what the agent reads, also when the page shows the password in plain letters; a field inside a frame of another website only when it looks like one for a secret.
 - **Point** holds the agent in that tab from the moment it is switched on until the message is sent or closed, or the browser leaves the page.
 - **The pointer** moves to a control before a press, with an outline and a ripple, only when the browser is in sight; otherwise the agent loses no time on it. With reduced motion set on the device nothing moves. While a card asks about a press,
   that control stays outlined.
@@ -182,7 +183,7 @@ the top when it would cover what the agent works on. Without a run there is no b
   and, when they differ, the words painted on the control. It shows wherever the person is in the app and counts as No after 90 seconds. If the
   control changed meanwhile, it asks again.
 - When a website asks "Are you sure?" after the agent's press, it gets No, and the person is asked whether to repeat the press with Yes.
-- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read for it. `isSecret` in `agent-rules.js` knows them by type, name or label; a "PIN code" counts too, also where it is a postal code. A code field with none of the known words (only "code", "token"), or a row of single boxes that says nothing, is not. What the person signs in with can be saved after their **Save** only ([browser-sign-ins.md](browser-sign-ins.md)).
+- Passwords, one-time codes and card numbers are never typed by the agent, and what stands in such fields is not read for it. `isSecret` in `agent-rules.js` knows them by type, name or label; a "PIN code" counts too, also where it is a postal code, and so does a field that says only "code" or "token" (not "Discount code") and 4 to 16 boxes for one sign in a form or frame. What the person signs in with can be saved after their **Save** only ([browser-sign-ins.md](browser-sign-ins.md)).
 - A robot check is not worked around: the agent is told to give the person the tab (`your_turn`). After "too many requests" it waits 30 seconds.
 
 Not available here: signing in from the vault, scripts, `browser_test` and `browser_record`, and this browser as a choice under Both.
@@ -278,7 +279,8 @@ sites with robot checks may refuse it.
 
 ## Tests
 
-`web/pages/agent/browser/relay.test.mjs` (the way out), `ended.test.mjs` (why it was restarted), `page-link.test.mjs` (the link to the page), `control.test.mjs` and `control.browser.test.mjs` (who has control, the bar and the waiting call, desktop and phone), `tabs.test.mjs` (which tab a link means, which one closes, what is kept), `picture.test.mjs` (no picture with a secret typed in), `web/chat/browser/place.test.mjs` (which tab the card shows and where), `chat-browser.browser.test.mjs` there (the browser in the chat, desktop and phone), `web/embed/embed-browser.browser.test.mjs` (the same in a website's chat; its refusals are in
-`the_browser_opens_only_for_who_is_signed_in_with_the_chats_own_agent` in `src/api/embed.rs`), `agent-rules.test.mjs` (which presses ask, which websites open), `pointing.test.mjs` and `point.browser.test.mjs` (pointing, with stand-ins for the engine and the chat), `web/chat/core/pointed.test.mjs` (what a message carries), `agent.test.mjs` (reading, pressing and leaving, with a stand-in for the engine), `browser.browser.test.mjs` (the page
-and the agent's calls at desktop and phone size with a stand-in worker), the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and
-`the_persons_open_page_does_the_agents_call` in `crates/modules/browser/host/browser.rs`.
+Beside the code in `web/pages/agent/browser/` stand one `*.test.mjs` for each part and, with a stand-in for the engine or the worker, `*.browser.test.mjs` at desktop
+and phone size. The browser in a chat: `web/chat/browser/`; in a website's chat: `web/embed/embed-browser.browser.test.mjs`, and its refusals in
+`the_browser_opens_only_for_who_is_signed_in_with_the_chats_own_agent` in `src/api/embed.rs`. What a message carries: `web/chat/core/pointed.test.mjs`. The server's
+side: the tests in `crates/modules/browser/relay/src` and `crates/modules/browser/src/page.rs`, and `the_persons_open_page_does_the_agents_call` in
+`crates/modules/browser/host/browser.rs`.

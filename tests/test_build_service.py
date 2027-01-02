@@ -264,6 +264,38 @@ class DraftRemergeTests(unittest.TestCase):
         self.assertEqual(self.doc(open_draft),"a\nOPEN\nc\nd\ne\n")
         conflicts=[t for t in self.notes(open_draft)if"same lines"in t]
         self.assertEqual(len(conflicts),1);self.assertIn("docs/r.md lines 2-2",conflicts[0]);self.assertIn("conflict-released",conflicts[0])
+    def test_a_rebase_during_a_remerge_never_shares_its_folders(self):
+        """#719: both built the new draft in .remerge, so the rebase failed with Errno 39 (Directory not empty)."""
+        draft=self.begin("share-open");released=self.begin("share-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        item=self.stored(draft);stage=self.broker._stage_draft_base;seen={}
+        def staging(*args,**kwargs):
+            built=stage(*args,**kwargs)
+            if "reply" not in seen:
+                seen["reply"]=None
+                with self.broker.lock:seen["reply"]=self.broker.rebase_draft(item)
+                seen["kept"]=built.exists()
+            return built
+        with patch.object(self.broker,"_stage_draft_base",side_effect=staging):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual("rebased",seen["reply"]["status"])
+        self.assertTrue(seen["kept"])                                    # the rebase left the re-merge's folder alone
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\nE\n")
+        tree=Path(draft["workspace_path"]).parent
+        self.assertEqual([],[p.name for p in tree.parent.glob(tree.name+".*")])
+    def test_a_remerge_removes_the_old_draft_under_a_name_no_rebase_uses(self):
+        draft=self.begin("spare-open");released=self.begin("spare-released")
+        self.write(draft,"docs/r.md","A\nb\nc\nd\ne\n");self.write(released,"docs/r.md","a\nb\nc\nd\nE\n")
+        job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
+        host=fixtures.host;tree=Path(draft["workspace_path"]).parent;remove=host.shutil.rmtree;unlocked=[]
+        def removing(path,*args,**kwargs):
+            if str(path).startswith(str(tree)) and not self.broker.lock._lock._is_owned():unlocked.append(Path(path).name)
+            return remove(path,*args,**kwargs)
+        with patch.object(host.shutil,"rmtree",side_effect=removing):
+            self.broker._remerge_open_drafts(job,released,self.runner.blob)
+        self.assertEqual(self.doc(draft),"A\nb\nc\nd\nE\n")
+        self.assertEqual(1,len(unlocked));self.assertIn(".ahead-",unlocked[0])
     def racing_remerge(self,released,during):
         """Release released, then re-merge with `during` run after the unlocked merge and before the locked swap."""
         job,_=self.publish(released);job["changed_paths"]=["v3/docs/r.md"]
@@ -611,13 +643,9 @@ class PendingRecordTests(unittest.TestCase):
         draft=self.moved("leftover-remerged");self.rebase(draft,"leftover-remerged-1")
         tree=Path(self.stored(draft)["workspace_path"]).parent;previous=tree.parent/(tree.name+".premerge")
         other=self.begin("leftover-remerged-more");self.write(other,"docs/r.md","a\nb\nc\nd\nE\n")
-        self.write(other,"README.md","remerge release\n");real=fixtures.host.shutil.rmtree
-        def rmtree(path,*a,**k):  # the re-merge's own cleanup of the old tree fails quietly
-            if str(path).endswith(".premerge")and k.get("ignore_errors"):return None
-            return real(path,*a,**k)
-        with patch.object(fixtures.host.shutil,"rmtree",rmtree):self.land(other,"docs/r.md")
+        self.write(other,"README.md","remerge release\n");self.land(other,"docs/r.md")
+        previous.mkdir()  # what the finished rebase's own cleanup could not remove
         self.assertNotEqual(self.stored(draft)["rebased"]["rebased_onto"],self.stored(draft)["base_inputs_sha256"])
-        self.assertTrue(previous.exists())
         third=self.begin("leftover-remerged-third");self.write(third,"docs/third.md","z\n")
         self.write(third,"README.md","third release\n");self.land(third,"docs/third.md")  # the draft now needs a rebase
         self.assertEqual(self.rebase(draft,"leftover-remerged-2")["status"],"rebased")
@@ -2387,6 +2415,24 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         signature=[item["task_id"],"test",args["expected_inputs_sha256"],30,"startup_requeues_restart_cancelled"]
         self.assertEqual(job["check_signature"],hashlib.sha256(fixtures.host.canonical(signature)).hexdigest())
 
+    def test_a_check_that_names_a_missing_test_is_refused_before_it_is_queued(self):
+        item=self.begin("missing-names");tree=Path(item["workspace_path"]);self.broker.resources.enabled=True
+        (tree/"src").mkdir(exist_ok=True);(tree/"src/named.rs").write_text("fn keeps_order() {}\nmade!(by_macro);\n")
+        (tree/"tests").mkdir(exist_ok=True);(tree/"tests/test_real.py").write_text("")
+        args={"action":"check","task_id":item["task_id"],"timeout_seconds":30,"request_id":"missing-name-request",
+              "expected_inputs_sha256":self.broker.scheduler_digest(self.broker.scheduler_task_snapshot(tree.parent))}
+        for named,what in(({"check":"test","test_filter":"keeps_order,keeps_ordre"},"test keeps_ordre \\(nearest: keeps_order\\)"),
+                          ({"check":"combined","parts":["compile:default","test:keeps_ordre"]},"test keeps_ordre"),
+                          ({"check":"ui_test","ui_tests":["web/none.test.mjs"]},"file web/none.test.mjs"),
+                          ({"check":"python_test","python_tests":["tests/test_rael.py"]},"file tests/test_rael.py \\(nearest: test_real\\)")):
+            with self.subTest(named),self.assertRaisesRegex(ValueError,"Not in this task's source: "+what):self.call("build_work",{**args,**named})
+        self.assertFalse(self.broker.jobs)
+        with patch.object(self.broker,"_start_next"):
+            result=self.call("build_work",{**args,"check":"test","test_filter":"by_macro"})
+            self.assertIn("test by_macro",result["note"])
+            with patch.object(fixtures.host.executor_module,"missing_tests",side_effect=OSError("gone")):
+                self.assertIn("job_id",self.call("build_work",{**args,"request_id":"lookup-fault-request","check":"test","test_filter":"keeps_ordre"}))
+
     def test_fmt_and_clippy_bind_the_task_changed_rust_files(self):
         item=self.begin("lint-paths-fixture");tree=Path(item["workspace_path"]).parent
         (Path(item["workspace_path"])/"src").mkdir(exist_ok=True);(Path(item["workspace_path"])/"src/lint_fixture.rs").write_text("fn f() {}\n")
@@ -2438,8 +2484,14 @@ class FeatureProfileBrokerTests(unittest.TestCase):
         item=self.begin("ui-waiver-request-id")
         test="web/shell/shell.browser.test.mjs::phone edge swipes switch between the main page and the chat, kept in the address"
         row={"test":test,"reason":"known swipe fixture timeout, unrelated CSS"}
+        page=Path(item["workspace_path"])/test.split("::")[0];page.parent.mkdir(parents=True,exist_ok=True);page.write_text("test('"+test.split("::")[1]+"', () => {});\n")
+        with self.assertRaisesRegex(ValueError,"Not in this task's source: test web/shell/shell.browser.test.mjs::phone swipes"):
+            self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[{**row,"test":test.split("::")[0]+"::phone swipes"}]})
         result=self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"request_id":"app-retry-1","ui_waivers":[row]})
         self.assertEqual([(w["test"],w["name"])for w in result["ui_waivers"]],[("v3/web/shell/shell.browser.test.mjs",test.split("::")[1])])
+        coded=page.with_name("coded.test.mjs");coded.write_text("test('the website\\u2019s card', () => {});\n")
+        waived=self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[{**row,"test":"web/shell/coded.test.mjs::the website’s card"}]})
+        self.assertEqual(waived["ui_waivers"][0]["name"],"the website’s card")
         with self.assertRaisesRegex(ValueError,"unexpected: broker_extra"):
             self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"broker_extra":1,"ui_waivers":[row]})
         self.assertEqual(self.call("build_work",{"action":"ui_waivers","task_id":item["task_id"],"ui_waivers":[]})["ui_waivers"],[])
@@ -3205,6 +3257,69 @@ class PublicationWaitUnitTests(unittest.TestCase):
      fcntl.flock(held,fcntl.LOCK_UN)
      with fixtures.host.Broker.boot_effect_lease(self.broker,job=self.job):pass
    finally:os.close(held)
+ def test_the_others_let_a_job_with_its_own_turn_publish_first(self):
+  import threading
+  self.pub.turn="overtaken"
+  timer=threading.Timer(.3,lambda:setattr(self.pub,"turn",None));timer.start();self.addCleanup(timer.cancel)
+  self.pub.acquire(self.job)
+  shown=[row["publication_wait"]for row in self.saved if row["publication_wait"]["state"]=="waiting"]
+  self.assertEqual(shown[0]["owner"],{"job_id":"overtaken"});self.pub.release_locks(None)
+  self.pub.turn="overtaken";self.pub.acquire({**self.job,"job_id":"overtaken"});self.pub.release_locks(None)
+  self.pub.acquire(self.job,"capture_publication_base");self.pub.release_locks(None)  # only publishing waits
+ def test_a_job_with_its_own_turn_passes_releases_that_waited_before_it(self):
+  """Review of #938: a release that waited to publish stayed first in the line, so neither it nor the job with the turn went."""
+  import threading
+  waits={**self.job,"job_id":"waits","operation":"build_deploy"};own={**self.job,"job_id":"own"};done=[];self.pub.turn="own"
+  waiter=threading.Thread(target=lambda:(self.pub.acquire(waits),done.append("waits"),self.pub.release_locks(None)),daemon=True);waiter.start()
+  while not self.pub.line:time.sleep(.01)
+  def rest():
+   for job,purpose in((own,"capture_publication_base"),(own,"publication"),({**self.job,"job_id":"third"},"capture_publication_base")):
+    self.pub.acquire(job,purpose);done.append(job["job_id"]);self.pub.release_locks(None)
+   self.pub.turn=None
+  other=threading.Thread(target=rest,daemon=True);other.start();other.join(10);waiter.join(10)
+  self.assertEqual(done,["own","own","third","waits"])
+ def overtaken(self,every_time):
+  """_admit for a job whose base moves during every preparation, until (unless every_time) the others let it go first."""
+  from unittest.mock import MagicMock
+  pub,turns,releases=self.pub,[],iter(range(10**6));revision=[0]
+  broker=pub.broker=MagicMock();broker.lock=self.broker.lock;broker.deploy_lock=self.broker.deploy_lock;broker.stopping=False;broker.job_cancellations={}
+  broker._unresolved_release_error.return_value=None;broker._rebase_after_ui.side_effect=lambda job,blob,**k:blob
+  broker.runner.current_asset_id.side_effect=lambda:revision[0]
+  def stage(*a,**k):
+   turns.append(pub.turn)
+   if every_time or pub.turn is None:revision[0]=next(releases)+1
+   return Path("/prepared/job")
+  broker.runner.stage_assets.side_effect=stage
+  pub.validate=lambda blob:["digest"];pub.release=MagicMock();pub.assets=Path("/assets");pub.policy=MagicMock();pub.policy.dependencies.return_value={"sha256":"x"}
+  pub.runtime=lambda:{}
+  broker._sync_job.return_value=False  # the preparation that counts: stops there, before any effect
+  job={**self.job,"operation":"host_service_deploy","inputs_sha256":"digest","release_root":"/release"}
+  return pub.admit(job,b"source"),job,turns
+ def test_a_release_overtaken_twice_gets_its_own_turn(self):
+  """#938: a page release passed its tests three times, was overtaken each time, and paused for a person."""
+  result,job,turns=self.overtaken(False)
+  self.assertEqual((result,turns),(None,[None,None,job["job_id"]]));self.assertNotEqual(job.get("status"),"needs_decision")
+  self.assertEqual(len(job["preparation"]["stale_attempts"]),2);self.assertIsNone(self.pub.turn)
+ def test_a_running_release_that_no_longer_merges_is_told_before_it_publishes(self):
+  """#761: a docs release changed one of its lines while it built, and it failed at publication after 37 minutes."""
+  host=fixtures.host;told=[]
+  with tempfile.TemporaryDirectory()as folder:
+   jobs={}
+   for name,extra in(("running",{"status":"running"}),("queued",{"status":"queued"}),("publishing",{"status":"running","effects_started":True})):
+    jobs[name]={"job_id":name,"task_id":"task-"+name,"operation":"build_deploy","isolated":True,**extra}
+    (Path(folder)/name).mkdir()
+    for part in("base.tar","task.tar"):(Path(folder)/name/part).write_bytes(b"")
+   broker=types.SimpleNamespace(lock=self.broker.lock,jobs=jobs,state=Path(folder),work={name:{"task_id":"task-"+name}for name in jobs},
+    _save=lambda job:None,_draft_notice=lambda item,text:told.append((item["task_id"],text)))
+   conflict=host.release.SourceConflict.__new__(host.release.SourceConflict);conflict.conflicts=[{"path":"docs/a.md"}]
+   with patch.object(host.release,"candidate",side_effect=conflict),patch.object(host.release,"new_conflicts",return_value=([1],{})),patch.object(host.release,"conflict_places",return_value="docs/a.md line 3"):
+    host.Broker._check_queued_releases(broker,{"task_id":"docs-task"},b"",None,[])
+  self.assertEqual([task for task,_ in told],["task-running","task-queued"])
+  self.assertIn("will fail when it publishes",told[0][1]);self.assertIn("will not merge at its turn",told[1][1])
+ def test_a_base_that_never_rests_still_ends_in_a_question(self):
+  result,job,turns=self.overtaken(True)
+  self.assertEqual((result,len(turns),job["status"],self.pub.turn),(None,fixtures.host.ui_publication_module.MAX_ATTEMPTS,"needs_decision",None))
+  self.assertIn("buildctl decide",job["reason"])
  def test_timeout_is_resumable_without_effects(self):
   self.pub._admit=lambda *args:self.pub.wait_for(self.job,"boot_effect_lease",lambda:False)
   self.assertIsNone(self.pub.admit(self.job,b"source"));self.assertEqual(self.job["status"],"needs_decision");self.assertFalse(self.job.get("effects_started"))
@@ -4016,6 +4131,33 @@ class BrokerReleaseRebaseTests(unittest.TestCase):
     self.assertEqual(entries["v3/build-service/host.py"][1],b"new host");self.assertEqual(entries["v3/ui/panel.js"][1],b"other release ui")
 
 
+class ResumeAfterRebaseTests(unittest.TestCase):
+ """#938: a release moved onto a newer one and then resumed met conflicts in files it never changed (job 75a91975)."""
+ FILES={"v3/src/main.rs":"fn main(){}","v3/ui/panel.js":"old ui","v3/docs/other.md":"first"}
+ def test_a_resumed_job_compares_with_the_release_its_candidate_was_made_on(self):
+  h=fixtures.host
+  with tempfile.TemporaryDirectory()as temporary:
+   broker=h.Broker(Path(temporary)/"jobs",fixtures.FakeRunner())
+   base=fixtures.context(extra=self.FILES);task=fixtures.context(extra={**self.FILES,"v3/ui/panel.js":"new ui"})
+   live=fixtures.context(extra={**self.FILES,"v3/docs/other.md":"second"})
+   newest=fixtures.context(extra={**self.FILES,"v3/docs/other.md":"third"})
+   job={"job_id":str(uuid.uuid4()),"operation":"ui_deploy","base_inputs_sha256":h.context_digest(base)[0],"inputs_sha256":h.context_digest(task)[0]}
+   folder=broker.state/job["job_id"];folder.mkdir()
+   for name,blob in(("base.tar",base),("task.tar",task),("candidate.tar",task),("admitted_base.tar",base)):(folder/name).write_bytes(blob)
+   try:
+    self.assertEqual(broker._candidate_base(folder),base)  # not moved yet: the release it started from
+    broker._rebase_after_ui(job,task,live_blob=live)
+    self.assertEqual(broker._candidate_base(folder),live)
+    self.assertEqual((folder/"admitted_base.tar").read_bytes(),base)
+    candidate=(folder/"candidate.tar").read_bytes()
+    with self.assertRaises(h.release.SourceConflict):h.release.candidate(base,candidate,newest,h.context_digest)
+    merged,changed=h.release.candidate(broker._candidate_base(folder),candidate,newest,h.context_digest)
+    self.assertEqual(sorted(changed),["v3/ui/panel.js"])
+    entries=h.release.entries(merged,h.context_digest)
+    self.assertEqual((entries["v3/ui/panel.js"][1],entries["v3/docs/other.md"][1]),(b"new ui",b"third"))
+   finally:broker.shutdown()
+
+
 class RuntimeDocumentationRebaseTests(unittest.TestCase):
  def attempt(self,live_extra,installed=None,built=None):
   h=fixtures.host
@@ -4688,6 +4830,16 @@ class CommandReturnBoundaryTests(unittest.TestCase):
   observer.feed(b'ok\n');observer.flush(final=True,outcome='completed')
   self.assertNotIn('fixture::slow',json.dumps(job))
 
+ def test_a_compile_check_shows_an_error_that_names_a_credential_word(self):
+  """#1009: the message, file and line of both errors were hidden, because their lines ended with "cookie"."""
+  text=b"src/a.rs:7:3: error[E0061]: missing argument: cookie\n  --> src/a.rs:7:3\npassword=hunter22\nvalue-of-a-secret\n-----BEGIN PRIVATE "+b"KEY-----\nabc\n-----END PRIVATE "+b"KEY-----\n"
+  def read(job):
+   seen=[];parser=fixtures.host.CommandOutput(["value-of-a-secret"],seen.append,fixtures.host.readable_check(job));parser.feed(text,final=True);return"".join(seen)
+  shown=read({"operation":"check","check_task":"crate"})
+  self.assertEqual(shown,read({"operation":"check","check_task":"check_group"}))  # checks run together
+  self.assertTrue(shown.startswith("src/a.rs:7:3: error[E0061]: missing argument: cookie\n  --> src/a.rs:7:3\n"),shown)
+  for hidden in("hunter22","value-of-a-secret","abc"):self.assertNotIn(hidden,shown)
+  for job in({"operation":"build_deploy"},{"operation":"check","check_task":"ui_test"}):self.assertIn("[redacted credential line]",read(job))
  def test_active_name_inspection_does_not_consume_sensitive_continuation(self):
   import threading
   runner=types.SimpleNamespace(secrets=[],job_context=threading.local())
@@ -5202,8 +5354,9 @@ class WorkerContainerTests(unittest.TestCase):
         self.assertEqual((status["status"],status["restored"]),("failed",True))
         self.assertIn(("rename",W+"-pre-build-"+"j"*36,W),calls)
         self.assertEqual(fixtures.host.capacity_role("/"+W),"worker")
-    def taken_back(self,lost=False,external=True):
-        """A release moves the worker onto its image and is then taken back; `lost`: the earlier worker cannot be started."""
+    def taken_back(self,lost=False,external=True,sick=False,all_sick=False):
+        """A release moves the worker onto its image and is then taken back; `lost`: the earlier worker
+        cannot be started, `sick`: it starts and never gets healthy, `all_sick`: nor does a new one."""
         H=fixtures.host;W,job_id=H.WORKER,"j"*36;old,new="sha256:"+"1"*64,"sha256:"+"2"*64;live={"image":new,"external":True}
         boxes={W:{"Id":"old","Image":old,"State":{"Status":"running","Running":True}}}
         with tempfile.TemporaryDirectory() as folder:
@@ -5223,8 +5376,11 @@ class WorkerContainerTests(unittest.TestCase):
                 def start(r,name):
                     if lost and live["image"]==old and boxes[name]["Id"]=="old":raise RuntimeError("fixture start failure")
                     state(name,"running")
-                def healthy(r,name,image):return boxes[name]["State"]["Running"] and boxes[name]["Image"]==image
+                def healthy(r,name,image):return boxes[name]["State"]["Running"] and boxes[name]["Image"]==image and not(sick and boxes[name]["Id"]=="old")and not(all_sick and live["image"]==old)
                 def command(r,argv,**kwargs):return ""
+                def remove(r,name):
+                    if boxes[name]["State"]["Running"]:raise RuntimeError("cannot remove a running container")
+                    del boxes[name]
             job={"job_id":job_id,"reason":"a late test failed","status":"running"}
             def back(job):live.update(image=old,external=external);return {"restored_release_id":"before"}
             broker=types.SimpleNamespace(runner=Runner(),_save=lambda job:None,lock=threading.RLock(),
@@ -5240,9 +5396,26 @@ class WorkerContainerTests(unittest.TestCase):
         self.assertEqual((job["worker_sync"]["status"],job["automatic_rollback"]["status"]),("restored","restored"))
         self.assertEqual(boxes[W+"-failed-build-"+"j"*36]["Id"],"made 2");self.assertNotIn("not running",job["reason"])
     def test_an_automatic_restore_makes_a_new_worker_when_the_earlier_one_does_not_start(self):
-        job,boxes,W=self.taken_back(lost=True)
-        self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("made 1","running"))
-        self.assertEqual((job["worker_sync"]["status"],job["automatic_rollback"]["status"]),("completed","restored"))
+        for fault in ("lost","sick"):
+            with self.subTest(fault):
+                job,boxes,W=self.taken_back(**{fault:True})
+                self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("made 1","running"))
+                self.assertEqual((job["worker_sync"]["status"],job["automatic_rollback"]["status"]),("completed","restored"))
+    def test_the_earlier_worker_starts_again_when_a_new_one_fails_too(self):
+        job,boxes,W=self.taken_back(all_sick=True)
+        self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("old","running"))
+        self.assertEqual((job["worker_sync"]["status"],job["worker_sync"]["restored"]),("failed",True))
+        # The release's own worker stays for a look at it; the second new one is gone.
+        self.assertEqual({name:box["Id"]for name,box in boxes.items()},{W:"old",W+"-failed-build-"+"j"*36:"made 2"})
+    def test_an_automatic_restore_brings_the_worker_back_before_the_browser(self):
+        # A browser that does not get healthy takes up to 90 s; the worker must not wait for it.
+        for back,order in ((True,["worker","browser"]),(False,["worker","new worker","browser"])):
+            done=[];job={"job_id":"j"*36,"reason":"a late test failed","status":"running"}
+            broker=types.SimpleNamespace(lock=threading.RLock(),_save=lambda job:None,_stopped_containers=lambda job:[],
+                _restore_worker=lambda job:done.append("worker")or back,_sync_worker=lambda job:done.append("new worker"),
+                _restore_browser=lambda job:done.append("browser"),ui_publication=types.SimpleNamespace(
+                    auto_restore_args=lambda job:{"request_id":"r"},auto_restore_backend=lambda job:{}))
+            fixtures.host.Broker._auto_restore(broker,job);self.assertEqual(done,order)
     def test_an_automatic_restore_leaves_the_worker_stopped_when_the_api_runs_its_own(self):
         job,boxes,W=self.taken_back(external=False)
         self.assertEqual((boxes[W]["Id"],boxes[W]["State"]["Status"]),("old","exited"))

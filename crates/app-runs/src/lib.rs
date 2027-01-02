@@ -166,24 +166,16 @@ pub async fn purge_browser_folder(app: &App, sid: &str) {
 /// At startup, delete browser folders and workspaces whose chat session no longer exists
 /// in any user's store. Retries while the worker starts; skips the sweep if any store cannot be listed.
 pub async fn sweep_browser_folders(app: App) {
-    let mut keep = Vec::new();
-    let Ok(users) = app.store.all_user_ids().await else {
-        return;
+    let keep = match webagent_store_host::kept_chats::ids(&app.store).await {
+        Ok(keep) => keep,
+        Err(error) => {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "No browser folder and workspace sweep: not every chat could be listed"
+            );
+            return;
+        }
     };
-    for user in users {
-        let Ok(store) = app.store.for_user(&user).await else {
-            return;
-        };
-        let Ok(sessions) = store.list("session:").await else {
-            return;
-        };
-        keep.extend(
-            sessions
-                .iter()
-                .filter(|session| session["status"] != "deleted")
-                .filter_map(|session| session["id"].as_str().map(str::to_owned)),
-        );
-    }
     for _ in 0..30 {
         let result = webagent_engine::tools::transport::execute_trusted(
             "administrator_browser_sweep",

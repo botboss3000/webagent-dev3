@@ -176,16 +176,17 @@ for each control, whether it would flag the change and why:
 - `permission_detectors` flags diff text that matches permission-code patterns such
   as `is_admin`, `can_manage`, `has_permission`, `check_access`, `require_auth`,
   `Permission::` or role checks.
-- `coverage_gate` flags a coverage below 0.6 or a missing coverage report.
-- `diff_size_limit` flags more than 400 changed lines or a missing diff size.
+- `coverage_gate` flags a coverage below 0.6.
+- `diff_size_limit` flags more than 400 changed lines.
+
+A control the change has no reading for is left out: no row, no agreement.
 
 `record_shadow(audit_id, change, auditor_verdict)` evaluates the controls and records
 one row per control in the `shadow_controls` table: the control, whether it triggered,
 its detail, the auditor's verdict, whether the control agreed with the auditor
 (agreement means the control would have flagged exactly when the auditor's verdict was
-`revise`, `ask` or `stop`) and the time. The broker passes only the paths today, with an empty diff text, 0 changed
-lines and coverage 0, so only `path_rules` says something about the change: `coverage_gate` always flags, and
-`permission_detectors` and `diff_size_limit` never do. The change defaults `paths` to the audit's
+`revise`, `ask` or `stop`) and the time. The broker passes only the paths today, so only `path_rules` is recorded
+(until 2027-01-02 all four were, three of them without a reading). The change defaults `paths` to the audit's
 recorded tier files and accepts `diff_text`, `diff_lines` and `coverage`. The method
 returns the recorded rows with `agreed` and `total` counts. Shadow records never change
 audit state and never gate deployment: `deployment_allowed`, `before_deploy` and

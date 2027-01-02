@@ -781,7 +781,7 @@ EVENT_KINDS={
     "install_requested","install_refused","install_merged","install_done",
     "note_posted","note_cleared","wait_cycle",
     "approval_opened","approval_decided","turn_needs_input","provider_error_stop",
-    "timer_heartbeat","maintenance_drain","maintenance_resume","broker_restart","steward_action","test_by_chance"}
+    "timer_heartbeat","maintenance_drain","maintenance_resume","broker_restart","steward_action","test_by_chance","install_turn"}
 # Kinds root-run scripts (the installer, cleanup timers) may leave in the spool folder for the broker to record.
 SPOOL_KINDS={"install_requested","install_refused","install_merged","install_done","timer_heartbeat"}
 SPOOL_NAME=re.compile(r"[0-9]{1,20}-[0-9a-f]{16}\.json")
@@ -1057,7 +1057,7 @@ def load_detail(text):
 # these are the same defaults, used for any key the installed configuration leaves out.
 STEWARD_DEFAULTS={"wait_other_seconds":300,"queued_idle_seconds":180,"revoked_not_terminal_seconds":0,"needs_input_seconds":300,
     "approval_waiting_seconds":600,"install_refused_seconds":0,"timer_missed_periods":2,"timer_default_period_seconds":86400,
-    "provider_error_seconds":0,"check_dropped_seconds":0,"reopen_window_seconds":86400,"max_runs":1,"retry_seconds":600}
+    "provider_error_seconds":0,"check_dropped_seconds":0,"reopen_window_seconds":86400,"max_runs":1}
 # How far back the detector reads events; a wait older than this drops out of view.
 STEWARD_SCAN_SECONDS=2*86400
 # A maintenance drain older than this has outlived any install (its trial and drain waits are 10 minutes each).
@@ -1105,7 +1105,8 @@ RULE_TITLES={"wait_other":"Waiting on something other than the build slot","queu
     "timer_missed":"Timer heartbeat missed","provider_error":"Run stopped on a provider error",
     "check_dropped":"Check dropped by a broker restart","drain_left":"Broker left paused after an install",
     "uncertain_hold":"Uncertain release holds the queue",
-    "helper_outdated":"Host helper older than the broker","app_offline":"The app can't look up outside names","install_uncommitted":"Broker install live and uncommitted",
+    "helper_outdated":"Host helper older than the broker","app_offline":"The app can't look up outside names",
+    "container_down":"The tool worker or browser container is down","install_uncommitted":"Broker install live and uncommitted",
     "audit_paused":"Build auditors paused","audit_question":"Release waits for your answer to its build audit",
     "test_by_chance":"Broker test fails by chance","release_fault":"Release failed on a fault of the broker",
     "closeout_stuck":"Released, but its closing step keeps being refused",
@@ -1131,12 +1132,13 @@ def incident_view(row,now):
             "fix_task":row["fix_task"],"fix_commit":None}
 
 # Checks the steward's rules against open jobs and recent events and returns what is blocked now.
-def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900,paused=False):
+def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900,paused=False,installing=None):
     """Findings: dicts of rule, key (rule plus task, session or timer), since, summary, owner names, detail and
     waiting_on_user. jobs are the broker's queued, running or revoked jobs; events and heartbeats are EventLog.recent
     rows (an interrupted check among the jobs is one a restart cut off that is still its open task's latest check);
     live_tasks the labels of open tasks; busy whether any build or check runs; paused whether a broker install holds or
-    drains the queue, so a queued job is not stuck. Jobs waiting for one task's install share one finding."""
+    drains the queue, so a queued job is not stuck; installing maps each task whose broker install is under way to when it was
+    last asked for, so a refusal before that is over. Jobs waiting for one task's install share one finding."""
     p={**STEWARD_DEFAULTS,**(policy or {})};found={}
     def add(rule,ident,since,summary,threshold,task=None,session_name=None,session_id=None,timer=None,detail=None,user=False):
         if now-since<threshold:return
@@ -1222,6 +1224,8 @@ def detect(now,policy,jobs,events,heartbeats,live_tasks,busy,stall_seconds=900,p
             p["approval_waiting_seconds"],task=task,session_name=name,session_id=sid,detail=detail,user=True)
     for tree,(kind,at,task,name,sid,detail) in installs.items():
         if kind!="install_refused"or(task and task not in live_tasks):continue
+        # Its owner asked again: the new try can wait long for its audit and a gap before the installer logs install_requested.
+        if(installing or{}).get(task,0)>at:continue
         add("install_refused",task or tree[:16],at,"Broker install of %s was refused: %s"%(task or tree[:12],str(detail.get("reason")or"no reason given")[:300]),
             p["install_refused_seconds"],task=task,session_name=name,session_id=sid,detail=detail)
     beats={}

@@ -35,7 +35,7 @@ class StewardExtraRulesTests(unittest.TestCase):
             _uncertain_incidents=lambda now: finding("uncertain_hold", "job-1"),
             _helper_incidents=lambda now: finding("helper_outdated", "abc"),
             _install_incidents=lambda now: finding("install_uncommitted", "task-1:100"),
-            _audit_incidents=lambda now: {}, _offline_incidents=lambda now: {},
+            _audit_incidents=lambda now: {}, _offline_incidents=lambda now: {}, _container_incidents=lambda now: {},
             _late_audit_incidents=lambda now: {}, _chance_incidents=lambda now: {},
             _release_fault_incidents=lambda now: {}, _closeout_incidents=lambda now: {},
             _maintenance=lambda: {}, _install_hold=lambda: None, steward_auto=lambda: None, steward_agent=lambda: "")

@@ -406,6 +406,19 @@ class StaleTaskTests(unittest.TestCase):
             shutil.rmtree(item8["workspace_path"])
             with patch.object(self.broker, "_stale_git", return_value=subprocess.CompletedProcess([], 128, b"", b"")):
                 self.assertEqual(self.prune(1.1)["git-error-release"]["action"], "keep")
+
+    def test_release_start_is_an_exact_time_for_git_not_a_day_of_the_month(self):
+        # Without a time zone git reads "@1" as the 1st of this month at the current time, which hid older commits.
+        with patch.dict("os.environ", {"GIT_AUTHOR_DATE": "1000000000 +0000", "GIT_COMMITTER_DATE": "1000000000 +0000"}):
+            root, head = self.git_checkout({"src/a.txt": "published\n"})
+        with patch.object(host, "SOURCE", root):
+            _, item = self.released("early-release", {"v3/src/a.txt": "published\n"})
+            job = self.broker.jobs[item["job_id"]]
+            job["started_at"] = 1
+            self.assertEqual(self.broker._stale_committed(job), ([], [head]))
+            job["started_at"] = 1000000001  # the commit is older than the release: it does not count
+            self.assertEqual(self.broker._stale_committed(job), (["src/a.txt"], []))
+
     def test_policy_validation(self):
         for invalid in ({"mode": "delete"}, {"delete_after_seconds": 5}, {"archive_after_seconds": 7 * DAY}, {"keep": "x"}, {"orphan_release_seconds": True}):
             self.policy(invalid)

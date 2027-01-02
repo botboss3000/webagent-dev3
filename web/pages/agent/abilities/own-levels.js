@@ -53,7 +53,7 @@ export function buildOwnLevels({ data, levelId, canEdit, request, scope, status 
     list.append(row);
   }
   const row = blockRow({ icon: GLOBE_ICON, name: "In the person's own browser", desc: 'What each tool may do there', content });
-  // Shown only while the setting is Own or Both, and follows a change to it without a reload.
+  // Shown only while the setting is Own, Both or My browser, then server, and follows a change to it without a reload.
   const follow = () => {
     row.hidden = !usesOwn(data.settings?.browser_control?.browser);
     if (row.hidden) row._closeRow();

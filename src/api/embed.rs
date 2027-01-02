@@ -7,6 +7,7 @@ use super::{
     Query, Request, Response, Sha256, State, StatusCode, Value,
 };
 use crate::store::StoreRootExt;
+use appcore_client_pass_host as client_pass;
 use axum::response::IntoResponse;
 use axum::Extension;
 use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
@@ -632,12 +633,16 @@ pub(super) async fn descriptor(
         .accounts_repository()
         .website_guests(&group, origin)
         .await?;
+    let website_sign_in = !is_app_origin(origin, &webagent_webapp::pages::public_origin())
+        && client_pass::offered(&app, &group).await;
     let mut response = Json(json!({
         "welcome": welcome,
         // Whether somebody without an account may chat here.
         "visitors": visitors,
         // An agent with accounts of its own: its widget has no sign-in.
         "guests_only": !group.is_app(),
+        // The client's own page says who is signed in there (docs/website-sign-in.md).
+        "sign_in": {"website": website_sign_in},
         // Under what name the browser keeps the guest it has on this website: one for all agents
         // with the same accounts. It says nothing about the group.
         "guest_scope": guest_scope,
@@ -915,7 +920,9 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     {
         return Err(denied());
     }
-    let token = format!("{}{}", uuid(), uuid());
+    // One for a website's pass has a letter in front, so each is looked up in one place.
+    let by_pass = doc["pass"].is_object();
+    let token = format!("{}{}{}", if by_pass { "p" } else { "" }, uuid(), uuid());
     let id = uuid();
     let expires = (now() + 3600).min(doc["auth_expires"].as_u64().unwrap_or(u64::MAX));
     let mut value = doc.clone();
@@ -927,10 +934,16 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     value["expires"] = json!(expires);
     value["user_id"] = json!(user);
     value["generation"] = account["generation"].clone();
-    let credential_key = format!("embed:credential:{}", digest(&json!(token)));
+    let credential_key = credential_key(&token).ok_or_else(denied)?;
     value["credential_key"] = json!(credential_key);
-    app.store.put(&credential_key, &value).await?;
-    let resume = keep_resume(app, doc, &value).await?;
+    // After a pass nothing is kept to come back with: the page gives a new pass.
+    let resume = if by_pass {
+        client_pass::credential::keep(app, &credential_key, user, &value).await?;
+        None
+    } else {
+        app.store.put(&credential_key, &value).await?;
+        Some(keep_resume(app, doc, &value).await?)
+    };
     // The descriptor drew a visitor's chat; anyone above that gets their own level's files.
     let viewer = Viewer::of(&access);
     let web_chat = if viewer.is_visitor() {
@@ -942,9 +955,21 @@ async fn issue(app: &App, doc: &Value, account: &Value) -> Api {
     let browser = webagent_browser_relay::available(&app.store, user, agent)
         .await
         .unwrap_or(false);
-    Ok(Json(
-        json!({"browser":browser,"web_chat":web_chat,"token":token,"credential_id":id,"expires_at":expires,"resume_token":resume.0,"resume_expires_at":resume.1,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}}),
-    ))
+    let mut answer = json!({"browser":browser,"web_chat":web_chat,"token":token,"credential_id":id,"expires_at":expires,"user":{"user_id":user,"user":account["username"],"role":account["role"],"is_guest":principal.role==access::Role::Guest}});
+    if let Some((token, expires)) = resume {
+        answer["resume_token"] = json!(token);
+        answer["resume_expires_at"] = json!(expires);
+    }
+    Ok(Json(answer))
+}
+/// Where the credential `token` is stored; `None` when it cannot be one.
+fn credential_key(token: &str) -> Option<String> {
+    let prefix = match token.len() {
+        72 => "embed:credential:",
+        73 if token.starts_with('p') => client_pass::credential::PREFIX,
+        _ => return None,
+    };
+    Some(format!("{prefix}{}", digest(&json!(token))))
 }
 /// Live credentials one resume token keeps: one per open tab or page load within the hour;
 /// issuing another removes the oldest, so browsing many pages does not fill the per-address cap.
@@ -1256,6 +1281,104 @@ pub(super) async fn guest(
     )
     .await
 }
+/// Lets in the person a pass from the client's own server vouches for (docs/website-sign-in.md).
+/// Every pass that is not accepted gets the same answer; why is in the owner's list.
+pub(super) async fn identify(
+    State(app): State<App>,
+    Path(id): Path<String>,
+    peer: Option<Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Api {
+    use client_pass::identify::{Answer, Asked};
+    first_party_required(&app, &headers)?;
+    let origin = required(&body, "origin", 256)?;
+    let config = allowed(&app, &id, origin).await?;
+    // A pass is for the client's own websites; the app's pages have a sign-in of their own.
+    if is_app_origin(origin, &webagent_webapp::pages::public_origin()) {
+        return Err(denied());
+    }
+    widget_serves(&app, &id).await?;
+    let client = crate::account_authentication::throttle_client(&app, peer, &headers)?;
+    let guest = site_guest(&app, origin, body["guest_token"].as_str()).await?;
+    let asked = Asked {
+        agent: &id,
+        group: accounts_of(&app, &id).await?,
+        origin,
+        client,
+        pass: body["pass"].as_str().unwrap_or_default(),
+        guest: guest
+            .as_ref()
+            .map(|(id, generation)| client_pass::identify::KnownGuest { id, generation }),
+    };
+    let arrived = match client_pass::identify::identify(&app, asked).await? {
+        Answer::In(arrived) => arrived,
+        Answer::Refused => {
+            return Err(ApiError(
+                StatusCode::FORBIDDEN,
+                appcore_client_pass::REFUSED.into(),
+            ))
+        }
+        Answer::TooMany => {
+            return Err(ApiError(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Try again in one minute".into(),
+            ))
+        }
+    };
+    let user = arrived.account["user_id"].as_str().ok_or_else(denied)?;
+    if arrived.was_guest {
+        forget_visitor(&app, user).await?;
+    }
+    // Before the level is read. At every pass: an earlier one may have been cut short, or the guest
+    // had chatted with another agent of the group too.
+    app.store.forget_guest_entry(user, &id).await?;
+    let doc = json!({"agent_id":id,"origin":origin,"revision":config["revision"],
+        "auth_expires":arrived.expires,"pass":arrived.vouched});
+    let credential = issue(&app, &doc, &arrived.account).await?;
+    // On the agent's People list at once, not from the first chat on: their name there is made up,
+    // so the owner could not find them by it to block them. Changes no access.
+    app.store.record_agent_visit(user, &id).await?;
+    Ok(credential)
+}
+/// The guest whose own `token` this browser still has from the same website: ID and generation.
+/// Anything else is no guest, and the person is let in without one.
+async fn site_guest(
+    app: &App,
+    origin: &str,
+    token: Option<&str>,
+) -> anyhow::Result<Option<(String, String)>> {
+    let Some(token) = token.filter(|token| token.len() == 72) else {
+        return Ok(None);
+    };
+    let key = format!("embed:resume:{}", digest(&json!(token)));
+    let Some(doc) = app.store.get(&key).await? else {
+        return Ok(None);
+    };
+    // With `auth_key` it came from a sign-in in the app, not from a guest.
+    let usable = doc["origin"] == origin
+        && doc["expires"].as_u64().unwrap_or(0) > now()
+        && doc["auth_key"].is_null();
+    let text = |field: &str| doc[field].as_str().map(str::to_owned);
+    Ok(text("user_id").zip(text("generation")).filter(|_| usable))
+}
+/// Ends the credential it is called with; the page removes what it shows and keeps.
+pub(super) async fn sign_out(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<String>,
+) -> Api {
+    let key = identity["_auth_key"].as_str().ok_or_else(denied)?;
+    if identity["_embed_agent"] != id.as_str() {
+        return Err(denied());
+    }
+    if identity["pass"].is_object() {
+        client_pass::credential::end(&app, key).await?;
+    } else {
+        app.store.delete(key).await?;
+    }
+    Ok(Json(json!({"signed_out":true})))
+}
 /// The group of accounts of agent `id`.
 async fn accounts_of(
     app: &App,
@@ -1312,7 +1435,8 @@ pub(crate) async fn widget_trial_service(app: App) {
 }
 /// One pass at `now`: each owner whose row is due is read again (tier, trial start) and gets
 /// the notice now due, if any; the row then moves to the next notice or goes. A notice that
-/// cannot be written, or whose owner's record cannot be read, is tried again in an hour. Returns how many notices were sent.
+/// cannot be written, because the owner's record or own database cannot be read or does not open,
+/// is tried again in an hour and holds up no other owner. Returns how many notices were sent.
 pub(crate) async fn widget_trial_notices(app: &App, now: u64) -> anyhow::Result<usize> {
     let pool = &app.store.app_pool;
     let mut sent = 0;
@@ -1339,17 +1463,13 @@ pub(crate) async fn widget_trial_notices(app: &App, now: u64) -> anyhow::Result<
         let (notice, mut next) = widget_trial::due_visit(&limits, started, now);
         if let (Some(notice), Some(started)) = (notice, started) {
             let ends = widget_trial::trial_end(started, limits.widget_trial_days.unwrap_or(0));
-            match app
-                .store
-                .for_user(&owner)
-                .await?
-                .add_notice(
-                    notice.kind(),
-                    notice.severity(),
-                    &widget_trial_message(notice, ends),
-                )
-                .await
-            {
+            let text = widget_trial_message(notice, ends);
+            let written = async {
+                let own = app.store.for_user(&owner).await?;
+                let added = own.add_notice(notice.kind(), notice.severity(), &text);
+                added.await
+            };
+            match written.await {
                 Ok(()) => sent += 1,
                 Err(error) => {
                     tracing::warn!(%error, "Widget trial notice not written; trying again later");
@@ -1402,6 +1522,9 @@ pub(crate) async fn credential_valid(app: &App, doc: &Value) -> bool {
         return false;
     };
     if doc["expires"].as_u64().unwrap_or(0) <= now() || !source_valid(app, doc).await {
+        return false;
+    }
+    if !doc["pass"].is_null() && !client_pass::credential::holds(app, key, &doc["pass"]).await {
         return false;
     }
     let config = allowed(app, agent, doc["origin"].as_str().unwrap_or(""))
@@ -1659,9 +1782,8 @@ pub(crate) async fn bearer(app: &App, request: &mut Request) -> std::result::Res
         .get("authorization")
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
-        .filter(|t| t.len() == 72)
         .ok_or_else(unauthorized)?;
-    let auth_key = format!("embed:credential:{}", digest(&json!(token)));
+    let auth_key = credential_key(token).ok_or_else(unauthorized)?;
     let mut doc = app.store.get(&auth_key).await?.ok_or_else(unauthorized)?;
     if !credential_valid(app, &doc).await {
         // A paused widget says so instead of asking the visitor to sign in again.
@@ -4149,6 +4271,39 @@ mod tests {
         assert_eq!(trial_due(&app, &whole).await, None);
     }
 
+    /// An owner's own database that does not open holds up no other owner's notice (#1058).
+    #[tokio::test]
+    async fn a_database_that_does_not_open_holds_up_no_other_trial_notice() {
+        const NOW: u64 = 40 * 86_400;
+        let (root, app) = crate::runtime_tests::fixture().await;
+        let mut free = app.store.entitlement_tier("free").await.unwrap().unwrap();
+        let revision = free.revision;
+        free.owner_limits.widgets = Some(Widgets::Trial);
+        free.owner_limits.widget_trial_days = Some(30);
+        app.store
+            .save_entitlement_tier(free, revision)
+            .await
+            .unwrap();
+        let shut = widget_member(&app, "shut-owner").await;
+        let next = widget_member(&app, "next-owner").await;
+        for (owner, at) in [(&shut, 1_000), (&next, 1_001)] {
+            set_trial_start(&app, owner, 1).await;
+            webagent_engine::due::set(&app.store.app_pool, owner, WIDGET_TRIAL_DUE, Some(at))
+                .await
+                .unwrap();
+        }
+        app.store.user_states.write().await.remove(&shut);
+        let folder = root.path().join("user_data").join(&shut);
+        let _ = std::fs::remove_dir_all(&folder);
+        // A folder where the file belongs: it opens as no database.
+        std::fs::create_dir_all(folder.join(format!("{shut}.db"))).unwrap();
+        assert!(app.store.for_user(&shut).await.is_err());
+        assert_eq!(widget_trial_notices(&app, NOW).await.unwrap(), 1);
+        let retry = Some(NOW + WIDGET_TRIAL_RETRY);
+        assert_eq!(trial_due(&app, &shut).await, retry);
+        assert_eq!(trial_due(&app, &next).await, None);
+    }
+
     /// Free owners get one 30-day widget trial covering all their agents, starting at the first
     /// widget turned on; after it widgets pause (settings and chats kept) until the owner's
     /// plan includes widgets, which a second sign-in changes for the widget's next request.
@@ -5006,13 +5161,14 @@ mod shared_scope_tests {
                     .map(move |method| (method.to_owned(), concrete(route.path)))
             })
             .collect();
-        // 64: the browser in the chat for signed-in people (user decision 2026-12-31). Before it 57: unarchive follows archive for widget visitors (Action::Archive). Before it 56: links,
+        // 65: sign-out, which ends only the credential it is called with (website pass, plan accepted 2026-12-28).
+        // Before it 64: the browser in the chat for signed-in people (user decision 2026-12-31). Before it 57: unarchive follows archive for widget visitors (Action::Archive). Before it 56: links,
         // people and the answer to the agent's request for help. Before them 47: Report an issue follows the level too. Before it 46: the chat actions a member level may hold (user decision 2026-12-23), checked per
         // level in `website_action`. Before them 38: a signed-in person answers their own issue
         // report card in the widget; the handler refuses guests.
         assert_eq!(
             listed.len(),
-            64,
+            65,
             "the routes a website chat may call changed: confirm that with the user, then set this count and \
              `allowed.len()` in src/api/credential_routes_tests.rs"
         );

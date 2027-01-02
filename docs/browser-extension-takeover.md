@@ -1,7 +1,7 @@
 ---
 status: spec
-summary: Browser Extension take-over and safety checks: take-over, failed loads, wait_for, hover, wheel, covers, the agent's bar, and whether a refused action started
-covers: web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/guard.js, web/browser-extension/guard.test.mjs, web/browser-extension/popup.*, web/browser-extension/core.js, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js
+summary: Browser Extension take-over and safety checks: take-over, failed loads, wait_for, hover, wheel, covers, secret fields, the agent's bar, whether a refused action started, and saving a sign-in
+covers: web/browser-extension/overlay.js, web/browser-extension/overlay.browser.test.mjs, web/browser-extension/secret.js, web/browser-extension/secret*.test.mjs, web/browser-extension/guard.js, web/browser-extension/guard.test.mjs, web/browser-extension/popup.*, web/browser-extension/core.js, web/browser-extension/driver-*.js, web/browser-extension/page.js, web/browser-extension/probe.js, web/browser-extension/settle.js, web/browser-extension/sign-ins*, web/browser-extension/signin-look.js, web/browser-extension/confirm.*
 ---
 
 # Browser Extension take-over and safety checks
@@ -75,8 +75,7 @@ Overview, linking and versions: [browser-extension.md](browser-extension.md); th
   boxes in its closed shadow root over every frame the call may not see (another site, a listed site
   the person has not agreed to, this app's own or a private host, a frame it cannot look into, and a
   frame that it or anything above it scales, turns, skews or zooms, since its inside cannot then be
-  mapped onto the window) and over every secret field (`type=password`, or any element whose
-  `autocomplete` is current-password, new-password, one-time-code or `cc-*`), in child frames and
+  mapped onto the window) and over every secret field ("Secret fields" below), in child frames and
   shadow roots too, and hides its own bar and pointer (`mask()` in `overlay.js`). It moves the
   overlay to the end of the page, and its host's styles are `!important`, so page CSS cannot make
   it see-through. Closed shadow roots: Firefox's script sees into them and covers what they hold;
@@ -100,9 +99,7 @@ Overview, linking and versions: [browser-extension.md](browser-extension.md); th
   site and take-over are checked again (`still()`), and any change drops the picture; `unmask()`
   always runs, and should it never come (the background stopped), the cover takes itself away
   after 15 s, so the second check refuses. No vault fill exists in the extension yet, so there is no
-  vault-filled field to mark; a later vault fill must add its fields to the cover. A password the
-  site itself shows in plain text (its own "show password" button turns the field into a text field
-  without an `autocomplete` mark) is visible in the picture, as it is in a read.
+  vault-filled field to mark; a later vault fill must add its fields to the cover.
   The result is `{image, mime, width, height, covered, url, title, tab}`: the image's base64 stays
   under 180,000 bytes (the server refuses results over 200 KB), made at most 1280 px wide first, then
   JPEG at quality 0.8, then 0.6, then 960 and 640 px wide, else refused; `url` is cut to 2048 and
@@ -181,3 +178,46 @@ started. The mark is set before the command is sent, so a timeout, detach or cra
 - Tested (0.15.0): node suites; on the sidekick in Chrome, a covered control (false), a click while taken over
   (false), and a take-over between move and press (true). In Firefox, a covered control (false); the popup
   cases cannot be driven there.
+
+## Secret fields (0.20.0)
+
+`secret.js` decides which fields hold a secret: a password, a one-time code, a PIN or a card. It is the rule of the browser
+inside the app (`isSecret` in `web/pages/agent/browser/agent-rules.js`; `secret.test.mjs` keeps the two equal): by type,
+by `autocomplete`, by the words in the name, id, placeholder, title, `aria-label` and label, a one-line field that says only
+"code" or "token" (one that says which code, such as "Discount code", is an ordinary field), and a row of 4 to 16 boxes for
+one sign in one form, or on a page outside forms (fewer say too little, and a crossword or sudoku has more). When in doubt a
+field is secret, so a small board game with a box for each sign counts too.
+
+- **Reads** give its value as dots, in both browsers, also in frames and in open shadow roots, whatever role its page gave
+  it; the options of such a list are left out. Chrome's driver looks the fields up in the DevTools tree (`secretFields` in
+  `driver-cdp.js`), closed shadow roots included, and names a button, label or heading around such a field without what the
+  field holds. On a page that cannot be checked within 10 s every field's value is dots, and so are the digits in names.
+  Firefox reads nothing in closed roots.
+- **Pictures** cover it (above), and the **caption** on the page shows dots while the agent types there.
+- A field stays secret once the extension saw it was one, also when its page renames it or turns a password into plain
+  letters ("show password"; the top page's own fields at any time, those in frames and shadow roots once a read, picture or
+  typing looked at them).
+- **Not recognised:** names in most other languages, a text beside the field that is not its label, boxes of a code without
+  a limit of one sign, more than 16 boxes outside forms (several codes), a label in the shadow root a field is shown in, and a code split over a page and its frame, unless something else about the field says so.
+
+This decides what is shown, not what the agent may do: typing into a password or code field in the person's own browser
+follows the same approval as any typing there. What a page writes outside a field, such as a code in a message, is read.
+
+## Saving a sign-in (0.22.0)
+
+When the person has control and signs in to a website in an agent tab, the extension can ask **Save this sign-in?**
+What is saved, for which agents and what the server checks: `docs/browser-sign-ins.md` "From the person's own browser".
+
+- `sign-ins.js` (background) holds what was typed, with the rules of the browser inside the app (`signin.js`, without
+  sessions): in memory only, gone after Save, Not now, five minutes, leaving the website, handing back, closing the tab,
+  unlinking, and when the background stops. Cookies are never read.
+- `overlay.js` reads the page (`signin-look.js`) only while the person has control and the server said that a login may be
+  saved there. Only what the person typed, or their browser filled in, counts. A look counts for the address it was taken at.
+- The card stands in the overlay's closed layer and names the website and the user. In Chrome Save counts only as the
+  person's own press, on a card that stood still in plain sight for 0.6 seconds: Chrome says itself whether anything lies
+  over it (`IntersectionObserver`, `trackVisibility`). Otherwise nothing is saved and the card says so.
+- Firefox cannot tell that, so each Save is asked again in a window of the extension (`confirm.html`), which no page can
+  cover or imitate. The layer's element is made in an empty document: a page that defines `webagent-overlay` as its own
+  element could otherwise open the closed layer in Firefox.
+- Never in private windows, draft checks or the person's other tabs, and never after an answer of 400 or more.
+- From that window Firefox asks once whether the extension may send a login (`authenticationInfo`, optional). Versions that cannot ask (before 140, Android 142) show no card.

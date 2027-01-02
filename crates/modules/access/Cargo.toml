@@ -4,6 +4,8 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
+# The limits of sign-in from a client's website are checked with the other access settings.
+appcore-client-pass = { path = "../client_pass" }
 webagent-platform = { path = "../../platform" }
 webagent-accounts = { path = "../accounts" }
 anyhow = "1"

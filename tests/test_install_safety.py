@@ -700,13 +700,11 @@ class FrontCheckTests(unittest.TestCase):
         self.assertIsNone(lifecycle.install_turn(self.state, "b", self.tasks, 200.0 + self.LIMIT + 1, 900, check_seconds=self.LIMIT))
         self.assertEqual([e["tree"] for e in self.queue()], ["a"])
 
-    def test_the_tests_are_those_naming_a_changed_module(self):
-        folder = self.tree()
-        self.assertEqual(lifecycle.front_test_names(folder / "v3/tests", ["lifecycle.py"]), ["test_life"])
-        self.assertEqual(lifecycle.front_test_names(folder / "v3/tests", ["host.py"]), [])
+    PASSED = {"passed": True, "files": ["test_life"], "inputs": {"tests": "t1"}, "ran": 1, "gate_proof": {"inputs": {"tests": "t1"}, "files": ["test_life"], "whole": []}}
+    FAILED = {"passed": False, "files": ["test_life"], "inputs": {"tests": "t1"}, "ran": 1, "failed": ["test_life.T.test_x"]}
 
-    def run_turn(self, runner, stack_again=None, test=None):
-        folder = self.tree(test=test)
+    def run_turn(self, runner, stack_again=None):
+        folder = self.tree()
         code = folder / "v3/build-service"
         with patch.object(lifecycle, "run_front_tests", runner):
             return lifecycle.front_turn(self.value, folder, code, [], {"a": ("task-a", "open"), "b": ("task-b", "open")}, SETTINGS,
@@ -715,82 +713,73 @@ class FrontCheckTests(unittest.TestCase):
     def test_a_passing_check_installs_those_bytes_and_is_reused_for_them(self):
         self.two_waiting()
         calls = []
-        def runner(value, tree, code, names, timeout, scratch):
-            calls.append((Path(code).name, names, timeout))
-            return "test_x ... ok\nRan 1 test\nOK\n", True
+        def runner(value, tree, code, ask, timeout, config_path):
+            calls.append((Path(code).name, ask, timeout))
+            return {"passed": True, "reused": True} if ask["previous"] else self.PASSED
         code, result = self.run_turn(runner)
         self.assertTrue(result["passed"])
-        self.assertEqual(calls, [("build-service", ["test_life"], self.LIMIT)])
+        self.assertEqual(calls, [("build-service", {"task": "task-a", "holders": [], "previous": None}, self.LIMIT)])
+        self.assertEqual(result["gate_proof"], self.PASSED["gate_proof"])
         self.assertEqual([e["tree"] for e in self.queue()], ["a", "b"])
         self.assertNotIn("checking_since", self.queue()[0])
-        # The same bytes again: the receipt is reused, nothing runs.
+        # The same bytes again: the check is told what passed before and finds nothing to run.
         lifecycle.remove_tree(self.root / "trees")
-        self.assertTrue(self.run_turn(runner)[1]["reused"])
-        self.assertEqual(len(calls), 1)
+        again = self.run_turn(runner)[1]
+        self.assertTrue(again["reused"])
+        self.assertEqual(calls[1][1]["previous"], {"inputs": {"tests": "t1"}, "files": ["test_life"]})
+        self.assertEqual(again["gate_proof"], self.PASSED["gate_proof"])
+
+    def test_a_pass_on_other_code_is_never_offered_for_reuse(self):
+        calls = []
+        def runner(value, tree, code, ask, timeout, config_path):
+            calls.append(ask["previous"])
+            return self.PASSED
+        self.run_turn(runner)
+        lifecycle.remove_tree(self.root / "trees")
+        folder = self.tree(changed=b"x = 3\n")
+        lifecycle.front_check(self.value, folder / "v3/build-service", folder, SETTINGS, runner=runner)
+        self.assertEqual(calls, [None, None])
 
     def test_a_failing_front_gives_the_turn_to_the_next_change_with_notes(self):
         self.two_waiting()
-        failing = "ERROR: test_x (test_life.T.test_x)\nRan 1 test\nFAILED (errors=1)\n"
-        runner = lambda value, tree, code, names, timeout, scratch: (failing, True) if Path(code).name == "build-service" else ("Ran 1 test\nOK\n", True)
         with self.assertRaisesRegex(RuntimeError, "front check failed.*test_life.T.test_x"):
-            self.run_turn(runner)
+            self.run_turn(lambda *a: self.FAILED)
         self.assertEqual([e["tree"] for e in self.queue()], ["b"])
         self.assertEqual([n[0] for n in self.notes], ["task-a", "task-b"])
         self.assertIn("test_life.T.test_x", self.notes[0][1])
 
-    def test_a_failure_the_installed_release_has_too_is_known(self):
-        failing = "FAIL: test_x (test_life.T.test_x)\nRan 1 test\nFAILED (failures=1)\n"
-        code, result = self.run_turn(lambda *a: (failing, True))
-        self.assertTrue(result["passed"])
-        self.assertEqual(result["known"], ["test_life.T.test_x"])
+    def test_a_check_that_hangs_or_cannot_run_fails_the_turn(self):
+        def broken(*args):
+            raise RuntimeError("the front check could not run: OSError: no docker")
+        for reply, why in ((lambda *a: {"passed": False, "error": "the front check passed its upper limit (1200 s) and was stopped"}, "upper limit"),
+                           (broken, "no docker")):
+            with self.subTest(why):
+                lifecycle.remove_tree(self.root / "trees")
+                lifecycle.leave_install_queue(self.state, "b")
+                self.two_waiting()
+                with self.assertRaisesRegex(RuntimeError, why):
+                    self.run_turn(reply)
+                self.assertEqual([e["tree"] for e in self.queue()], ["b"])
 
-    def test_a_new_or_edited_test_failing_on_both_releases_is_refused(self):
-        self.two_waiting()
-        failing = "FAIL: test_x (test_life.T.test_x)\nRan 1 test\nFAILED (failures=1)\n"
-        calls = []
-        def runner(*args):
-            calls.append(Path(args[2]).name)
-            return failing, True
-        edited = b'lifecycle = load("build-service/lifecycle.py")\n# new test\n'
-        with self.assertRaisesRegex(RuntimeError, "test_life.T.test_x"):
-            self.run_turn(runner, test=edited)
-        # The installed release is never asked: an edited test module cannot hold a known failure.
-        self.assertEqual(calls, ["build-service"])
+    def test_the_holders_trees_go_with_their_merged_code(self):
+        """#725: another task's merged code changed what its own tests expect; only its trees' tests fit it."""
+        folder, seen = self.tree(), []
+        Path(self.value["install_root"]).mkdir(parents=True, exist_ok=True)
+        (Path(self.value["install_root"]) / lifecycle.LINEAGE).write_text(json.dumps([{"tree": "c", "release": "r", "merged_trees": ["d"]}]))
+        def runner(value, tree, code, ask, timeout, config_path):
+            seen.append((ask["holders"], config_path))
+            return self.PASSED
+        code = folder / "v3/build-service"
+        with patch.object(lifecycle, "run_front_tests", runner):
+            lifecycle.front_turn(self.value, folder, code, [{"file": "host.py", "tree": "c"}], self.tasks, SETTINGS, lambda: (code, []), config_path="/c.json")
+        self.assertEqual(seen, [(["c", "d"], "/c.json")])
 
-    def test_a_changed_shared_test_helper_makes_no_failure_known(self):
-        folder = self.tree()
-        self.assertEqual(lifecycle.tree_tests_unchanged(folder, {"test_life"}), {"test_life"})
-        (folder / "v3/tests/support.py").write_text("HELPER = 2\n")
-        self.assertEqual(lifecycle.tree_tests_unchanged(folder, {"test_life"}), set())
-
-    def test_the_receipt_covers_the_test_files_too(self):
-        ok = lambda *a: ("Ran 1 test\nOK\n", True)
-        self.assertTrue(self.run_turn(ok)[1]["passed"])
-        lifecycle.remove_tree(self.root / "trees")
-        result = self.run_turn(ok, test=b'lifecycle = load("build-service/lifecycle.py")\n# edited\n')[1]
-        self.assertNotIn("reused", result)
-
-    def test_the_installed_release_run_gets_only_what_is_left_of_the_limit(self):
-        failing = "FAIL: test_x (test_life.T.test_x)\nRan 1 test\nFAILED (failures=1)\n"
-        limits = []
-        import itertools
-        # Calls: the result's "at", the check's start, then the time left before the installed release's run.
-        clock = itertools.chain([1000.0, 1000.0], itertools.repeat(1000.0 + self.LIMIT - 100))
-        def runner(value, tree, code, names, timeout, scratch):
-            limits.append(timeout)
-            return failing, True
-        # lifecycle.time is the shared time module: only this test's thread reads the fake clock, so tests
-        # running beside it neither use up its readings nor see fake time (issue 750).
-        real, me = time.time, threading.current_thread()
-        with patch.object(lifecycle.time, "time", lambda: next(clock) if threading.current_thread() is me else real()):
-            self.run_turn(runner)
-        self.assertEqual(limits, [self.LIMIT, 100])
-
-    def test_a_hung_check_fails_the_turn(self):
-        self.two_waiting()
-        with self.assertRaisesRegex(RuntimeError, "upper limit"):
-            self.run_turn(lambda *a: ("", False))
-        self.assertEqual([e["tree"] for e in self.queue()], ["b"])
+    def test_a_chance_failure_is_recorded_for_the_steward(self):
+        folder, spooled = self.tree(), []
+        row = {"test": "test_life.T.test_x", "file": "tests/test_life.py", "file_sha256": "0", "error": ""}
+        with patch.object(lifecycle, "steward_spool", lambda *a: spooled.append(a[1:])):
+            result = lifecycle.front_check(self.value, folder / "v3/build-service", folder, SETTINGS, runner=lambda *a: {**self.PASSED, "by_chance": [row]})
+        self.assertEqual((result["passed"], result["by_chance"], spooled), (True, ["test_life.T.test_x"], [("test_by_chance", row)]))
 
     def test_stacked_bytes_that_change_during_the_check_are_checked_again(self):
         self.two_waiting()
@@ -798,9 +787,9 @@ class FrontCheckTests(unittest.TestCase):
         other.mkdir()
         (other / "lifecycle.py").write_bytes(b"x = 2\ny = 3\n")
         seen = []
-        def runner(value, tree, code, names, timeout, scratch):
+        def runner(value, tree, code, *rest):
             seen.append((Path(code) / "lifecycle.py").read_bytes())
-            return "Ran 1 test\nOK\n", True
+            return self.PASSED
         stale = [{"file": "lifecycle.py", "task_id": "task-c"}]
         code, result = self.run_turn(runner, lambda: (other, stale))
         self.assertEqual(code, other)
@@ -814,7 +803,7 @@ class FrontCheckTests(unittest.TestCase):
         folder = self.tree()
         with self.assertRaisesRegex(RuntimeError, "needs a front-check pass"):
             lifecycle.front_checked(self.value, folder, merged)
-        ok = lambda *a: ("Ran 1 test\nOK\n", True)
+        ok = lambda *a: self.PASSED
         with patch.object(lifecycle, "run_front_tests", ok):
             lifecycle.front_turn(self.value, folder, merged, [{"file": "lifecycle.py"}], self.tasks, SETTINGS, lambda: (merged, []))
         self.assertTrue(lifecycle.front_checked(self.value, folder, merged)["passed"])
@@ -856,62 +845,56 @@ class FrontCheckTests(unittest.TestCase):
         self.assertEqual([e["tree"] for e in self.queue()], ["b", "a"])
         self.assertIsNone(lifecycle.yield_turn(self.state, "a", 401.0))
 
-    def test_the_scratch_holds_the_trees_whole_v3_folder_with_the_install_bytes_as_its_broker(self):
-        """Review 12-23 M2-1: tests read repo files beside tests/ (the guard test reads Dockerfile, deploy.sh, build.rs),
-        so a task editing test_admin_build.py and host.py must find them in the scratch, as python_test_check does."""
-        folder = self.tree()
-        (folder / "v3/Dockerfile").write_text("FROM x\n")
-        (folder / "v3/target/debug").mkdir(parents=True)
-        (folder / "v3/target/debug/big").write_text("artifact")
-        (folder / "v3/data").mkdir()
-        (folder / "v3/data/admin.db").write_text("private snapshot")
-        (folder / "v3/tests/test_admin_build.py").write_text("edited\n")
-        code = self.root / "merged"
-        code.mkdir()
-        (code / "host.py").write_text("merged host\n")
-        seen = {}
-        def run(command, **kwargs):
-            if command[:2] == ["docker", "run"]:
-                scratch = self.root / "scratch" / "v3"
-                seen.update(dockerfile=(scratch / "Dockerfile").is_file(), target=(scratch / "target").exists(),
-                            data=(scratch / "data").exists(),
-                            test=(scratch / "tests/test_admin_build.py").read_text(),
-                            host=(scratch / "build-service/host.py").read_text(),
-                            tree_broker=(scratch / "build-service/lifecycle.py").exists())
-            return subprocess.CompletedProcess(command, 0, "Ran 1 test\nOK\n", "")
-        value = {**self.value, "scheduler": {"ui_test_image": "sha256:" + "0" * 64}, "app_uid": 1100, "app_gid": 1100}
-        with patch.object(lifecycle.subprocess, "run", run), patch.object(lifecycle, "bounded_run", lambda command, timeout: run(command)):
-            output, finished = lifecycle.run_front_tests(value, folder, code, ["test_admin_build"], 60, self.root / "scratch")
-        self.assertTrue(finished)
-        self.assertEqual(len(value["_front_copy_seconds"]), 1)  # the copy time front_check keeps in its receipt
-        self.assertEqual(seen, {"dockerfile": True, "target": False, "data": False, "test": "edited\n", "host": "merged host\n", "tree_broker": False})
-
-    def test_the_front_check_removes_only_its_own_container(self):
-        """Its docker rm (listed in test_boot_supervisor KNOWN) targets only the name run_front_tests made in the same
-        call: webagent-front-check-<tree>, a prefix no app, runtime or other broker container name starts with."""
-        folder = self.tree()
-        code = self.root / "merged"
-        code.mkdir()
-        commands = []
-        leftover = "webagent-front-check-" + "c" * 16  # another tree's, from a trial killed from outside
+    def child(self, answer, listed=""):
+        """run_front_tests with its child answering answer (stdout, exit code); returns (result or error, commands, child's call)."""
+        commands, calls = [], []
         def run(command, **kwargs):
             commands.append(command)
-            if command[:2] == ["docker", "run"]:
-                raise subprocess.TimeoutExpired(command, 1)
             if command[:2] == ["docker", "ps"]:
                 self.assertIn("name=^/webagent-front-check-", command)
-                return subprocess.CompletedProcess(command, 0, leftover + "\nwebagent-front-check-evil;x\n", "")
+                return subprocess.CompletedProcess(command, 0, listed, "")
+            if "front-run" in command:
+                calls.append((command, kwargs))
+                if isinstance(answer, Exception):
+                    raise answer
+                return subprocess.CompletedProcess(command, answer[1], answer[0], "Traceback\nOSError: no docker\n")
             return subprocess.CompletedProcess(command, 0, "", "")
-        value = {**self.value, "scheduler": {"ui_test_image": "sha256:" + "0" * 64}, "app_uid": 1100, "app_gid": 1100}
-        with patch.object(lifecycle.subprocess, "run", run), patch.object(lifecycle, "bounded_run", lambda command, timeout: run(command)):
-            lifecycle.run_front_tests(value, folder, code, ["test_life"], 1, self.root / "scratch")
-        run_name = next(c[c.index("--name") + 1] for c in commands if c[:2] == ["docker", "run"])
+        # The install's own check runs these tests as an account without a name.
+        account = SimpleNamespace(pw_name="svc", pw_uid=os.getuid(), pw_gid=os.getgid(), pw_dir="/home/svc")
+        with patch.object(lifecycle.subprocess, "run", run), patch.object(lifecycle.pwd, "getpwnam", lambda _name: account), \
+                patch.object(lifecycle.os, "getgrouplist", lambda _name, gid: [gid]):
+            try:
+                result = lifecycle.run_front_tests({**self.value, "service_account": "svc"}, self.root / "trees" / ("a" * 64), "/code",
+                                                   {"task": "task-a", "holders": []}, 60, "/c.json")
+            except RuntimeError as error:
+                result = str(error)
+        return result, commands, calls[0]
+
+    def test_root_hands_the_whole_check_to_the_service_account(self):
+        """#480: root listed and read the task tree's test files by path, where that account could swap a folder for a link."""
+        result, commands, (command, kwargs) = self.child(('importing\n{"passed": true, "files": ["test_life"]}\n', 0))
+        self.assertEqual(result, {"passed": True, "files": ["test_life"]})
+        self.assertEqual(command[3:], [str(Path(lifecycle.__file__).resolve()), "front-run", "--config", "/c.json", "--install-tree", "a" * 64, "--code", "/code"])
+        self.assertEqual((kwargs["user"], json.loads(kwargs["input"])), (os.getuid(), {"task": "task-a", "holders": [], "seconds": 60}))
+        source = (ROOT / "build-service/lifecycle.py").read_text()
+        for name in ("front_check", "front_turn", "run_front_tests"):
+            body = source[source.index("\ndef %s(" % name):]
+            self.assertNotIn("v3/tests", body[:body.index("\ndef ", 1)], name)
+
+    def test_a_child_without_an_answer_is_never_a_pass(self):
+        for answer, why in ((("", 1), "could not run: OSError: no docker"), (('{"passed": true}', 1), "could not run"), (("not json", 0), "could not run"),
+                            (('{"passed": "yes"}', 0), "could not run"), (subprocess.TimeoutExpired("x", 1), "no answer within 360 s")):
+            with self.subTest(answer):
+                self.assertIn(why, self.child(answer)[0])
+
+    def test_the_front_check_removes_only_its_own_container(self):
+        """Its docker rm (listed in test_boot_supervisor KNOWN) targets only front-check names: webagent-front-check-<tree>,
+        a prefix no app, runtime or other broker container name starts with."""
+        leftover, own = "webagent-front-check-" + "c" * 16, "webagent-front-check-" + "a" * 16
+        _result, commands, _call = self.child(("{}", 0), leftover + "\nwebagent-front-check-evil;x\n")
         removed = [c[-1] for c in commands if c[:2] == ["docker", "rm"]]
-        self.assertEqual(run_name, "webagent-front-check-" + folder.name[:16])
-        # Before the run: every leftover front-check container (a malformed name is skipped) and its own; after the
-        # timeout its own. Nothing else.
-        self.assertEqual(removed, sorted([leftover, run_name]) + [run_name])
-        self.assertLess(commands.index(["docker", "rm", "-f", leftover]), [c[:2] for c in commands].index(["docker", "run"]))
+        # Before the run every leftover front-check container (a malformed name is skipped) and its own; its own again after it.
+        self.assertEqual(removed, [own, leftover, own])
         # Every container name literal in the broker, deploy and runtime sources: none starts like a front-check name.
         files = [*(ROOT / "build-service").glob("*.py"), ROOT / "deploy.sh"]
         sources = "".join(f.read_text() for f in files if f.is_file() and f.name != "lifecycle.py")
@@ -921,24 +904,73 @@ class FrontCheckTests(unittest.TestCase):
         # are development and production, never "front".
         self.assertEqual(sources.count('"webagent-"+'), 1)
 
+    def front_run(self, outcome, seconds=100):
+        """front_run with host.front_gate replaced by one test run; outcome is bounded_run's. Returns (argv, limit, result or error)."""
+        seen, removed = [], []
+        def bounded(argv, limit):
+            seen.extend((argv, limit))
+            if isinstance(outcome, Exception):
+                raise outcome
+            return subprocess.CompletedProcess(argv, outcome[0], outcome[1], "")
+        gate = lambda tree, code, ask, live, checkout, jobs, scratch, command: seen.extend((sorted(jobs), checkout, scratch.is_dir())) or command(["docker", "run", "--rm", "image"], 540)
+        runner = lambda: SimpleNamespace(snapshot=lambda: b"checkout")
+        host = SimpleNamespace(front_gate=gate, Runner=runner, no_core_dumps=lambda argv: argv)
+        check = {"check_task": "python_test", "task_id": "task-a"}
+        for name, job in (("1" * 36, check), ("2" * 36, {**check, "task_id": "task-b"}), ("3" * 36, {**check, "check_task": "test"})):
+            (self.state / (name + ".json")).write_text(json.dumps(job))
+        args = SimpleNamespace(install_tree="a" * 64, config="unused", code="/code")
+        real = lifecycle.module
+        with patch.object(lifecycle.os, "geteuid", lambda: 1000), patch.object(lifecycle.cfg, "load", lambda path: self.value), \
+                patch.object(lifecycle, "module", lambda name, path: host if name == "front_check_host" else real(name, path)), \
+                patch.object(lifecycle, "current_release_blob", lambda state: b"live"), patch.object(lifecycle, "bounded_run", bounded), \
+                patch.object(lifecycle.subprocess, "run", lambda command, **kw: removed.append(command)):
+            try:
+                result = lifecycle.front_run(args, {"task": "task-a", "seconds": seconds})
+            except (RuntimeError, TimeoutError) as error:
+                result = error
+        self.assertEqual(seen[:3], [["1" * 36], b"checkout", True])
+        return seen[3:], result, removed
+
+    def test_each_test_run_has_the_checks_name_and_what_is_left_of_its_limit(self):
+        (argv, limit), result, _removed = self.front_run((0, "Ran 1 test\nOK\n"))
+        self.assertEqual(argv, ["docker", "run", "--name", "webagent-front-check-" + "a" * 16, "--rm", "image"])
+        self.assertTrue(90 < limit <= 100, limit)
+        self.assertEqual(result, "Ran 1 test\nOK\n")
+        seen, result, _removed = self.front_run((0, ""), seconds=0)
+        self.assertEqual(seen, [])
+        self.assertRegex(str(result), "upper limit")
+        _seen, result, removed = self.front_run(subprocess.TimeoutExpired("x", 1))
+        self.assertIsInstance(result, TimeoutError)
+        self.assertEqual(removed, [["docker", "rm", "-f", "webagent-front-check-" + "a" * 16]])
+
     def test_a_killed_or_failed_docker_run_is_not_a_finished_check(self):
         """Only unittest's own exit codes (0, 1) finish a run: 137 (killed) or 125 (docker error) never counts."""
-        folder = self.tree()
-        code = self.root / "merged"
-        code.mkdir()
-        value = {**self.value, "scheduler": {"ui_test_image": "sha256:" + "0" * 64}, "app_uid": 1100, "app_gid": 1100}
-        for returncode, finished in ((0, True), (1, True), (137, False), (125, False)):
-            run = lambda command, **kwargs: subprocess.CompletedProcess(command, returncode if command[:2] == ["docker", "run"] else 0, "Ran 1 test\nOK\n", "")
-            with patch.object(lifecycle.subprocess, "run", run), patch.object(lifecycle, "bounded_run", lambda command, timeout: run(command)):
-                output, done = lifecycle.run_front_tests(value, folder, code, ["test_life"], 60, self.root / "scratch")
-                self.assertEqual(done, finished, returncode)
-        # The refusal names the exit code, not the time limit; the time limit wording stays for a real timeout.
-        self.assertEqual(lifecycle.front_unfinished(output, 1200), "the front check's test container ended with exit code 125 "
-                         "(docker error) before the tests finished; request the install again")
-        killed = lifecycle.front_unfinished("Ran 0 tests\n\n" + lifecycle.FRONT_EXIT + "137\n", 1200)
-        self.assertIn("exit code 137 (killed) before the tests finished", killed)
-        self.assertEqual(lifecycle.front_unfinished("partial output", 1200), "the front check passed its upper limit (1200 s) and was stopped")
-        self.assertIn("exit code 5 (no tests ran)", lifecycle.front_unfinished(lifecycle.FRONT_EXIT + "5\n", 1200))
+        failing = self.front_run((1, "FAILED"))[1]
+        self.assertEqual(failing.log, "FAILED")
+        for code, name in ((137, "killed"), (125, "docker error"), (5, "no tests ran")):
+            error = self.front_run((code, "Ran 1 test\nOK\n"))[1]
+            self.assertFalse(hasattr(error, "log"))
+            self.assertIn("ended with exit code %d, %s before the tests finished" % (code, name), str(error))
+
+    def test_a_killed_checks_leftover_source_copy_is_removed(self):
+        left = self.state / "python-test-mounts/front-old/tree"
+        left.mkdir(parents=True)
+        self.front_run((0, ""))
+        self.assertEqual(list((self.state / "python-test-mounts").iterdir()), [])
+
+    def test_the_release_can_read_the_record_root_writes(self):
+        """The host helper runs with umask 077, so the folder was root's alone and every release ran the gate again."""
+        folder, umask = self.tree(), os.umask(0o077)
+        try:
+            lifecycle.front_check(self.value, folder / "v3/build-service", folder, SETTINGS, runner=lambda *a: self.PASSED)
+        finally:
+            os.umask(umask)
+        record = Path(self.value["install_root"]) / "front-checks"
+        self.assertEqual([p.stat().st_mode & 0o777 for p in (record, *record.iterdir())], [0o755, 0o644])
+
+    def test_the_front_check_never_runs_as_root(self):
+        with patch.object(lifecycle.os, "geteuid", lambda: 0), self.assertRaisesRegex(PermissionError, "service account"):
+            lifecycle.front_run(SimpleNamespace(install_tree="a" * 64), {})
 
     def test_a_flood_of_test_output_keeps_only_its_tail_in_memory(self):
         """Review 12-24: root never holds more than the byte limit of a front check's output, and keeps its end."""
@@ -966,20 +998,12 @@ class FrontCheckTests(unittest.TestCase):
         """Review 12-24: the same bytes passed before, stacked differently now: the receipt names today's merged files."""
         folder = self.tree()
         code = folder / "v3/build-service"
-        ok = lambda value, tree, code, names, timeout, scratch: ("Ran 1 test\nOK\n", True)
+        ok = lambda value, tree, code, ask, *rest: {"passed": True, "reused": True} if ask["previous"] else self.PASSED
         self.assertTrue(lifecycle.front_check(self.value, code, folder, SETTINGS, merged=(), runner=ok)["passed"])
         again = lifecycle.front_check(self.value, code, folder, SETTINGS, merged=("host.py",), runner=ok)
         self.assertEqual((again["reused"], again["merged"]), (True, ["host.py"]))
         receipt = json.loads((Path(self.value["install_root"]) / "front-checks" / (folder.name + ".json")).read_text())
         self.assertEqual(receipt["merged"], ["host.py"])
-
-    def test_the_scratch_is_under_the_root_owned_install_root(self):
-        """Review 12-23 F2-3: root copies and chmods the scratch, so it must not sit in the ar-owned state folder."""
-        self.two_waiting()
-        used = []
-        runner = lambda value, tree, code, names, timeout, scratch: (used.append(Path(scratch)), ("Ran 1 test\nOK\n", True))[1]
-        self.run_turn(runner)
-        self.assertEqual(used, [Path(self.value["install_root"]) / "front-check-scratch" / "a"])
 
     def test_a_trial_error_after_joining_the_front_gives_the_turn_to_the_next_session(self):
         """Review 12-23 M2-2: a refusal after the tree joined the front (here ensure_trial) must not hold the front for

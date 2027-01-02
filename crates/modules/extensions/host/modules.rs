@@ -16,6 +16,7 @@ use webagent_access_host_storage::AccessPolicyStore;
 use webagent_access_host_storage::AccessRepositoryStore;
 #[cfg(test)]
 use webagent_access_host_storage::CapabilityStore;
+use webagent_accounts_host::ListedAccount;
 use webagent_chat_host_storage::{SessionSearch, SharedChatStore};
 use webagent_platform::fs::{MetadataExt, PermissionsExt};
 // The package registry (paths, manifests, availability, schemas) lives in its own crate.
@@ -882,6 +883,73 @@ async fn definition_scope(app: &App, agent: &str) -> Result<Option<Value>> {
         Err(error) if is_lasting_refusal(&error) => Ok(None),
         Err(error) => Err(error),
     }
+}
+/// What the agents of a person's automations say in one tick, by agent.
+struct TickAgents {
+    settings: Value,
+    allowed: Value,
+    /// Agents whose owner's account record cannot be read (#998): nothing of theirs runs and the
+    /// reducer keeps what they miss, while the person's other automations go on.
+    held: Value,
+}
+impl TickAgents {
+    fn empty() -> Self {
+        Self {
+            settings: json!({}),
+            allowed: json!({}),
+            held: json!({}),
+        }
+    }
+}
+async fn tick_agents(app: &App, envelope: &Value) -> Result<TickAgents> {
+    let mut agents = TickAgents::empty();
+    let definitions = envelope["state"]["definitions"].as_object();
+    for definition in definitions.into_iter().flatten().map(|(_, d)| d) {
+        let agent = definition["agent_id"].as_str().unwrap_or("shared_default");
+        if agents.settings.get(agent).is_some() {
+            continue;
+        }
+        let scope = match definition_scope(app, agent).await {
+            Ok(scope) => scope,
+            Err(_) if owner_unreadable(app, agent).await? => {
+                agents.held[agent] = json!(true);
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        agents.allowed[agent] = json!(scope.is_some());
+        agents.settings[agent] = scope.map_or_else(|| json!({}), |scope| scope["settings"].clone());
+    }
+    Ok(agents)
+}
+async fn owner_unreadable(app: &App, agent: &str) -> Result<bool> {
+    let Some(owner) = crate::tools::native_host::agent_owner(app, agent).await? else {
+        return Ok(false);
+    };
+    Ok(app.store.listed_account(&owner).await? == ListedAccount::Unreadable)
+}
+/// Pages of missed events in one tick; further ones follow in the next ticks.
+const HELD_PAGES: usize = 8;
+/// The next events for watches that are behind since their agent was held, by the position each
+/// stopped at, oldest first. Only for agents that are allowed again.
+async fn held_events(app: &App, envelope: &Value, allowed: &Value) -> Result<Value> {
+    let positions: std::collections::BTreeSet<i64> = envelope["state"]["definitions"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, definition)| {
+            definition["status"] == "active"
+                && definition["agent_id"]
+                    .as_str()
+                    .is_some_and(|agent| allowed[agent] == true)
+        })
+        .filter_map(|(_, definition)| definition["held_seq"].as_i64())
+        .collect();
+    let mut pages = json!({});
+    for from in positions.into_iter().take(HELD_PAGES) {
+        pages[from.to_string()] = app.store.module_events(from).await?;
+    }
+    Ok(pages)
 }
 /// Refusals for one agent that the next tick would repeat: the Automation ability is off or
 /// unavailable to the person, the agent is gone or stopped by the safety check, or its owner
@@ -1873,8 +1941,8 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
     } else {
         app.store.module_events(cursor).await?
     };
-    let mut settings = json!({});
-    let mut allowed = json!({});
+    let mut agents = TickAgents::empty();
+    let mut held_pages = json!({});
     if id == "automation" {
         let completed: Vec<_> = initial["admission_results"]
             .as_object()
@@ -1932,16 +2000,8 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
                 }
             }
         }
-        let definitions = initial["state"]["definitions"].as_object();
-        for definition in definitions.into_iter().flatten().map(|(_, d)| d) {
-            let agent = definition["agent_id"].as_str().unwrap_or("shared_default");
-            if settings.get(agent).is_none() {
-                let scope = definition_scope(app, agent).await?;
-                allowed[agent] = json!(scope.is_some());
-                settings[agent] =
-                    scope.map_or_else(|| json!({}), |scope| scope["settings"].clone());
-            }
-        }
+        agents = tick_agents(app, &initial).await?;
+        held_pages = held_events(app, &initial, &agents.allowed).await?;
     }
     let mut notes_inputs = json!({});
     for (agent, notes) in notes_by_agent.as_object().into_iter().flatten() {
@@ -1959,8 +2019,18 @@ pub(crate) async fn tick_package(app: &App, id: &str, startup: bool) -> Result<(
         changes.truncate(128);
         notes_inputs[agent] = json!({"enabled":notes["settings"]["enabled"],"session_id":notes["session_id"],"changes":changes});
     }
-    let event_sources = event_sources_in_reach(app, &allowed, &page["events"]).await?;
-    let tick = perform(app,id,"tick",json!({"events":page["events"],"cursor":page["next_seq"],"pruned_through":page["pruned_through"],"event_page":page,"agent_settings":settings,"agent_allowed":allowed,"agent_event_sources":event_sources,"main_notes_agents":notes_inputs}),None,None,true,json!({"startup":startup,"event_scan_cursor":cursor})).await?;
+    let offered: Value = std::iter::once(&page)
+        .chain(
+            held_pages
+                .as_object()
+                .into_iter()
+                .flatten()
+                .map(|(_, page)| page),
+        )
+        .flat_map(|page| page["events"].as_array().into_iter().flatten().cloned())
+        .collect();
+    let event_sources = event_sources_in_reach(app, &agents.allowed, &offered).await?;
+    let tick = perform(app,id,"tick",json!({"events":page["events"],"cursor":page["next_seq"],"pruned_through":page["pruned_through"],"event_page":page,"newest_before_page":latest,"agent_settings":agents.settings,"agent_allowed":agents.allowed,"agent_held":agents.held,"held_events":held_pages,"agent_event_sources":event_sources,"main_notes_agents":notes_inputs}),None,None,true,json!({"startup":startup,"event_scan_cursor":cursor})).await?;
     if id == "outbound_notifications" {
         let reserve = perform(
             app,
@@ -2644,6 +2714,68 @@ mod tests {
             scope["settings"].is_object() || scope["settings"].is_null(),
             "{scope}"
         );
+    }
+
+    /// #998: an unreadable owner holds the automations on that owner's agent and no others.
+    #[tokio::test]
+    async fn an_unreadable_owner_holds_only_the_automations_on_their_agent() {
+        use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
+        let (_fixture, app) = crate::runtime_tests::fixture().await;
+        add_tier(&app, "plus").await;
+        let alice = member(&app, "held-alice", "plus").await;
+        let bob = member(&app, "held-bob", "plus").await;
+        let own = owned_agent(&app, &alice).await;
+        let bobs = owned_agent(&app, &bob).await;
+        let mut view = app.clone();
+        view.store = app.store.for_user(&alice).await.unwrap();
+        let envelope = json!({"state":{"definitions":{
+            "a":{"agent_id":bobs,"status":"active","held_seq":0},
+            "b":{"agent_id":own,"status":"active"},
+        }}});
+        let before = tick_agents(&view, &envelope).await.unwrap();
+        assert_eq!(before.held, json!({}));
+        let record: Vec<u8> = sqlx::query_scalar("SELECT value FROM user_accounts WHERE user_id=?")
+            .bind(&bob)
+            .fetch_one(&app.store.accounts_pool)
+            .await
+            .unwrap();
+        let write = |value: Vec<u8>| {
+            sqlx::query("UPDATE user_accounts SET value=? WHERE user_id=?")
+                .bind(value)
+                .bind(bob.clone())
+                .execute(&app.store.accounts_pool)
+        };
+        write(vec![0; record.len()]).await.unwrap();
+        let held = tick_agents(&view, &envelope).await.unwrap();
+        // By itself this is an error, which ended the whole tick before.
+        assert!(definition_scope(&view, &bobs).await.is_err());
+        assert_eq!(held.held, json!({ (bobs.as_str()): true }));
+        assert_eq!(held.allowed[&bobs], false);
+        assert_eq!(held.allowed[&own], before.allowed[&own]);
+        // Its Main Notes are read before, and do not end the tick either.
+        assert!(main_notes_for_tick(&view, &bobs).await.is_ok());
+        // Missed events are fetched only once the agent is allowed again.
+        let pages = held_events(&view, &envelope, &held.allowed).await.unwrap();
+        assert_eq!(pages, json!({}));
+        // Among them may be a change of notes on an agent that was deleted during the hold.
+        sqlx::query("INSERT INTO notification_outbox(seq,event_id,type,session_id,run_id,agent_id,actor,payload,created_at,source_user,source_seq,retained_at) VALUES(601,'gone','main_notes.updated','fixture-session',NULL,'agent-gone','runtime','{\"status\":\"3\"}',1,?,601,1)")
+            .bind(&alice)
+            .execute(&app.store.app_pool)
+            .await
+            .unwrap();
+        assert!(view.store.for_agent("agent-gone").await.is_err());
+        let repaired = json!({ (bobs.as_str()): true });
+        let pages = held_events(&view, &envelope, &repaired).await.unwrap();
+        assert_eq!(pages["0"]["next_seq"], 601, "{pages}");
+        let events = pages["0"]["events"].as_array().unwrap();
+        let gone = events.iter().find(|event| event["event_id"] == "gone");
+        assert!(gone.unwrap()["payload"].is_null(), "{pages}");
+        write(record).await.unwrap();
+        let after = tick_agents(&view, &envelope).await.unwrap();
+        assert_eq!((after.held, after.allowed), (json!({}), before.allowed));
+        // A database that does not answer is no damaged record: the tick ends and comes again.
+        app.store.accounts_pool.close().await;
+        assert!(tick_agents(&view, &envelope).await.is_err());
     }
 
     #[tokio::test]

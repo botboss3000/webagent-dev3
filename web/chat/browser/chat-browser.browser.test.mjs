@@ -184,6 +184,35 @@ async function check(phone) {
   await card.locator('.chat-browser-show').waitFor();
   assert.deepEqual(await page.evaluate(() => window.brought), [['s', { browser: 'page' }]]);
   assert.equal(await bring.count(), 0);
+  // The person's own browser closes while this page stays open: the line comes by itself, and brings the run back there.
+  await page.evaluate(() => {
+    window.brought = [];
+    window.browser = null;
+    document.getElementById('chat').chatClient = { controls: async () => ({ browser: window.browser, browser_home: 'own' }), browser: async (...sent) => { window.brought.push(sent); window.browser = null; } };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await page.waitForTimeout(100);
+  assert.equal(await bring.count(), 0);
+  await page.evaluate(() => { window.browser = { browser: 'server', chosen_by: 'away' }; });
+  await bring.waitFor({ timeout: 15000 });
+  await card.locator('.chat-browser-says', { hasText: 'The browser with the extension was closed' }).waitFor();
+  await shot('moved-own');
+  await press(bring);
+  await bring.waitFor({ state: 'hidden' });
+  assert.deepEqual(await page.evaluate(() => window.brought), [['s', { browser: 'own' }]]);
+  // The chat is opened again while that request is under way: the old card stays gone when its answer comes.
+  await page.evaluate(() => {
+    const surface = document.getElementById('chat');
+    surface.chatClient = { controls: async () => ({ browser: { chosen_by: 'away' } }), browser: () => new Promise((done) => { window.answer = done; }) };
+    document.dispatchEvent(new Event('visibilitychange'));
+  });
+  await bring.waitFor();
+  await press(bring);
+  await page.waitForFunction(() => window.answer);
+  await page.evaluate(() => { document.getElementById('chat').chatClient.controls = async () => ({ browser: null }); window.chat('s'); });
+  await card.locator('.chat-browser-show').waitFor();
+  await page.evaluate(async () => { window.answer(); await new Promise((done) => { setTimeout(done, 300); }); });
+  assert.equal(await card.count(), 1, 'one card');
   await page.evaluate(() => window.runs(['r1', 'completed'], ['r2', 'completed']));
 
   // The Chat options row: the pictures first, a press opens that tab in the chat.

@@ -1,0 +1,15 @@
+[package]
+name = "appcore-signed-token"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Reads the outer form of a compact signed token (JWT) and the claims meant for display. Which
+# signature, keys and claims count is decided by the crates that use it.
+[dependencies]
+base64 = "=0.22.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[lints]
+workspace = true

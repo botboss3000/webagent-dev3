@@ -273,7 +273,7 @@ await check('Firefox\'s page script checks in the same task as its events: a swa
   // page.js and describe.js as Firefox loads them (here in a plain page: the rules are the same).
   const ff = await context.newPage();
   await ff.goto(`http://shop.test:${port}/pay`);
-  for (const file of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(file, here), 'utf8')});
+  for (const file of ['secret.js', 'probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(file, here), 'utf8')});
   const result = await ff.evaluate(() => {
     const p = window.__webagentPage;
     const {lines} = p.read();
@@ -450,7 +450,7 @@ await check('review 15: the person taking over between press and release still g
 await check('review 16: Firefox checks the full digest before the first chunk only (editable area, a counter in nearby)', async () => {
   const ff = await context.newPage();
   await ff.goto(`http://shop.test:${port}/r`);
-  for (const f of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
+  for (const f of ['secret.js', 'probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
   const out = await ff.evaluate(() => {
     const p = window.__webagentPage, res = [];
     for (const [html, near] of [['<div id=e contenteditable role=textbox aria-label="">x</div>', false],
@@ -554,7 +554,7 @@ await check('review R5: a menu that opens on press and blocks the page: the rele
 await check('Firefox (0.17.1): a link changed on mousedown, a form address changed on keydown, a default button\'s formaction, a disabled default button', async () => {
   const ff = await context.newPage();
   await ff.goto(`http://shop.test:${port}/r`);
-  for (const f of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
+  for (const f of ['secret.js', 'probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
   const out = await ff.evaluate(() => {
     const p = window.__webagentPage, root = document.getElementById('root'), res = {};
     let n = 0;
@@ -667,7 +667,7 @@ await check('Enter on every field type: describe\'s enter_submits is what real C
   // Firefox's page.js on the same forms.
   const ff = await context.newPage();
   await ff.goto(`http://shop.test:${port}/r`);
-  for (const f of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
+  for (const f of ['secret.js', 'probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
   const firefox = await ff.evaluate(cases => cases.map(([name, html, chrome]) => {
     document.getElementById('root').innerHTML = html;
     const seen = [];
@@ -700,7 +700,7 @@ await check('Enter on a checkbox in a form with a Pay button: free to tick, but 
 const FF = async html => {
   const ff = await context.newPage();
   await ff.goto(`http://shop.test:${port}/r`);
-  for (const f of ['probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
+  for (const f of ['secret.js', 'probe.js', 'describe.js', 'page.js']) await ff.addScriptTag({content: await fs.readFile(new URL(f, here), 'utf8')});
   return ff;
 };
 const BUTTON_PAGES = [

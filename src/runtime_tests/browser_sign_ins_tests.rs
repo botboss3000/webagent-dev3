@@ -405,3 +405,186 @@ async fn a_session_alone_never_takes_the_way_to_sign_in_again() {
     assert_eq!(now["status"], "signed_in");
     assert_eq!(kept(&app, "admin", "core_vault:").await.len(), 2);
 }
+
+/// One request of a linked browser's extension.
+async fn extension(app: &App, secret: &str, path: &str, body: Value) -> (StatusCode, Value) {
+    let request = axum::http::Request::post(format!("/api/v3/browser/{path}"))
+        .header("authorization", format!("Bearer {secret}"))
+        .header("content-type", "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+    (
+        status,
+        serde_json::from_slice(&bytes.unwrap()).unwrap_or(Value::Null),
+    )
+}
+
+/// The secret and id of a browser linked to `who`.
+async fn linked(app: &App, who: &Who) -> (String, String) {
+    let request = axum::http::Request::post("/api/v3/browser/link-code")
+        .header("cookie", &who.1)
+        .header("x-csrf-token", "fixture")
+        .header("content-type", "application/json")
+        .body(Body::from("{}"))
+        .unwrap();
+    let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 16).await;
+    let code: Value = serde_json::from_slice(&bytes.unwrap()).unwrap();
+    let (status, device) = extension(app, "none-none", "link", json!({"code":code["code"]})).await;
+    assert_eq!(status, StatusCode::OK, "{device}");
+    let text = |field: &str| device[field].as_str().unwrap().to_owned();
+    (text("secret"), text("device_id"))
+}
+
+#[tokio::test]
+async fn the_persons_own_browser_saves_a_login_and_never_a_session() {
+    let (_root, app) = fixture().await;
+    moving(&app, AGENT, "own_server", "shop.invalid").await;
+    let admin = sign_in(&app, "admin").await;
+    let Json(chat) = crate::create_session(
+        State(app.clone()),
+        Json(json!({"client_request_id":"own-browser","title":"Own","agent_id":AGENT})),
+    )
+    .await
+    .unwrap();
+    let sid = chat["id"].as_str().unwrap();
+    let (secret, device) = linked(&app, &admin).await;
+    let (other_secret, _) = linked(&app, &admin).await;
+    let id = "a".repeat(64);
+    let call = json!({"id":id,"session":sid,"device":device,"state":"replied","created":now(),
+        "sites":["shop.invalid"],"args":{"action":"read"}});
+    let key = format!("browser_call:admin:{id}");
+    app.store.put(&key, &call).await.unwrap();
+    let asks = |origin: &str| json!({"action":"ask","call":id,"origin":origin});
+    let save = |origin: &str, replaces: &Value| {
+        let mut body = save_of(origin, "session", Some(TYPED));
+        body["call"] = json!(id);
+        body["replaces"] = replaces.clone();
+        body
+    };
+    let (_, offer) = extension(&app, &secret, "sign-in", asks(SHOP)).await;
+    assert_eq!(offer["offer"], true, "{offer}");
+
+    // Not with another browser's secret, on another website, for an old action or one that
+    // nobody took.
+    for (secret, origin, change) in [
+        (&other_secret, SHOP, json!({})),
+        (&secret, "https://other.invalid", json!({})),
+        (&secret, SHOP, json!({"created":now() - 3600})),
+        (&secret, SHOP, json!({"state":"offered","offered":now()})),
+        (&secret, SHOP, json!({"session":"gone"})),
+    ] {
+        let mut changed = call.clone();
+        for (field, value) in change.as_object().unwrap() {
+            changed[field] = value.clone();
+        }
+        app.store.put(&key, &changed).await.unwrap();
+        let (_, offer) = extension(&app, secret, "sign-in", asks(origin)).await;
+        assert_eq!(offer, json!({"offer":false}), "{origin} {change}");
+        let (status, _) = extension(&app, secret, "sign-in", save(origin, &Value::Null)).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{origin} {change}");
+    }
+    app.store.put(&key, &call).await.unwrap();
+    let (status, _) = extension(&app, "wrong-secret", "sign-in", asks(SHOP)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert!(kept(&app, "admin", SITE_PREFIX).await.is_empty());
+
+    // Without a login there is nothing to keep, and the session it sent is not kept either.
+    let mut bare = save(SHOP, &Value::Null);
+    bare["login"] = Value::Null;
+    let (status, _) = extension(&app, &secret, "sign-in", bare).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let (status, saved) = extension(&app, &secret, "sign-in", save(SHOP, &Value::Null)).await;
+    assert_eq!(status, StatusCode::OK, "{saved}");
+    assert!(!saved.to_string().contains(TYPED));
+    let site = kept(&app, "admin", SITE_PREFIX).await.remove(0);
+    assert_eq!(site["cookies"], json!([]));
+    assert_eq!(site["steps"][0]["selector"], "#user");
+    assert_eq!(kept(&app, "admin", "core_vault:").await.len(), 2);
+
+    // A card that spoke of an older one changes nothing.
+    let (status, _) = extension(&app, &secret, "sign-in", save(SHOP, &Value::Null)).await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (_, offer) = extension(&app, &secret, "sign-in", asks(SHOP)).await;
+    assert_eq!(offer["saved"], saved["version"]);
+    assert!(!offer.to_string().contains("signin_"));
+
+    // An agent that does not go on elsewhere saves nothing.
+    for browser in ["own", "both", "page_server"] {
+        moving(&app, AGENT, browser, "shop.invalid").await;
+        let (_, offer) = extension(&app, &secret, "sign-in", asks(SHOP)).await;
+        assert_eq!(offer, json!({"offer":false}), "{browser}");
+    }
+}
+
+/// A chat of a person who is not the administrator is in their own database, and on another
+/// owner's agent they agree to each website.
+#[tokio::test]
+async fn another_persons_own_browser_saves_for_their_own_chat() {
+    let (_root, app) = fixture().await;
+    let p = people(&app).await;
+    let alice = sign_in(&app, &p.alice).await;
+    app.store
+        .set_agent_membership(&p.alice, &p.bobs, access::Relationship::Member, 0)
+        .await
+        .unwrap();
+    let (secret, device) = linked(&app, &alice).await;
+    let (bob_secret, bob_device) = linked(&app, &sign_in(&app, &p.bob).await).await;
+    let id = "b".repeat(64);
+    let asks = || json!({"action":"ask","call":id,"origin":SHOP});
+    for agent in [&p.own, &p.bobs] {
+        moving(&app, agent, "own_server", "shop.invalid").await;
+        let request = axum::http::Request::post("/api/v3/sessions")
+            .header("cookie", &alice.1)
+            .header("x-csrf-token", "fixture")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                json!({"client_request_id":agent,"title":"Own","agent_id":agent}).to_string(),
+            ))
+            .unwrap();
+        let response = crate::router(app.clone()).oneshot(request).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await;
+        let chat: Value = serde_json::from_slice(&bytes.unwrap()).unwrap();
+        let call = |user: &str, device: &str, sites: Value| {
+            let call = json!({"id":id,"session":chat["id"],"device":device,"state":"replied",
+                "created":now(),"sites":sites,"args":{"action":"read"}});
+            (format!("browser_call:{user}:{id}"), call)
+        };
+        // Somebody who is not in the chat.
+        let (key, other) = call(&p.bob, &bob_device, json!(["shop.invalid"]));
+        app.store.put(&key, &other).await.unwrap();
+        let (_, offer) = extension(&app, &bob_secret, "sign-in", asks()).await;
+        assert_eq!(offer, json!({"offer":false}), "{agent}");
+
+        let (key, listed) = call(&p.alice, &device, json!(["shop.invalid"]));
+        app.store.put(&key, &listed).await.unwrap();
+        if agent == &p.bobs {
+            let (_, offer) = extension(&app, &secret, "sign-in", asks()).await;
+            assert_eq!(offer, json!({"offer":false}), "not agreed yet");
+            let site = webagent_configuration::digest(&json!([agent, "shop.invalid"]));
+            let store = app.store.for_user(&p.alice).await.unwrap();
+            let agreed = json!({"id":site,"agent":agent,"host":"shop.invalid","state":"allowed"});
+            let consent = format!("administrator_browser:extension_consent:{site}");
+            store.put(&consent, &agreed).await.unwrap();
+            // Allowed for the agent only after the action.
+            let (key, before) = call(&p.alice, &device, json!(["other.invalid"]));
+            app.store.put(&key, &before).await.unwrap();
+            let (_, offer) = extension(&app, &secret, "sign-in", asks()).await;
+            assert_eq!(offer, json!({"offer":false}), "not in the action's list");
+            app.store.put(&key, &listed).await.unwrap();
+        }
+        let (_, offer) = extension(&app, &secret, "sign-in", asks()).await;
+        assert_eq!(offer["offer"], true, "{agent}: {offer}");
+        let mut body = save_of(SHOP, "session", Some(TYPED));
+        body["call"] = json!(id);
+        body["replaces"] = Value::Null;
+        let (status, saved) = extension(&app, &secret, "sign-in", body).await;
+        assert_eq!(status, StatusCode::OK, "{agent}: {saved}");
+    }
+    assert_eq!(kept(&app, &p.alice, SITE_PREFIX).await.len(), 2);
+    assert!(kept(&app, "admin", SITE_PREFIX).await.is_empty());
+    assert!(kept(&app, &p.bob, SITE_PREFIX).await.is_empty());
+}

@@ -146,6 +146,12 @@ class FileChangeTests(unittest.TestCase):
         self.assertEqual(policy["sidekick"],{**SIDEKICK,"pause_seconds":600});self.assertEqual(policy["a_future_key"],1)
         self.assertEqual(Path(result["previous"]).read_text(),before)
         self.change("max_rust_checks=default");self.assertNotIn("max_rust_checks",self.policy())
+    def test_no_change_while_an_install_may_put_the_file_back(self):
+        value=json.loads(self.file.read_text());value["state_root"]=str(self.file.parent/"state");self.file.write_text(json.dumps(value));before=self.file.read_text()
+        flag=self.file.parent/"state/coordination/maintenance.json";flag.parent.mkdir(parents=True);flag.write_text(json.dumps({"drained":True,"task_id":"some-install"}))
+        with self.assertRaisesRegex(RuntimeError,"Nothing was changed.*some-install"):self.change("max_rust_checks=3")
+        self.assertEqual(self.file.read_text(),before)
+        flag.write_text(json.dumps({"drained":False,"task_id":None}));self.change("max_rust_checks=3");self.assertEqual(self.policy()["max_rust_checks"],3)
     def test_only_its_own_newest_copies_are_kept(self):
         history=self.file.parent/"history";history.mkdir();receipt=history/"install.json";receipt.write_text("{}")
         with patch.object(self.lifecycle,"SETTINGS_HISTORY",2):

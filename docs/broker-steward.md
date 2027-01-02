@@ -45,7 +45,7 @@ modules it already lists. Writing the log never fails the operation that logged 
 | `claim_requested`, `claim_granted`, `claim_waited` (each holder's task, session and scopes), `claim_released` | The scheduler's wrapper around the claim store |
 | `note_posted`, `note_cleared` | `BoardClient` in the scheduler (every note the broker posts or removes) |
 | `wait_cycle` | Housekeeping, when a queued task's wait cycle appears or changes |
-| `maintenance_drain`, `maintenance_resume`, `broker_restart` | The broker |
+| `maintenance_drain`, `maintenance_resume`, `broker_restart`, `install_turn` (the releases that get a turn before the next broker install) | The broker |
 | `install_requested`, `install_refused` (every holder, no truncation), `install_merged`, `install_done` | `lifecycle.py`, through the spool |
 | `timer_heartbeat` | `docker_retention.py` (docker-disk-guard, every 15 min) and `artifact_prune.py`, through the spool |
 | `approval_opened`, `approval_decided` (who, how long), `turn_needs_input`, `provider_error_stop` | The app, through the `steward_event` request |
@@ -90,7 +90,7 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 | `revoked_not_terminal` | A job is revoked but not finished (a job that ended `stale` is finished) | `revoked_not_terminal_seconds` | 0 (immediately) |
 | `needs_input` | A session owning a live task ended its turn needing input and has done nothing since | `needs_input_seconds` | 300 (> 5 min) |
 | `approval_waiting` | An `approval_opened` of a live task (or of a session with none) has no matching `approval_decided` (matched on `approval_id`, `card_id`, `request_id`, `action_id`, `call_id` or `id`) | `approval_waiting_seconds` | 600 (> 10 min) |
-| `install_refused` | A tree's last install event is a refusal and its task is live | `install_refused_seconds` | 0 (immediately) |
+| `install_refused` | A tree's last install event is a refusal and its task is live; not while an install asked for after the refusal is under way (`Broker._install_under_way`: it waits for its audit, its turn or a gap, or drains) | `install_refused_seconds` | 0 (immediately) |
 | `stage_stalled` | A running job shows no progress for `STALL_SECONDS` (900, the monitor's `stall_watch` rule), or has waited that long for the publication step; the text then names the release that holds it | none | 900 s |
 | `timer_missed` | A timer's last heartbeat is older than this many periods of its `period_seconds` (else `timer_default_period_seconds`) | `timer_missed_periods` | 2 periods |
 | `provider_error` | A session owning a live task stopped on a provider error and has done nothing since | `provider_error_seconds` | 0 (immediately) |
@@ -98,16 +98,17 @@ installation may override single keys, each bounded by `config.STEWARD_LIMITS`.
 | `drain_left` | The broker is still drained long after an install began (`DRAIN_LEFT_SECONDS`) | none | 2700 s |
 | `audit_question` | A queued release is held for the user's answer to its build audit; it waits on the user | `wait_other_seconds` | 300 (> 5 min) |
 | `test_by_chance` | A broker test failed once and passed every rerun in the test gate (a release's, or a check of the gate) in the last 7 days, and its file has not changed since; one incident per test file, its detail lists the tests | none | at once |
-| `release_fault` | A release failed in the broker's own code in the last 2 days (`broker_failures`), one incident per exception, file and function; not for a `ValueError`, which is how the broker refuses something in words | none | at once |
+| `release_fault` | A release failed in the broker's own code in the last 2 days (`broker_failures`), one incident per exception, file and function; not for a `ValueError`, which is how the broker refuses something in words, nor for a `ReplacementUnhealthy`: the released app itself did not become healthy, which is for its task's session | none | at once |
 | `app_offline` | The app's containers have looked up no outside name for 15 minutes (asked every 5), so websites, models and push messages are out of reach; the text says whether the server itself can | none | never; it waits for the user |
+| `container_down` | The tool worker or the browser container is stopped or not healthy, or the worker is missing, for 2 minutes (looked at every minute, not while a release swaps containers; a browser container that does not exist is not reported), so agents' tools or browser tools fail; the text names which | none | never; it waits for the user |
 | `closeout_stuck` | A live release's closing step (commit, then free its files) was refused 3 times or more and its files stay reserved | none | at once |
 
 "Done nothing since" means no later `job_created`, `claim_requested`, approval, turn or
 provider-error event from that session. `test_by_chance` and `release_fault` also end when the task tied to the incident with
-`link_fix` releases, until the same thing happens again. The last three rules, and the ones about installs, uncertain releases,
+`link_fix` releases, until the same thing happens again. The last five rules, and the ones about installs, uncertain releases,
 the host helper and the auditors, are found by `Broker` methods listed in `steward_detect`, not by `ownership.detect`. Other `steward` keys: `timer_default_period_seconds`
 (86400, for heartbeats without a period), `reopen_window_seconds` (86400; a closed incident
-recurring within it reopens), and `max_runs` (section 4). `retry_seconds` is accepted, but nothing reads it.
+recurring within it reopens), and `max_runs` (section 4). An installed configuration may still hold `retry_seconds`; it is accepted, and nothing reads it.
 
 **What the broker clears itself.** After each detector pass `Broker.steward_auto` acts once per occurrence, with no agent:
 a `check_dropped` check is queued again (`resubmit_check`; when the draft changed since, its owner gets a board note
@@ -178,7 +179,8 @@ the chat (`start_steward_launch` in `crates/modules/administration/host/api/audi
   could not clear itself. `STEWARD_RUN_AFTER` in `build-service/ownership.py` lists the rules that may start one and how long
   the incident must have been open, counted from when this occurrence opened and again from the broker's own act; how long its
   oldest job has queued does not count. A test that fails by chance and a release that failed on the broker's fault start one at once.
-  `needs_input`, `approval_waiting`, `provider_error`, `uncertain_hold`, `helper_outdated`, `app_offline`, `install_uncommitted`, `audit_paused`,
+  `needs_input`, `approval_waiting`, `provider_error`, `uncertain_hold`, `helper_outdated`, `app_offline`, `container_down`,
+  `install_uncommitted`, `audit_paused`,
   `audit_question` and `late_audit_fault` never start one.
 - **Limits.** `steward.max_runs` at once (default 1; 0 turns runs off), one run per occurrence of an incident, and
   `STEWARD_RUNS_PER_DAY` (6) in any 24 hours.

@@ -56,12 +56,21 @@ they asked for. Messages about the device itself are not held back. The sender d
 
 ## Remind me later
 
-An entry about an agent can be put away for 1 minute to 7 days: with the clock on its card (in 1 hour, or
-tomorrow at 8:00 by the browser's clock) or with a button on a device (1 hour). It counts as read until then
-(`agent_news.remind_at`). When it is due, `news::remind` makes it unread and new again, so that it pops
-up, and queues one `push.reminder` job for the person's devices. Nothing comes when the person can no
-longer see the chat, when an approval or question was answered meanwhile, or when they wrote in the chat
-after any other entry. Requests for help and the app's own entries have no reminder.
+A notification can be put away for 1 minute to 7 days: with the clock on its card (in 1 hour, or
+tomorrow at 8:00 by the browser's clock) or with a button on a device (1 hour). Its time lets it through
+quiet hours, because the person chose it.
+
+- **An entry about an agent** counts as read until then (`agent_news.remind_at`). When it is due,
+  `news::remind` makes it unread and new again, so that it pops up, and queues one `push.reminder` job for
+  the person's devices. Nothing comes when the person can no longer see the chat, or when an approval or
+  question was answered meanwhile.
+- **A request for a person** stays listed and counted, because somebody still waits. When it is due
+  (`help_alerts.remind_at`, one for each person), the same task marks it as back (`back_at`): it pops up and
+  goes to the devices again, with the checks of every such notification, so nothing comes once somebody
+  joined or the request ended.
+- **The app's own entry** is read until `user_notices.remind_at` and unread from then on; no task is needed.
+  It pops up in the open app and does not go to devices again. Messages and announcements have no
+  clock: they stay unread until they are opened.
 
 ## Buttons on a device
 
@@ -75,15 +84,17 @@ the chat or page.
 | A question with one or two short options that fits whole (150 characters) | the options, under the question |
 | Another question | Answer (opens the chat) |
 | Finished | See the result, Remind me in 1 hour |
-| Failed, or could not do it | See what happened, Remind me in 1 hour |
+| Failed, or could not do it, in the person's own chat | Try again, Remind me in 1 hour |
+| The same in somebody else's or a helper's chat, or paused | See what happened, Remind me in 1 hour |
 | A reminder or scheduled task | Open the chat, Remind me in 1 hour |
 | The usage limit | See my limits (`#/plans`) |
-| Somebody asks for a person | Join the chat |
+| Somebody asks for a person | Join the chat, Remind me in 1 hour |
 | A model problem | See the agents (`#/notifications`) |
 | A message | Read it |
 
-Deny, Approve, an option and the reminder are sent by the worker with the browser's own sign-in, through the
-routes the app uses. When that fails, the notification comes back and says why; nothing is sent twice.
+Deny, Approve, an option, **Try again** and the reminder are sent by the worker with the browser's own sign-in,
+through the routes the app uses. "Try again" is sent in the chat as an ordinary message with these words, so the
+agent goes on from what is there. When that fails, the notification comes back and says why; nothing is sent twice.
 
 **Approve** is there only when the person switched on "Approve from the lock screen" (off at
 first), because whoever holds the unlocked or locked phone can then press it. It is offered only to the
@@ -131,8 +142,8 @@ Only a person's own sign-in, as for `GET /staff-requests`; each answers about th
 |---|---|
 | `GET /notifications/agents` | `{"entries": [{"id", "type", "agent": {"id", "name"}, "session_id", "title", "text", "severity", "created_at", "read_at"}], "next", "unread"}`, newest first, 50 at a time. `before=<next>` gives older ones; `agent`, `type` and `unread=1` filter |
 | `POST /notifications/agents/read` | Marks `{"id"}`, `{"event"}`, `{"agent"}` or, with `{}`, all as read: `{"marked"}` |
-| `POST /notifications/agents/later` | `{"id"}` or `{"event"}` (as a device knows it) with `"minutes"` from 1 to 10080: puts the entry away, `{"remind_at"}`; 404 when it is gone |
-| `GET /notifications/fresh` | What came since the marks `agents`, `notices` and `help`, already without what the person does not want as a pop-up or quiet hours keep back: `{"agents", "notices", "help", "entries", "app", "asked"}`, the first three being the next marks. Without marks it answers only the marks |
+| `POST /notifications/agents/later` | One of `{"id"}` (an agent's entry), `{"notice"}` (the app's own), `{"chat"}` (the request for a person in it) or `{"event"}` (as a device knows either of an agent's) with `"minutes"` from 1 to 10080: puts it away, `{"remind_at"}`; 404 when it is gone |
+| `GET /notifications/fresh` | What came since the marks `agents`, `notices`, `help` and `back`, already without what the person does not want as a pop-up or quiet hours keep back: `{"agents", "notices", "help", "back", "entries", "app", "asked"}`, the first four being the next marks; what was put away and is due since `back` counts as new. Without marks it answers only the marks |
 | `GET /notifications/choices` | `{"revision", "types", "agents", "stay", "sound", "quiet", "lock_approve", "known", "defaults", "time_zone", "quiet_now"}`: what the person changed, every type with what it starts as, the shipped sound and times, the time zone quiet hours count in and whether they hold now |
 | `PUT /notifications/choices` | Saves `{"revision", "types", "agents", "stay", "sound", "quiet": {"on", "from": "22:00", "to", "urgent"} or null, "lock_approve"}` as a whole; 409 when the revision is not the current one, 400 for anything unknown or not changeable. At most 500 agents |
 
@@ -179,9 +190,10 @@ stack at the top. Nothing pops up about a chat that is on screen. Messages and a
 - **Look.** A card about an agent wears that agent's chat look (`look.js`); the app's cards wear the app's.
 - **Answers** (`answers.js`). An approval has Approve and Deny with what would be done; one that must be
   read first has only Deny and a way to the chat. A question has up to four choices or a reply field, and
-  a request for help a reply, which joins the chat and sends it. They use the chat's own routes and
-  rights. An answer that fails says why and keeps its buttons.
-- **Later.** The clock on an agent's card puts it away ("Remind me later", above).
+  a request for help a reply, which joins the chat and sends it. One chat's work that failed has **Try
+  again**, unless the chat is paused or went on since, or the person may not write in it. They use the
+  chat's own routes and rights. An answer that fails says why and keeps its buttons.
+- **Later.** The clock on a card puts it away ("Remind me later", above).
 - **Sound** (`sound.js`). Made in the browser: one sound for all that came together, in one tab, at this
   device's volume. A browser stays silent until the first tap or click in the app.
 

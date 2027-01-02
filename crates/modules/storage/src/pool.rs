@@ -497,6 +497,13 @@ async fn set_up_schema(pool: SqlitePool, events: bool, runs: bool) -> Result<Sql
         {
             add_column(&pool, "user_notices", "reference", "TEXT").await?;
         }
+        // When one that was put away ("Remind me later") is unread again.
+        if !notice_columns
+            .iter()
+            .any(|row| row.get::<String, _>("name") == "remind_at")
+        {
+            add_column(&pool, "user_notices", "remind_at", "INTEGER").await?;
+        }
         sqlx::query("CREATE UNIQUE INDEX IF NOT EXISTS user_notices_reference ON user_notices(reference) WHERE reference IS NOT NULL")
             .execute(&pool).await?;
         // Which dictionary and row each idle session was last repacked with.

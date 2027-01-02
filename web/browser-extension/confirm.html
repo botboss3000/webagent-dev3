@@ -6,7 +6,9 @@
 <title>Link this browser?</title>
 <style>
   body{margin:0;font:14px/1.5 system-ui,sans-serif;background:#1f1d2b;color:#f2f1f7}
-  main{padding:18px 20px;display:grid;gap:12px}
+  main{padding:18px 20px}
+  main>div{display:grid;gap:12px}
+  [hidden]{display:none!important}
   h1{font-size:16px;margin:0}
   p{margin:0;color:#c9c6d9;overflow-wrap:anywhere}
   strong{color:#fff}
@@ -19,12 +21,20 @@
 </head>
 <body>
 <main>
+  <div id="other">
   <h1>Link this browser to another account?</h1>
   <p id="question">Loading…</p>
   <p>The agents of the account you link can work in this browser, in their own tab group, on the sites their operators allow.</p>
   <div class="row">
     <button id="link" class="primary" type="button" disabled>Link</button>
     <button id="keep" type="button" disabled>Don’t link</button>
+  </div>
+  </div>
+  <div id="store" hidden>
+    <h1 id="ask">Save this sign-in?</h1>
+    <p id="what"></p>
+    <p>The first time, Firefox asks you to allow that.</p>
+    <div class="row"><button id="allow" class="primary" type="button" disabled>Save</button><button id="no" type="button">Not now</button></div>
   </div>
 </main>
 <script src="confirm.js"></script>

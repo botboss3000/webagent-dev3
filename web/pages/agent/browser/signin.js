@@ -96,8 +96,9 @@ export function seen(answer, url) {
 /**
  * `may(origin, tab)`: whether the card may be shown and the sign-in saved there now: the agent's websites and what the
  * server said of the person. Every look is from `seen`; `tab` any key of a tab. `kept` is what `keeps()` gave the last time.
+ * Without `sessions` (the browser extension, web/browser-extension/sign-ins.js) only a login is offered, and no cookie is asked for.
  */
-export function createSignIns({ may, kept = null, now = Date.now }) {
+export function createSignIns({ may, kept = null, now = Date.now, sessions = true }) {
   /** Tab → { origin, url, user, password, key, page, count, asked, out, twoPages, at, other }; `page`: the address of the password, `count`: the filled fields there; `asked`: a field for a code stood beside it, `out`: a clear way to sign out; `other`: another name was typed since, so a password that follows may be for that one; `key`: the password field they signed in with, also when nothing of it is held. */
   const held = new Map();
   /** Tab → { id, tab, origin, login, look, at }. */
@@ -188,16 +189,17 @@ export function createSignIns({ may, kept = null, now = Date.now }) {
     // They are in, and nothing of it can be saved.
     if (it?.key && !signed) held.delete(tab);
     if (!signed && !(agent && look.signOut && !renewing.has(origin))) return null;
-    if (!cookiesFor(cookies, origin, now()).length || refused.has(origin)) { held.delete(tab); return null; }
+    if ((sessions && !cookiesFor(cookies, origin, now()).length) || refused.has(origin)) { held.delete(tab); return null; }
     // The server browser signs in only on the website's own address, so a password of another one is of no use.
     const login = signed && it.origin === origin && it.user ? it : null;
-    if (!login && !look.signOut) return null;
-    const card = { id: next++, tab, origin, login, at: now() };
+    if (!login && !(sessions && look.signOut)) { if (!sessions) held.delete(tab); return null; }
+    // Without sessions the card stands no longer than what was typed may be kept.
+    const card = { id: next++, tab, origin, login, at: sessions ? now() : login.at };
     held.delete(tab);
     cards.set(tab, card);
     return said(card);
   }
-  const said = ({ id, tab, origin, login }) => ({ id, tab, origin, password: Boolean(login) });
+  const said = ({ id, tab, origin, login }) => ({ id, tab, origin, password: Boolean(login), ...(sessions ? {} : { user: login.user.value }) });
 
   /** The card with that number, when it still stands for the page `url` of its tab and the website is still allowed. */
   function standing(id, url) {
@@ -214,8 +216,8 @@ export function createSignIns({ may, kept = null, now = Date.now }) {
     const card = standing(id, url);
     if (!card) return null;
     drop(card.tab);
-    const its = cookiesFor(cookies, card.origin, now());
-    if (!its.length) return null;
+    const its = sessions ? cookiesFor(cookies, card.origin, now()) : [];
+    if (sessions && !its.length) return null;
     const { login } = card;
     return {
       origin: card.origin, cookies: its, round: rounds.get(card.origin),

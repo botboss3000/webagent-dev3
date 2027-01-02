@@ -1,5 +1,5 @@
 """Attributable compilation/testing and artifact-fed packaging in the pinned toolchain."""
-import base64,concurrent.futures,contextlib,ctypes,fcntl,gzip,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
+import ast,base64,concurrent.futures,contextlib,ctypes,difflib,fcntl,gzip,hashlib,io,json,os,posixpath,re,shlex,shutil,stat,subprocess,sys,tarfile,tempfile,threading,time,types,uuid,tomllib
 from pathlib import Path
 import importlib.util
 # The broker's one credential-masking function (board_host.mask_credentials), applied to each piece of a cut log.
@@ -63,6 +63,22 @@ def crate_packages(application,paths,unowned=None):
         else:
             if unowned is not None:unowned.append(path)
     return names
+ENGINE_PACKAGE="webagent-engine"
+def reaches_package(application,names,target):
+    """Whether a package named here depends on target, directly or through others, by the workspace's path dependencies."""
+    found={}
+    for manifest in [application/"Cargo.toml",*(p for top in("crates","src","abilities")for p in(application/top).rglob("Cargo.toml"))]:
+        try:value=tomllib.loads(manifest.read_text())
+        except (OSError,ValueError):continue
+        tables=[value,*(t for t in value.get("target",{}).values()if isinstance(t,dict))]
+        found[value.get("package",{}).get("name")]={spec.get("package",key)if isinstance(spec,dict)else key
+            for table in tables for kind in("dependencies","dev-dependencies")for key,spec in table.get(kind,{}).items()}
+    seen=set();todo=list(names)
+    while todo:
+        name=todo.pop()
+        if name==target:return True
+        if name not in seen:seen.add(name);todo+=found.get(name,())
+    return False
 def test_summary(output,limit=10):
     """One closing line for a test check: run, passed and failed counts and the tests that ran.
 
@@ -454,6 +470,90 @@ def test_filter(value):
             or not all(re.fullmatch(r"[A-Za-z0-9_:]{1,160}",name)for name in names)):
         raise ValueError("Invalid bounded Rust test filter: one name, or up to %d comma-separated test names"%RERUN_TESTS_LIMIT)
     return value
+
+# What a check or a waiver names is looked up in the task's own files before it is queued (README "Named tests that do not
+# exist"). A name counts as missing only when no test could have it; any doubt makes it "unsure", which is only said.
+RUST_NAME=re.compile(r"\b(?:fn|mod)\s+(?:r#)?([A-Za-z_]\w*)")
+PAGE_TEST_CALL=re.compile(r"\b(?:test|it|describe|suite)(?:\.\w+)?\(\s*(?:(['\"`])((?:\\.|(?!\1)[^\\])*)\1\s*[,)])?",re.S)  # one reading per backslash, so the search stays linear
+def nearest_names(name,known):
+    """Up to 3 real names like name: those holding all of it or its longest word first, then close spellings."""
+    known=sorted(set(known));word=max(re.split(r"[^A-Za-z0-9]+",name),key=len)
+    holding=[k for k in known if name.lower()in k.lower()]or[k for k in known if len(word)>5 and word.lower()in k.lower()]
+    return(difflib.get_close_matches(name,known,3,.6)or sorted(holding,key=len))[:3]
+def tree_text(path):
+    return""if path.is_symlink()or not path.is_file()else path.read_text("utf-8","replace")
+def missing_rust(tree,filters):
+    """A filter matches part of crate-module::...::function. Each of its words must be part of a function, module, file or
+    folder name; one that is only elsewhere in the code may come from a macro."""
+    names=set();texts=[]
+    for folder,dirs,files in os.walk(tree):
+        dirs[:]=[d for d in dirs if d not in("target","node_modules",".git")]
+        rust=[f for f in files if f.endswith(".rs")]
+        if rust:names.update(Path(folder).relative_to(tree).parts);names.update(f[:-3]for f in rust)
+        for name in rust:
+            text=tree_text(Path(folder)/name);texts.append(text);names.update(RUST_NAME.findall(text))
+    if not texts:return[],[]
+    missing,unsure=[],[];every="\n".join(names)
+    for name in filters:
+        gone=[word for word in re.split(":+",name)if word and word not in every]
+        if gone:(unsure if all(any(word in text for text in texts)for word in gone)else missing).append(("test "+name,nearest_names(gone[-1],names)))
+    return missing,unsure
+def missing_page_tests(tree,tests):
+    """(v3/ path, name or None) pairs. A name is surely missing only when every test name in the file is a plain text, without a code such as \\n or \\u2019."""
+    missing,unsure=[],[]
+    for path,name in tests:
+        file=tree/path.removeprefix("v3/")
+        if not file.is_file():
+            known=[str(p.relative_to(tree))for root in("web","ui")for p in(tree/root).rglob("*.test.*js")if"node_modules"not in p.parts]
+            same=[k for k in known if Path(k).name==file.name]
+            missing.append(("file "+path.removeprefix("v3/"),same[:3]or nearest_names(path.removeprefix("v3/"),known)));continue
+        if not name:continue
+        text=tree_text(file);calls=PAGE_TEST_CALL.findall(text)
+        known=[re.sub(r"\\(.)",r"\1",value)for quote,value in calls if quote and not(quote=="`"and"${"in value)and not re.search(r"\\[^'\"`\\]",re.sub(r"\\\\","",value))]
+        if name in known:continue
+        helpers=[file.parent/p for p in re.findall(r"from\s*['\"](\.[^'\"]+)['\"]",text)]
+        sure=calls and len(known)==len(calls)and not any("node:test"in tree_text(p)for p in helpers)
+        (missing if sure else unsure).append(("test "+path.removeprefix("v3/")+"::"+name,nearest_names(name,known)))
+    return missing,unsure
+def missing_python(tree,targets):
+    """test_x or test_x.Class[.test]. A class or test is surely missing only when the file makes none at run time and the
+    class's parents are all in the file or unittest's own."""
+    missing,unsure=[],[];folder=tree/"tests"
+    for target in targets:
+        module,_,rest=target.partition(".");owner,_,test=rest.partition(".");file=folder/(module+".py")
+        if not file.is_file():
+            missing.append(("file tests/"+module+".py",nearest_names(module,[p.stem for p in folder.glob("test_*.py")])));continue
+        if not owner:continue
+        text=tree_text(file)
+        try:body=ast.parse(text)
+        except SyntaxError:continue  # the run says what is wrong with the file
+        classes={node.name:node for node in ast.walk(body)if isinstance(node,ast.ClassDef)}
+        bound={a.asname or a.name for node in ast.walk(body)if isinstance(node,(ast.Import,ast.ImportFrom))for a in node.names}
+        bound|={node.id for node in ast.walk(body)if isinstance(node,ast.Name)and isinstance(node.ctx,ast.Store)}
+        dynamic=re.search(r"\b(?:setattr|globals|load_tests|__getattr__|type)\s*\(|metaclass",text)is not None or"*"in bound
+        if owner not in classes:
+            if owner not in bound:(unsure if dynamic else missing).append(("class tests/"+module+".py::"+owner,nearest_names(owner,classes)))
+            continue
+        if not test:continue
+        line,known,own=[owner],set(),True
+        for name in line:
+            node=classes[name];own=own and not node.decorator_list
+            known|={n.name for n in ast.walk(node)if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))}
+            known|={n.id for n in ast.walk(node)if isinstance(n,ast.Name)and isinstance(n.ctx,ast.Store)}
+            for base in map(ast.unparse,node.bases):
+                if base in classes:line+=[base]if base not in line else[]
+                elif base.rsplit(".",1)[-1]not in("TestCase","IsolatedAsyncioTestCase","object"):own=False
+        if test not in known:(missing if own and not dynamic else unsure).append(("test tests/"+module+".py::"+owner+"."+test,nearest_names(test,{k for k in known if k.startswith("test")})))
+    return missing,unsure
+def missing_tests(tree,rust=(),pages=(),python=()):
+    """(refusal, note) for the tests a request names, each a text or None; reads files only, compiles nothing."""
+    missing,unsure=[],[];tree=Path(tree)
+    for find,named in((missing_rust,rust),(missing_page_tests,pages),(missing_python,python)):
+        if named:
+            gone,maybe=find(tree,named);missing+=gone;unsure+=maybe
+    say=lambda rows:"; ".join(what+(" (nearest: "+", ".join(near)+")"if near else"")for what,near in rows)
+    return("Not in this task's source: "+say(missing)+". Nothing was started: correct the name or leave it out."if missing else None,
+           "Not found in this task's source, but it may be made while the tests run: "+say(unsure)+"."if unsure else None)
 
 def test_run_argv(selected,threads=1,names=None):
     """cargo test argv: a single filter as a substring, or a list; the matching tests run threads at a time.
@@ -3708,7 +3808,10 @@ class Executor:
         elif task=="crate":
             log=self.lint_dependencies(job,application,output,timeout)
             skipped=[];packages=crate_packages(application,paths,skipped)
-            argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in packages for part in ("-p",name)]
+            # Crates depend on the engine without a mode, which the app's own package chooses. Named beside them, its
+            # default mode is on; alone they would compile an engine with none, which always fails (#1004).
+            checked=packages+[ENGINE_PACKAGE]*(ENGINE_PACKAGE not in packages and reaches_package(application,packages,ENGINE_PACKAGE))
+            argv=["cargo","check","--locked","--offline","--tests","--message-format=short"]+[part for name in checked for part in ("-p",name)]
             phase="compile_test";recipe="engine:rust1.90:crate"
             # A compile error raises from phase with the compiler's error lines; warnings never fail this check.
             self.lint_compile(job,application,output,argv,recipe,left())
@@ -4497,6 +4600,15 @@ class Executor:
                 if self.warm_backups.get(slot.name)is handle:self.warm_backups.pop(slot.name,None)
                 self.warm_delete([temporary,*left])  # after the lock: a release must not wait for it
         handle["thread"]=threading.Thread(target=work,name="warm-target-backup",daemon=True);handle["thread"].start()
+    def warm_backups_resume(self):
+        """After a broker start: make again each safety copy the stop cut off. Without it a broker that restarts often has
+        none at all, since a copy otherwise starts only after a release (#685)."""
+        if not self.warm_enabled(None):return
+        for slot in sorted((Path(self.config["state_root"])/"warm-targets").glob("*")):
+            last=self.warm_read(slot/"state.json").get("last_job_id")
+            if slot.is_symlink()or last is None or(slot/"in-use.json").exists()or not(slot/"target").is_dir():continue
+            if self.warm_read(slot/"backup"/"state.json").get("last_job_id")!=last and slot.name not in self.__dict__.get("warm_backups",{}):
+                self.warm_backup_start(slot,{})
     def warm_backup_cancel(self,slot):
         """Stop a backup copy still running for this slot (caller holds the execution-targets lock): its partial
         folder is deleted by its own thread and the previous complete backup stays."""
@@ -5250,14 +5362,13 @@ class Executor:
 
     @staticmethod
     def runtime_inputs_digest(application):
-        """Digest of every workspace file except Rust sources under crates/ and src/, which reach a
-        test only through its compiled executable. JSON, Markdown, UI, Python and plugin files
-        (including plugin .rs adapters) are read by tests at runtime, so any change reruns all."""
+        """Digest of every workspace file: tests read them at runtime, so any change reruns all. Rust sources too (#871): a
+        guard test reads other crates' sources, and its own program stays the same when those change. Leaving them out
+        had saved nothing: no build_deploy of the last 31 skipped a program (2027-01-02)."""
         digest=hashlib.sha256()
         for path in sorted(p for p in application.rglob("*")if p.is_file()and not p.is_symlink()):
             name=path.relative_to(application).as_posix()
             if name.startswith(("target/",".git/")):continue
-            if name.endswith(".rs")and name.startswith(("crates/","src/")):continue
             digest.update(name.encode()+b"\0"+hashlib.sha256(path.read_bytes()).digest())
         return digest.hexdigest()
 

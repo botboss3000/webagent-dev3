@@ -242,7 +242,9 @@
   // pages give. At most CLICKABLE_LIMIT, in document order.
   const CLICKABLE_TEXT = 80, CLICKABLE_LIMIT = 200;
   const control = el => (interactive(el) && !marked.has(el)) || el.tagName === 'LABEL' || el.isContentEditable;
-  const clickableName = el => clean(el.innerText).slice(0, CLICKABLE_TEXT)
+  // Nothing when a secret editable area is inside (secret.js): its text would be the name.
+  const ownText = el => [el, ...el.querySelectorAll('select,[contenteditable],[role]')].some(its => window.__webagentSecret?.of(its)) ? '' : el.innerText;
+  const clickableName = el => clean(ownText(el)).slice(0, CLICKABLE_TEXT)
     || clean(el.getAttribute('aria-label') || el.getAttribute('title')).slice(0, CLICKABLE_TEXT);
   // What the latest clickables() call listed: a cover leaf is one only when that read did not
   // list it already. Not `marked`, which keeps every element ever listed, so a second read of the

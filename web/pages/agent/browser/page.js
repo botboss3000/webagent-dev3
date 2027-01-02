@@ -36,7 +36,7 @@ export function chatChanged(agentId, userId) {
  *  person is looking at. */
 export async function browserForAgent(agentId, userId) {
   const other = running?.id !== JSON.stringify([userId, agentId]) && running?.view;
-  if (other && other.element.isConnected) throw new Error('The person has the browser of another agent open. Ask them to open the Browser page of this agent.');
+  if (other && other.element.isConnected) throw Object.assign(new Error('The person has the browser of another agent open. Ask them to open the Browser page of this agent.'), { kind: 'page_other_agent' });
   return browserOf(agentId, userId);
 }
 

@@ -189,7 +189,7 @@ impl webagent_agents::service::Effects for Bridge<'_> {
         let store = &self.app.store;
         let mut found = Vec::new();
         for user in store.all_user_ids().await? {
-            let Some(account) = existing_account(store, &user).await? else {
+            let Some(account) = existing_account(store, &user, agent).await? else {
                 continue;
             };
             let mut caller = self.app.clone();
@@ -222,7 +222,7 @@ impl webagent_agents::service::Effects for Bridge<'_> {
     async fn erase_chats(&self, agent: &str, chats: &[AccountChats]) -> Result<()> {
         let store = &self.app.store;
         for account in chats {
-            let Some(caller) = existing_account(store, &account.user).await? else {
+            let Some(caller) = existing_account(store, &account.user, agent).await? else {
                 continue;
             };
             if !account.sessions.is_empty() {
@@ -289,16 +289,36 @@ async fn switched_on(store: &crate::store::Store, agent: &str) -> bool {
         .is_ok_and(|status| status["status"] == "active")
 }
 
-/// The store of `user`; `None` when the account was deleted since it was listed.
+/// The store of `user`; `None` when the account was deleted since it was listed, or cannot have a
+/// chat with `agent`: somebody in a client group that `agent` does not use, and whose file cannot
+/// be opened. An agent leaves a client group only while nobody is in it, so that is certain.
 async fn existing_account(
     store: &crate::store::Store,
     user: &str,
+    agent: &str,
 ) -> Result<Option<crate::store::Store>> {
-    match store.for_user(user).await {
-        Ok(account) => Ok(Some(account)),
-        Err(_) if !store.account_exists(user).await? => Ok(None),
-        Err(error) => Err(error),
+    let error = match store.for_user(user).await {
+        Ok(account) => return Ok(Some(account)),
+        Err(error) => error,
+    };
+    let unknown = match store.account_exists(user).await {
+        Ok(false) => return Ok(None),
+        Ok(true) => error,
+        Err(unknown) => unknown,
+    };
+    let Some(entry) = webagent_accounts::groups::client_entry(&store.app_pool, user).await? else {
+        return Err(unknown);
+    };
+    let used = store.accounts_id_of_agent(agent).await?;
+    if used.is_none_or(|used| used == entry.group) {
+        return Err(unknown);
     }
+    tracing::warn!(
+        user,
+        error = format!("{unknown:#}"),
+        "Skipped somebody of another client group, who cannot have a chat with this agent"
+    );
+    Ok(None)
 }
 
 /// The ids of `caller`'s chats with `agent` that are not deleted, from the plain session facts;

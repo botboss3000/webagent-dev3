@@ -4,6 +4,7 @@
 import {COMMANDS, NO_EFFECT_COMMANDS, addWindow, blockedSite, pinchReach, pinchWay, dialogAnswer, hostOf, overlayGate, frameInputIsPerson,
   INPUT_CHANGED, INPUT_GUARD_LOST, INPUT_NOT_ARMED} from './guard.js';
 import {settleLoad} from './settle.js';
+import './secret.js';
 
 // The overlay and its take-over signal live in a separate script world, out of the page's reach.
 const WORLD = 'webagent-overlay';
@@ -12,6 +13,9 @@ const KEYS = {Enter: 13, Tab: 9, Escape: 27, Space: 32, ArrowLeft: 37, ArrowUp: 
 const INTERACTIVE = new Set(['button', 'link', 'textbox', 'searchbox', 'combobox', 'checkbox', 'radio',
   'menuitem', 'menuitemcheckbox', 'menuitemradio', 'tab', 'option', 'switch', 'slider', 'spinbutton',
   'listbox', 'treeitem']);
+
+// Those a person writes or picks a value in.
+const EDITORS = new Set(['textbox', 'searchbox', 'combobox', 'spinbutton', 'listbox']);
 
 // Controls whose items are controls of their own, read as well.
 const CONTAINERS = new Set(['listbox']);
@@ -80,7 +84,8 @@ async function attach(tabId, blocked = []) {
     if (!String(error.message).includes('Already attached') && !await ownEarlierLink(tabId, error)) throw error;
   }
   attached.add(tabId);
-  overlaySource ??= await (await fetch(chrome.runtime.getURL('overlay.js'))).text();
+  // secret.js first: the overlay asks it what to cover.
+  overlaySource ??= (await Promise.all(['secret.js', 'signin-look.js', 'overlay.js'].map(async file => (await fetch(chrome.runtime.getURL(file))).text()))).join('\n');
   probeSource ??= await (await fetch(chrome.runtime.getURL('probe.js'))).text();
   describeSource ??= await (await fetch(chrome.runtime.getURL('describe.js'))).text();
   testingSource ??= await (await fetch(chrome.runtime.getURL('testing.js'))).text();
@@ -174,25 +179,25 @@ const limited = (promise, ms, why) => {
 };
 
 // The overlay's script world cannot see into closed shadow roots, so it cannot cover what they
-// hold: a frame or a secret field (overlay.js SECRET) in one, child frames included, refuses the
+// hold: a frame or a secret field (secret.js) in one, child frames included, refuses the
 // picture. Read with the whole tree (DOM.getDocument, pierce), within SHOT_WAIT_MS; user-agent
 // roots do not count. The overlay's own closed root holds neither, so it passes like any other.
-const SECRET_TOKENS = ['current-password', 'new-password', 'one-time-code'];
+// The secret fields of each tab's document so far, by backend node id: one in a closed root stays
+// secret too when its page turns it into an ordinary field.
+const held = new Map();
+function inTree(tabId, root, more = {}) {
+  const before = held.get(tabId);
+  const ids = before && before.document === root.backendNodeId ? before.ids : new Set();
+  held.set(tabId, {document: root.backendNodeId, ids});
+  const nodes = globalThis.__webagentSecret.inTree(root, {...more, known: node => ids.has(node.backendNodeId) || Boolean(more.known?.(node))});
+  for (const node of nodes) ids.add(node.backendNodeId);
+  return nodes;
+}
 export async function closedRefusal(tabId) {
   const {root} = await limited(cdp(tabId, 'DOM.getDocument', {depth: -1, pierce: true}), SHOT_WAIT_MS,
     'the page is too large to check within 10 s');
-  const attributes = node => {
-    const list = node.attributes || [], found = {};
-    for (let at = 0; at < list.length; at += 2) found[list[at].toLowerCase()] = list[at + 1];
-    return found;
-  };
-  const hidden = node => {
-    if (node.nodeType !== 1) return false;
-    if (/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(node.nodeName)) return true;
-    const own = attributes(node);
-    if (node.nodeName === 'INPUT' && (own.type || '').toLowerCase() === 'password') return true;
-    return (own.autocomplete || '').toLowerCase().split(/\s+/).some(token => SECRET_TOKENS.includes(token) || token.includes('cc-'));
-  };
+  const secrets = inTree(tabId, root);
+  const hidden = node => node.nodeType === 1 && (/^(IFRAME|FRAME|OBJECT|EMBED)$/.test(node.nodeName) || secrets.has(node));
   const holds = node => hidden(node) || (node.children || []).some(holds) || (node.shadowRoots || []).some(holds)
     || (node.contentDocument ? holds(node.contentDocument) : false);
   const closed = node => {
@@ -531,7 +536,7 @@ const choosing = new Map();
 async function prepareType(tabId, ref, clear) {
   choosing.delete(tabId);
   await focus(tabId, ref);
-  // Resolved in the overlay's world, so page scripts cannot fake the password check.
+  // Resolved in the overlay's world, so page scripts cannot fake the check for a secret field.
   const {object} = await cdp(tabId, 'DOM.resolveNode', {backendNodeId: ref, executionContextId: await world(tabId)});
   // It may select the field's text: an effect (#810).
   effect();
@@ -540,10 +545,10 @@ async function prepareType(tabId, ref, clear) {
       if (clear && typeof this.select === 'function') this.select();
       else if (clear && this.isContentEditable) { const r = document.createRange(); r.selectNodeContents(this);
         const s = getSelection(); s.removeAllRanges(); s.addRange(r); }
-      return this.tagName === 'SELECT' ? 'select' : this.type === 'password'; }`,
+      return {select: this.tagName === 'SELECT', secret: window.__webagentSecret ? window.__webagentSecret.of(this) : true}; }`,
     arguments: [{value: clear}]});
-  if (result.value === 'select') choosing.set(tabId, {objectId: object.objectId, typed: ''});
-  return result.value === true;
+  if (result.value?.select) choosing.set(tabId, {objectId: object.objectId, typed: ''});
+  return result.value?.secret !== false || Boolean(held.get(tabId)?.ids.has(ref));
 }
 
 async function insertText(tabId, text) {
@@ -633,6 +638,26 @@ async function marked(tabId) {
   }
 }
 
+// The fields that hold a secret (secret.js) or did earlier, closed shadow roots and the frames of this
+// process included, by backend node id; all elements `seen`, and the `names` of those whose own name
+// could repeat what such a field holds. Null when the page cannot be checked.
+async function secretFields(tabId) {
+  const ids = new Set(), seen = new Set(), names = new Map(), earlier = new Set();
+  const {root} = await limited(cdp(tabId, 'DOM.getDocument', {depth: -1, pierce: true}), SHOT_WAIT_MS, 'too large');
+  if (!root) return null;
+  const contextId = await world(tabId);
+  const run = expression => cdp(tabId, 'Runtime.evaluate', {contextId, expression, returnByValue: /length/.test(expression)});
+  const {result} = await run('(window.__webagentRemembered = window.__webagentSecret?.remembered() ?? []).length');
+  for (let at = 0; at < (Number(result?.value) || 0); at += 1) {
+    const {result: item} = await run(`window.__webagentRemembered[${at}]`);
+    if (item?.objectId) earlier.add((await cdp(tabId, 'DOM.describeNode', {objectId: item.objectId})).node.backendNodeId);
+  }
+  if (result?.value) await run('delete window.__webagentRemembered').catch(() => {});
+  for (const node of inTree(tabId, root, {known: node => earlier.has(node.backendNodeId), seen: node => seen.add(node.backendNodeId),
+    named: (node, name) => names.set(node.backendNodeId, name)})) ids.add(node.backendNodeId);
+  return {ids, seen, names};
+}
+
 // The page's accessibility tree as text lines; each control is `[ref] role "name"`, where ref
 // is its backend node id. A frame's own tree is read where the frame sits; a frame in another
 // process (a cross-site frame) shows only its host. `peek` (wait_for) leaves the record of which
@@ -655,6 +680,10 @@ async function read(tabId, {peek = false, blocked = []} = {}) {
   } catch { /* no overlay in this document yet */ }
   const {clickable, nested, modal, extras, cover, maybe} = await marked(tabId)
     .catch(() => ({clickable: new Map(), nested: new Set(), modal: null, extras: [], cover: null, maybe: new Map()}));
+  // What a secret field holds is read as dots; on a page that cannot be checked, every field's.
+  const secrets = await secretFields(tabId).catch(() => null);
+  // A field that came after they were looked up was not checked either.
+  const isSecret = id => !secrets || secrets.ids.has(id) || !secrets.seen.has(id);
   let skip = null;
   const walkFrame = async (frameId, depth) => {
     const {nodes} = await cdp(tabId, 'Accessibility.getFullAXTree', frameId ? {frameId} : {});
@@ -683,6 +712,24 @@ async function read(tabId, {peek = false, blocked = []} = {}) {
         listed.add(owner);
         node = {backendDOMNodeId: owner};
       }
+      const id = node.backendDOMNodeId, role = node.role?.value || '';
+      // Chrome names an element after the fields inside it too, with what they hold; on a page that
+      // could not be checked no name keeps a digit.
+      const named = (node.name?.value || '').replace(/\s+/g, ' ').trim();
+      const unsure = !secrets && (INTERACTIVE.has(role) || role === 'heading');
+      const name = secrets?.names.get(id) ?? (unsure ? named.replace(/\d/g, '•') : named);
+      const state = (node.properties || [])
+        .filter(p => ['checked', 'selected', 'expanded', 'disabled', 'focused'].includes(p.name) && p.value?.value)
+        .map(p => p.name + (p.value.value === true ? '' : '=' + p.value.value));
+      if (secrets?.ids.has(id)) {
+        // Whatever role its page gave it: nothing it holds follows, neither as text nor as options.
+        if (node.ignored) return;
+        const kind = INTERACTIVE.has(role) ? role : 'textbox', value = String(node.value?.value ?? '');
+        const dots = '•'.repeat(EDITORS.has(role) && role !== 'listbox' ? value.length : 3);
+        names.set(id, `${kind} "${name}"`);
+        lines.push(`[${id}] ${kind} "${name}"` + (dots ? ` value="${dots}"` : '') + (state.length ? ` (${state.join(', ')})` : ''));
+        return;
+      }
       if (maybe.has(node.backendDOMNodeId)) {
         const label = maybe.get(node.backendDOMNodeId);
         names.set(node.backendDOMNodeId, `may be clickable "${label}"`);
@@ -698,13 +745,9 @@ async function read(tabId, {peek = false, blocked = []} = {}) {
         for (const child of node.childIds || []) await walk(byId.get(child), depth + 1);
         return;
       }
-      const role = node.role?.value || '';
-      const name = (node.name?.value || '').replace(/\s+/g, ' ').trim();
       if (!node.ignored) {
-        const value = node.value?.value;
-        const state = (node.properties || [])
-          .filter(p => ['checked', 'selected', 'expanded', 'disabled', 'focused'].includes(p.name) && p.value?.value)
-          .map(p => p.name + (p.value.value === true ? '' : '=' + p.value.value));
+        let value = node.value?.value;
+        if (value && EDITORS.has(role) && isSecret(node.backendDOMNodeId)) value = '•'.repeat(String(value).length);
         if (INTERACTIVE.has(role) && node.backendDOMNodeId) {
           names.set(node.backendDOMNodeId, `${role} "${name}"`);
           lines.push(`[${node.backendDOMNodeId}] ${role} "${name}"` + (value != null && value !== '' ? ` value="${value}"` : '')
@@ -971,7 +1014,7 @@ export const driver = {
     if (markEffect) effect = markEffect;
     chrome.debugger.onDetach.addListener(source => attached.delete(source.tabId));
     chrome.tabs.onRemoved.addListener(tabId => {
-      attached.delete(tabId); guarded.delete(tabId); readFrom.delete(tabId); waited.delete(tabId); choosing.delete(tabId); dialogs.delete(tabId);
+      attached.delete(tabId); guarded.delete(tabId); readFrom.delete(tabId); waited.delete(tabId); choosing.delete(tabId); held.delete(tabId); dialogs.delete(tabId);
     });
     chrome.debugger.onEvent.addListener(async (source, method, params) => {
       if (method === 'Page.javascriptDialogOpening') {

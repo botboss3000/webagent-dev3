@@ -1086,6 +1086,117 @@ pub fn arguments(name: &str) -> Option<Vec<&'static str>> {
     Some(call.iter().chain(script).copied().collect())
 }
 
+/// Attributes that say what an element is, not what somebody typed into it.
+const PLAIN_ATTRIBUTES: [&str; 32] = [
+    "action",
+    "alt",
+    "aria-checked",
+    "aria-controls",
+    "aria-current",
+    "aria-describedby",
+    "aria-expanded",
+    "aria-haspopup",
+    "aria-hidden",
+    "aria-label",
+    "aria-labelledby",
+    "aria-pressed",
+    "aria-selected",
+    "autocomplete",
+    "class",
+    "contenteditable",
+    "data-cy",
+    "data-qa",
+    "data-state",
+    "data-test",
+    "data-test-id",
+    "data-testid",
+    "for",
+    "href",
+    "id",
+    "method",
+    "name",
+    "placeholder",
+    "rel",
+    "role",
+    "src",
+    "type",
+];
+
+/// Those of them that hold words for people, which a page may make from what was typed: after that
+/// only the whole of one may be compared, not its start, end or middle.
+const SHOWN_ATTRIBUTES: [&str; 3] = ["alt", "aria-label", "placeholder"];
+
+/// Whether a CSS selector tests what an attribute holds that may repeat a field's value
+/// (`[value^="a"]`). Many pages copy what is typed into one, so matches would spell out a typed
+/// vault entry letter by letter: one named like a value always counts, and once an entry was
+/// `typed` in this browser every one not known to be plain. Presence alone (`[value]`) says
+/// nothing. An escape or a comment inside the brackets before the comparison counts as hiding.
+#[must_use]
+pub fn compares_value(selector: &str, typed: bool) -> bool {
+    let chars: Vec<char> = selector.chars().collect();
+    let mut at = 0;
+    while at < chars.len() {
+        match chars[at] {
+            '\\' => at += 2,
+            '/' if chars.get(at + 1) == Some(&'*') => at = after_comment(&chars, at),
+            quote @ ('"' | '\'') => at = after_string(&chars, at, quote),
+            '[' => {
+                let mut name = String::new();
+                at += 1;
+                while at < chars.len() && !matches!(chars[at], '=' | ']' | '"' | '\'') {
+                    if chars[at] == '\\' || (chars[at] == '/' && chars.get(at + 1) == Some(&'*')) {
+                        return true;
+                    }
+                    name.push(chars[at]);
+                    at += 1;
+                }
+                if chars.get(at) != Some(&']') {
+                    let part = name.ends_with(['~', '|', '^', '$', '*']);
+                    let name = name.trim_end_matches(['~', '|', '^', '$', '*']).trim();
+                    let name = name.rsplit('|').next().unwrap_or_default();
+                    let name = name.trim().to_lowercase();
+                    if name.contains("value")
+                        || (typed
+                            && (!PLAIN_ATTRIBUTES.contains(&name.as_str())
+                                || (part && SHOWN_ATTRIBUTES.contains(&name.as_str()))))
+                    {
+                        return true;
+                    }
+                }
+                while at < chars.len() && chars[at] != ']' {
+                    at = match chars[at] {
+                        '\\' => at + 2,
+                        '/' if chars.get(at + 1) == Some(&'*') => after_comment(&chars, at),
+                        quote @ ('"' | '\'') => after_string(&chars, at, quote),
+                        _ => at + 1,
+                    };
+                }
+                at += 1;
+            }
+            _ => at += 1,
+        }
+    }
+    false
+}
+
+/// The place after a CSS comment that starts at `at`.
+fn after_comment(chars: &[char], at: usize) -> usize {
+    let mut at = at + 2;
+    while at < chars.len() && !(chars[at] == '*' && chars.get(at + 1) == Some(&'/')) {
+        at += 1;
+    }
+    at + 2
+}
+
+/// The place after a CSS string that starts at `at` with `quote`.
+fn after_string(chars: &[char], at: usize, quote: char) -> usize {
+    let mut at = at + 1;
+    while at < chars.len() && chars[at] != quote {
+        at += if chars[at] == '\\' { 2 } else { 1 };
+    }
+    at + 1
+}
+
 /// Rejects unknown or action-inapplicable fields before browser effects, dropping empty
 /// optional fields a schema may emit. Returns the action.
 ///
@@ -1174,6 +1285,15 @@ pub fn validate_args(name: &str, args: &mut Map<String, Value>) -> Result<&'stat
             .is_some_and(|text| text.len() <= 4096 && !text.contains('\0'))
         {
             return Err(Fault::rejected("Literal text exceeds limit"));
+        }
+        // The driver presses these as keys: a Tab would carry the rest into the next field.
+        if text
+            .as_str()
+            .is_some_and(|text| text.contains(|c| matches!(c, '\t' | '\u{e000}'..='\u{f8ff}')))
+        {
+            return Err(Fault::rejected(
+                "Literal text holds a key such as Tab; type each field by itself and use press for keys",
+            ));
         }
     }
     if matches!(action, "click" | "type") && !truthy(args.get("selector")) {

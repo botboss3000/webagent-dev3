@@ -1032,6 +1032,30 @@ class KindedError(ValueError):
         self.error_kind = kind
 
 
+class ReplacementUnhealthy(RuntimeError):
+    """The released app itself did not become healthy in its new container: the release's outcome, not a broker fault."""
+
+
+def unhealthy_replacement(runner, job, role, name):
+    """The error for a new app container that failed its health check, with the state Docker reports for it.
+
+    Never its log text, which can hold private content. A container that cannot be read, or that runs another image
+    than the released one, stays a plain RuntimeError: that is the broker's side."""
+    text = "replacement V3 " + role + " not healthy; rollback material retained"
+    try:
+        current = runner.inspect(name)
+    except Exception as error:  # noqa: BLE001 - the failed health check is the error to report
+        return RuntimeError(text + "; its container could not be read (" + type(error).__name__ + ")")
+    if current.get("Image") != job["images"][role]:
+        return RuntimeError(text + "; its container runs another image than the released one")
+    state = current.get("State") or {}
+    return ReplacementUnhealthy(
+        "%s; container %s, health %s, exit code %s, restarts %s, out of memory %s; once the predecessor is restored, "
+        "its log is in container %s-failed-build-%s" % (
+            text, state.get("Status"), (state.get("Health") or {}).get("Status"), state.get("ExitCode"),
+            current.get("RestartCount"), "yes" if state.get("OOMKilled") else "no", name, job["job_id"]))
+
+
 def rejection_kind_guessed(error):
     """True when [`rejection_kind`] has to guess the kind from the message (#476): the raise site set none."""
     explicit = getattr(error, "error_kind", None)
@@ -1288,6 +1312,8 @@ PARK_WATCH_SECONDS = 15
 INSTALL_WATCH_SECONDS = 60
 # A running check younger than this makes way for a waiting broker install (Broker._install_frees_checks).
 INSTALL_FRESH_CHECK_SECONDS = 300
+# The releases' turn between two broker installs (Broker._install_turn), kept here so the restart of an install keeps it.
+INSTALL_TURN = "coordination/install-turn.json"
 # Reminders to the owner of a live, uncommitted broker install, at these ages (seconds; the first is the release grace).
 INSTALL_REMINDER_AGES = ("grace", 900)
 # One timer per broker for holds that end by a clock (_wake_queue_at).
@@ -1297,8 +1323,12 @@ class CommandOutput:
     """Frame before redacting: incomplete or overlong lines never reach readers."""
     limit = 16384
 
-    def __init__(self, secrets, emit):
+    def __init__(self, secrets, emit, readable=False):
+        """readable: a compile or test check (readable_check). Its container holds no credentials, and a compiler message that
+        ends with a word like "token" must stay readable (#1009); known secret values, key blocks and credentials named
+        with their value are masked in it all the same."""
         import codecs
+        self.readable = readable
         self.decoder = codecs.getincrementaldecoder("utf-8")("replace")
         self.secrets = secrets
         self.emit = emit
@@ -1323,6 +1353,8 @@ class CommandOutput:
                      for part in value.splitlines() if part]
         for value in sorted(set(fragments), key=len, reverse=True):
             line = line.replace(value, "[redacted]")
+        if self.readable:
+            return scrub(line, self.secrets)
         sensitive = re.search(r"(?i)(?:authorization|bearer|cookie|password|secret|token|api[_-]?key)(?:\s*[:=])?\s*$", line)
         if self.sensitive_continuation:
             self.sensitive_continuation = not bool(line.strip())
@@ -1354,6 +1386,11 @@ class CommandOutput:
             self.dropping = False
 
 
+def readable_check(job):
+    """Whether a job's command output comes from a compile or test check, never from a deploy or install step."""
+    return job.get("operation") == "check" and job.get("check_task") in ("check", "test", "clippy", "crate", "combined", "plugin", "check_group")
+
+
 class CommandObservation:
     """Bounded command telemetry; failure to report never retries or cancels work."""
     interval = 2.0
@@ -1376,7 +1413,7 @@ class CommandObservation:
         self.slowest = []
         self.previous_line = ""
         self.pid = pid
-        self.parser = CommandOutput(runner.secrets, self.line)
+        self.parser = CommandOutput(runner.secrets, self.line, readable_check(job))
 
     def line(self, text):
         self.buffer += text
@@ -2523,6 +2560,8 @@ def capacity_role(name):
 # Looked up in the app's containers after a release and every few minutes (#994); either one is enough.
 OUTSIDE_NAMES = ("example.com", "iana.org")
 NAMES_EVERY_SECONDS, NAMES_LASTING_SECONDS = 300, 900
+# The worker and browser containers: looked at on every minute tick (not more often when an app event runs the detector too).
+CONTAINERS_EVERY_SECONDS, CONTAINERS_LASTING_SECONDS = 50, 120
 
 
 def outside_names_note(job):
@@ -3109,7 +3148,46 @@ def unittest_failures(text):
 # failed before it). Every marker starts a new line: a test may print text without an end. Passed tests print only that line, and
 # the skipped tests are named at the very end: the kept log is cut from its start (MAX_LOG), and 3,300 verbose tests had
 # nearly filled it (12-24).
-PYTHON_TEST_WATCHDOG=("import faulthandler,sys,unittest\n"
+# Several test files run in a process each, PYTHON_TEST_PROCESSES at once (#491: one after another the whole gate took 8 to 10
+# minutes): a file's left-over threads then reach no other file. A passed file leaves one line; a failed one its whole
+# output, a stopped one (hung_test) last; one count and the skipped tests of all files come at the end, as in a single run.
+PYTHON_TEST_PROCESSES=4
+PYTHON_TEST_FILES="""import re,subprocess,sys,time
+from concurrent.futures import ThreadPoolExecutor,as_completed
+say=lambda text:print(text,file=sys.stderr,flush=True)
+files={}
+for name in sys.argv[2:]:files.setdefault(name.split('.')[0],[]).append(name)
+if len(files)>1:
+    def run(names):
+        start=time.monotonic()
+        done=subprocess.run([sys.executable,'-B','-c',sys.orig_argv[sys.orig_argv.index('-c')+1],sys.argv[1],*names],stdout=subprocess.PIPE,stderr=subprocess.STDOUT)
+        return done.returncode,done.stdout.decode('utf-8','replace'),time.monotonic()-start
+    began=time.monotonic();ran=0;count=dict.fromkeys(('failures','errors','skipped'),0);skips=[];last=[];bad=False
+    with ThreadPoolExecutor(%d)as pool:
+        waiting={pool.submit(run,names):file for file,names in files.items()}
+        for done in as_completed(waiting):
+            code,text,seconds=done.result();bad|=code!=0
+            end=re.search(r'^Ran (\\d+) tests? in [^\\n]*\\n+(?:OK|FAILED|NO TESTS RAN)\\b([^\\n]*)',text,re.M)
+            skips+=re.findall(r'^WATCHDOG-SKIP .+$',text,re.M)
+            if end:
+                ran+=int(end[1])
+                for kind in count:count[kind]+=int((re.search(kind+r'=(\\d+)',end[2])or[0,0])[1])
+                text=text[:end.start()]
+            else:last.append((waiting[done],code,text));continue
+            if code:say(text.rstrip())
+            say('%%s: %%s in %%.1fs'%%(waiting[done],'failed'if code else'passed',seconds))
+    last.sort(key=lambda row:'Timeout ('in row[2])
+    for at,(file,code,text)in enumerate(last,1):
+        # hung_test names the last one; any other file that did not finish counts as failed by its own name.
+        if at<len(last)or'Timeout ('not in text:say('\\n'+'='*70+'\\nERROR: %%s (unittest.unfinished)\\nended with exit code %%s before it finished'%%(file,code))
+        say(text)
+    if not last:
+        found=', '.join('%%s=%%d'%%row for row in count.items()if row[1])
+        say('\\n'+'-'*70+'\\nRan %%d tests in %%.3fs\\n\\n%%s%%s'%%(ran,time.monotonic()-began,'FAILED'if bad else'OK',' ('+found+')'if found else''))
+    for row in skips:say(row)
+    sys.exit(1 if bad else 0)
+"""%PYTHON_TEST_PROCESSES
+PYTHON_TEST_WATCHDOG=(PYTHON_TEST_FILES+"import faulthandler,sys,unittest\n"
     "limit=float(sys.argv[1]);skipped=[]\n"
     "class Result(unittest.TextTestResult):\n"
     "    def startTest(self,test):\n"
@@ -3142,6 +3220,8 @@ def hung_test(text):
 # broker itself reads.
 GATE_LEFT_OUT=("v3/src/","v3/crates/","v3/web/","v3/brand/","v3/ui/","v3/docs/","v3/plugins/","v3/services/","v3/abilities/","v3/config/")
 GATE_KEPT=("v3/config/system/","v3/config/engine/loop-runtime.json")
+# Edited live many times a day and read by no broker test: each edit made the next release run its whole gate again (#723).
+GATE_LIVE_ONLY=("v3/config/system/build-lessons.json",)
 # These test files compare the broker with the app's own files: they run on the whole tree, again in every release.
 # A gate test that fails only without those files fails the gate until its file is listed here.
 GATE_WHOLE_TREE=("test_ability_files","test_app_shell_android","test_audit_rerun_words","test_background_engine","test_broker_events","test_build_audit","test_build_audit_demo","test_build_audit_modes","test_build_audit_wiring",
@@ -3156,7 +3236,7 @@ GATE_CHANCE_FILES=3
 
 def gate_tree(files):
     """The part of a source tree ({path: (mode, bytes)}) the broker test gate runs on."""
-    return {name:value for name,value in files.items()if not name.startswith(GATE_LEFT_OUT)or name.startswith(GATE_KEPT)}
+    return {name:value for name,value in files.items()if(not name.startswith(GATE_LEFT_OUT)or name.startswith(GATE_KEPT))and name not in GATE_LIVE_ONLY}
 
 def gate_inputs(files,recipe):
     """What a gate run on gate_tree(files) depends on, as digests: one per top folder (a file at the top counts as its own)
@@ -3165,7 +3245,7 @@ def gate_inputs(files,recipe):
     for name,(_mode,body)in sorted(gate_tree(files).items()):
         entry=parts.setdefault("/".join(name.split("/")[:2]),hashlib.sha256())
         entry.update(json.dumps([name,len(body)]).encode()+b"\0"+hashlib.sha256(body).digest())
-    how=json.dumps([list(recipe),GATE_LEFT_OUT,GATE_KEPT,PYTHON_TEST_WATCHDOG,PYTHON_TEST_LIMIT])
+    how=json.dumps([list(recipe),GATE_LEFT_OUT,GATE_KEPT,GATE_LIVE_ONLY,PYTHON_TEST_WATCHDOG,PYTHON_TEST_LIMIT])
     return {"recipe":hashlib.sha256(how.encode()).hexdigest(),**{top:entry.hexdigest()for top,entry in parts.items()}}
 
 def skipped_tests(text):
@@ -3233,6 +3313,105 @@ def broker_gate_tests(root,changed):
     while more:={name for name,used in refs.items()if name not in reach and(used&reach or"*"in used and reach)}:
         reach|=more
     return sorted(name for name in refs if name in reach or name in readers)
+
+def front_tree(tree, code, holders, live, checkout):
+    """The source an install's own release is expected to publish, as {path: (mode, bytes)}, and the paths it changes: the
+    task's draft merged onto the live source (live files: the checkout's), its broker code as it will run (code, which
+    may carry other tasks' uncommitted installs), and those tasks' other changed files, whose tests belong to that code (#725).
+    Third value: test files to leave out, because their task changed its draft's code again after its install, so its
+    newer tests need not fit the installed code."""
+    merged, changed = release.candidate((tree / "baseline.tar").read_bytes(), swap_safe_snapshot(tree, TASK_CONTEXT), live,
+                                        context_digest, allow_empty=True, checkout=checkout)
+    files = dict(release.entries(merged, context_digest)); changed = set(changed)
+    def put(name, value):
+        if name not in files or files[name][1] != value[1]:
+            files[name] = value; changed.add(name)
+    left_out = set()
+    for path in sorted(code.iterdir()):
+        if path.is_file() and not path.is_symlink() and path.suffix != ".md":
+            put("v3/build-service/" + path.name, (0o644, path.read_bytes()))
+    for holder in holders:
+        try:
+            drafted = [release.entries(blob, context_digest) for blob in ((holder / "baseline.tar").read_bytes(), swap_safe_snapshot(holder, CONTEXT))]
+        except FileNotFoundError:
+            continue  # its release is live and its draft gone: the live source has its tests
+        # Everything but the broker code, which comes from `code`: its tests may read its docs, settings or ability files too.
+        before, after = ({n: v for n, v in side.items() if not n.startswith("v3/build-service/") or n.endswith(".md")} for side in drafted)
+        if not _draft_code_in(drafted[0], drafted[1], code):
+            left_out |= {n for n, v in after.items() if n.startswith("v3/tests/") and before.get(n, (0, None))[1] != v[1] and n not in changed}
+            continue
+        for name, value in after.items():
+            if before.get(name, (0, None))[1] == value[1] or files.get(name, (0, None))[1] == value[1]:
+                continue
+            mine = files.get(name)
+            if mine is None and name in before:
+                continue  # this task deleted it
+            joined = value if mine is None or name in before and mine[1] == before[name][1] else release.merge_lines(before.get(name), value, mine)
+            if joined is not None:  # the same lines in both: this task's stay
+                put(name, joined)
+        for name in before:
+            if name not in after and files.get(name, (0, None))[1] == before[name][1]:
+                del files[name]; changed.add(name)
+    return files, sorted(changed), left_out
+
+
+def _draft_code_in(before, after, code):
+    """Whether the folder code holds every line a draft adds to broker code."""
+    for name, (_mode, body) in after.items():
+        old = before.get(name, (0, b""))[1]
+        if not name.startswith("v3/build-service/") or name.endswith(".md") or name.count("/") != 2 or old == body:
+            continue
+        there = code / name.rsplit("/", 1)[1]
+        if not there.is_file() or set(body.splitlines()) - set(old.splitlines()) - set(there.read_bytes().splitlines()):
+            return False
+    return True
+
+
+def front_gate(tree, code, ask, live, checkout, jobs, scratch, command):
+    """The install front check (lifecycle.front_run, as the service account): the release's own broker test gate, run before
+    the install on the source its release will publish (front_tree), so that release finds the gate done (_gate_proof) and
+    nothing waits for it after the install (#723). ask: {"task", "holders": tree hashes, "previous": {"inputs", "files"} of
+    an earlier pass}. jobs: the broker's job records, where a passed gate check of the task counts as well (#492).
+    command(argv, timeout): Runner.command's contract. Returns the result lifecycle.front_check keeps."""
+    root = scratch / "tree"
+    try:
+        files, changed, left_out = front_tree(tree, code, [tree.parent / name for name in ask.get("holders") or ()], live, checkout)
+    except release.SourceConflict as error:
+        return {"passed": False, "error": "this task and the live source changed the same lines (" + str(error).partition(": ")[2]
+                + "): apply again to rebase, then install again"}
+    for name, (_mode, body) in files.items():
+        if not release.inspection_path(name):  # never the private inspection copies
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(body)
+    broker = Broker.__new__(Broker)  # only its test gate: no state, no threads
+    broker.runner, broker.jobs, events = types.SimpleNamespace(command=command), jobs, []
+    broker._current_release_blob = lambda: live
+    broker.log_event = lambda kind, job=None, detail=None: events.append(detail)
+    left_out = {Path(name).stem for name in left_out}
+    targets = [name for name in broker_gate_tests(root, changed) if name not in left_out]
+    if not targets:
+        return {"passed": True, "files": [], "skipped": "no broker test reaches a changed module"}
+    image = CONFIG.get("scheduler", {}).get("ui_test_image")
+    inputs = gate_inputs(release.entries(release.snapshot(root, CONTEXT, context_digest), context_digest), Broker._python_test_argv(image, "TREE", ()))
+    previous = ask.get("previous") or {}
+    if previous.get("inputs") == inputs and set(targets) <= set(previous.get("files") or ()):
+        return {"passed": True, "reused": True}
+    job = {"task_id": ask.get("task"), "release_root": str(root)}
+    part, _reason = broker._gate_proof(job, targets)
+    proof = part["python_gate_proof"] if part else None
+    reply = {"inputs": inputs, "files": targets, **({"check": part["job_id"]} if part else {})}
+    try:
+        broker.python_test_check(job, root, targets, ask.get("seconds", 540), gate=True, proof=proof)
+        reply["passed"] = True
+    except TimeoutError as error:
+        reply.update(passed=False, error=str(error))
+    except RuntimeError as error:
+        failed = getattr(error, "failed_tests", None)
+        reply.update(passed=False, failed=failed or [], error=None if failed else str(error)[-900:], log=str(error)[-4000:])
+    result = job.get("python_test_result") or {}
+    return {**reply, "known": result.get("failing_on_published_too") or [], "ran": result.get("ran") or 0, "by_chance": events,
+            "gate_proof": job.get("python_gate_proof") or (proof if reply["passed"] else None)}
+
 
 # Collapse runs of control bytes or escaped bytes (a printed tar blob) so one test cannot fill the job log.
 def readable_log(text):
@@ -3604,7 +3783,7 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
                     if first_error is None:
                         first_error = first_diagnostic(bytes(output[:-MAX_LOG]))
                     del output[:-MAX_LOG]
-            output_parser = CommandOutput(self.secrets, retain) if observer is not None else None
+            output_parser = CommandOutput(self.secrets, retain, readable_check(job)) if observer is not None else None
             outcome = "interrupted"
             observe("flush")
             def feed():
@@ -5556,6 +5735,25 @@ if "mold 1.10.1 "not in subprocess.check_output(["cc","-fuse-ld=mold","-Wl,--ver
         finally:
             connection.close()
 
+    def followers_down(self):
+        """{container: what is wrong} for the worker and browser containers that should run and are not healthy. The app's health
+        check reads neither, and a release must not wait on them: it replaces them after the API is ready. The worker is
+        left out while the API runs its own, a browser container that does not exist always."""
+        down = {}
+        for name in (WORKER, BROWSER):
+            if name == WORKER and "V3_EXTERNAL_WORKER=1" not in (self.inspect(TARGETS[0]).get("Config", {}).get("Env") or []):
+                continue
+            found = self.inspect_recovery(name)
+            if found is None:
+                if name == WORKER:
+                    down[name] = "missing"
+                continue
+            state = found["State"]
+            health = (state.get("Health") or {}).get("Status", "healthy")
+            if state["Status"] != "running" or health != "healthy":
+                down[name] = state["Status"] if state["Status"] != "running" else "running but not healthy"
+        return down
+
     def outside_names(self):
         """Look up outside names in every running app container. {"failed": [which], "host": whether this server itself can},
         "host" only after a failure. A container that can't be asked is left out: its health check covers that."""
@@ -5767,6 +5965,7 @@ _TREE_AHEAD_SLOTS = threading.BoundedSemaphore(4)
 # The checkout as this thread's preflight read it before the lock, for its advisory reports (Broker._preflight_checkout).
 _PREFLIGHT_LOCAL = threading.local()
 LATE_BRIEF_STALE_SECONDS = 600  # a late audit's brief not written after this long is written again once
+STOP_SECONDS = 75  # every wait of a broker stop together (Broker.shutdown)
 REPORT_OPENERS_STOP_SECONDS = 15  # all audit threads (_audit_thread) together, at broker shutdown
 _AUDIT_VIEW = threading.local()  # this thread's auditor view as worked out before the lock (Broker._audit_view_ahead)
 _AUDIT_VIEW_SLOTS = threading.BoundedSemaphore(2)  # auditors opening files at once; the next one waits, without the lock
@@ -6389,7 +6588,7 @@ def job_progress(job, baselines, now):
             "stage_count": len(order), "stage_seconds": round(elapsed), "stage_normal": normal(stage_name),
             "stage_id": ids.get(stage_name),
             "verdict": verdict, "finished_stages": finished, "running_stages": running, "upcoming_stages": upcoming,
-            "job_seconds": round(now - started), "job_normal": plan["wall"] and [plan["wall"]["p50"], plan["wall"]["p90"]],
+            "job_seconds": round(now - started), "job_normal": [plan["wall"]["p50"], plan["wall"]["p90"]] if plan["wall"] else None,
             "remaining_seconds": [round(low), round(high)],
             # Seconds since the live step last reported output or progress (a stall reading).
             "idle_seconds": idle_seconds(job, now),
@@ -6777,6 +6976,15 @@ KNOWN_FAILURE_KINDS = ("contract", "input-drift", "authority", "dependency", "co
 BROKER_FAILURES_KEEP = 20
 # One page of an auditor's file diff (#472): under the 32 KB a tool result may carry, with room for the cut note.
 AUDIT_PAGE_BYTES = 28_000
+
+
+def ends_of(value, keep=600):
+    """A text's beginning and end when it is long; any other value as it is."""
+    if not isinstance(value, str) or len(value) <= 2 * keep:
+        return value
+    return value[:keep] + " [... %d characters left out ...] " % (len(value) - 2 * keep) + value[-keep:]
+
+
 BROKER_FAILURE_WHERE = re.compile(r"([A-Z][A-Za-z0-9_]{0,59} at [A-Za-z0-9_.-]{1,60}\.py:[0-9]{1,6}) in ")
 
 
@@ -6799,8 +7007,9 @@ def broker_failures(jobs, start_file=None):
         # failure_line ("AdmissionTimeout at resources.py:433 in enter: ..."); the message text after it is never sent.
         where = BROKER_FAILURE_WHERE.match(str(job.get("failure_line") or ""))
         # A ValueError is how the broker refuses a request in words, not a broker fault (the steward's
-        # _release_fault_incidents skips it too): policy refusals are not listed.
-        if where and where.group(1).startswith("ValueError at "):
+        # _release_fault_incidents skips it too): policy refusals are not listed. Nor is a released app that did not
+        # become healthy (unhealthy_replacement): its task's session gets that outcome.
+        if where and where.group(1).startswith(("ValueError at ", "ReplacementUnhealthy at ")):
             where = None
         kind = job.get("failure_kind")
         unknown = kind not in KNOWN_FAILURE_KINDS
@@ -7424,13 +7633,16 @@ class Broker:
                           if j.get("status")in{"queued","running"}or(j.get("revoked")and j.get("status")not in own.TERMINAL_JOB)
                           or self.steward_dropped(j)]
                     paused=bool(self._maintenance().get("drained")or self._install_hold()is not None)
+                    asked=[i for k,i in self.work.items()if i.get("install_asked_at")and i.get("task_id")and self.scheduler.live(k)]
+                installing={i["task_id"]:float(i.get("install_asked_at")or 0)for i in asked if self._install_under_way(i)}
                 policy=self.steward_policy()
                 found=own.detect(now,policy,jobs,self.events.recent(now-own.STEWARD_SCAN_SECONDS),
-                                 self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS,paused)
+                                 self.events.recent(now-7*86400,kinds=("timer_heartbeat",)),live,busy,STALL_SECONDS,paused,installing)
                 # #406: detect() returns a list of findings and these return {key: finding}; found.update() raised on
                 # the list and the silent excepts hid it, so these three never showed. Each runs on its own: a failing
                 # one is logged by name and the others still show.
                 for name,attr in (("uncertain_hold","_uncertain_incidents"),("helper_outdated","_helper_incidents"),("app_offline","_offline_incidents"),
+                                  ("container_down","_container_incidents"),
                                   ("install_uncommitted","_install_incidents"),("audit_paused","_audit_incidents"),
                                   ("late_audit_fault","_late_audit_incidents"),("test_by_chance","_chance_incidents"),
                                   ("release_fault","_release_fault_incidents"),("closeout_stuck","_closeout_incidents")):
@@ -7481,7 +7693,8 @@ class Broker:
         return self._steward_unfixed("test_by_chance",found)
     def _release_fault_incidents(self,now):
         """One problem per exception, file and function of the broker's code that failed a release in the last 2 days
-        (broker_failures): the broker's fault, not the task's. A ValueError is how the broker refuses something in words, so it is none."""
+        (broker_failures): the broker's fault, not the task's. A ValueError is how the broker refuses something in words, so it is none;
+        nor is a ReplacementUnhealthy, where the released app did not become healthy."""
         with self.lock:recent=[j for j in self.jobs.values()if j.get("status")=="failed"and(j.get("finished_at")or 0)>now-2*86400]
         found={}
         for row in reversed(broker_failures(recent)["releases"]):
@@ -7759,7 +7972,8 @@ class Broker:
     # What the broker itself writes when a release moves an open draft onto the new source, when a task is suspended and when
     # its session is gone: nobody worked on the task then.
     BROKER_FIELDS = frozenset({"base_inputs_sha256", "broker_moves", "checks_carried", "ownership_epoch", "suspended_epoch",
-                               "suspended_by", "orphan_notice", "orphan_release", "builder_state", "conflicts_told"})
+                               "suspended_by", "orphan_notice", "orphan_release", "builder_state", "conflicts_told",
+                               "scheduler_classified"})
 
     @classmethod
     def _work_content(cls, item):
@@ -8035,7 +8249,8 @@ class Broker:
                                         capture_output=True, timeout=30, check=True)
                 blob = hashed.stdout.decode().strip()
             # A deletion counts in any later commit that lacks the file; published bytes in a later commit touching it.
-            later = self._stale_git("log", "--format=%H", "--since=@" + str(since), *(("-1",) if blob is None else ("--", relative)))
+            # With its time zone: git reads a bare small "@N" as a day of this month, not as seconds.
+            later = self._stale_git("log", "--format=%H", "--since=@" + str(since) + " +0000", *(("-1",) if blob is None else ("--", relative)))
             if later.returncode:
                 raise ValueError("git log failed for " + relative)
             found = None
@@ -10440,7 +10655,8 @@ class Broker:
 
     def _waiting(self, job, reason):
         """Store why a queued release does not start (README "Waiting reasons") in plain words naming the holder,
-        so receipts and the Builds card show it as it is; saved only when the text changes, cleared at admission."""
+        so receipts and the Builds card show it as it is; saved only when the text changes, cleared at admission.
+        Checks too (#485: their records kept a text from before the last queue pass)."""
         # Every evaluation stamps waiting_checked_at, so a reason is never read as current after its queue pass (12-21:
         # a 10:11 verdict was still shown at 10:39). The receipt is saved when the text changes.
         job["waiting_checked_at"] = time.time()
@@ -10473,7 +10689,8 @@ class Broker:
                 "that install finishes" % (task or "unknown", session or "unknown", since))
 
     def _scope_reason(self, job, pending):
-        """The running or earlier queued job that holds or is first in line for what this job needs."""
+        """The running or earlier queued job that holds or is first in line for what this job needs, or that the job's task
+        lost its source claims: no slot helps then (#673)."""
         def scopes(value):
             try:
                 return self.scheduler.job_scopes(value)
@@ -10482,6 +10699,11 @@ class Broker:
         def plain(shared):
             return ", ".join("the Rust build slot" if scope == "execution:rust-build" else scope
                              for scope in sorted(shared)[:3])
+        try:
+            if job.get("ownership_id"):
+                self.scheduler.assert_job(job)
+        except (ValueError, PermissionError):
+            return "its task no longer holds its source claims, so it cannot start: apply the draft again, or cancel this job"
         mine = scopes(job)
         for other in [self.jobs[key] for key in self.active_jobs if key in self.jobs]:
             shared = mine & scopes(other)
@@ -10715,7 +10937,7 @@ class Broker:
         if not stopped:return None
         active=[self.jobs[key]for key in self.active_jobs]
         rust=sum(map(scheduler_module.rust_check,active))+sum(map(scheduler_module.rust_check,stopped.values()))
-        if len(active)+len(stopped)<limit and not(scheduler_module.rust_check(job)and rust>=CONFIG["scheduler"].get("max_rust_checks",4)):return None
+        if len(active)+len(stopped)<limit and not(scheduler_module.rust_check(job)and rust>=CONFIG["scheduler"].get("max_rust_checks",2)):return None
         first=next(iter(stopped.values()))
         return "waits behind check %s (task %s), which was ordered earlier, was stopped for a release and keeps its place"%(first["job_id"][:8],first.get("task_id"))
     def _check_held(self,job):
@@ -10804,6 +11026,69 @@ class Broker:
                         "live and uncommitted (its bytes are untested until it commits)"
                         %(time.strftime("%H:%M:%S",time.localtime(at+grace)),owner))
         return None
+    def _install_turn(self,owners):
+        """The open turn of the releases that waited while a broker install went live and released (#530; README "One turn between
+        installs"), else None. Every queue pass and every install's question brings it up to date, under the broker lock.
+        INSTALL_TURN keeps {"owners": [task, ...]} while installs are live and uncommitted and, once the last of them is gone,
+        {"turn": {"after", "opened_at", "until", "releases"}} for the releases queued at that moment. owners: _install_owner_times()."""
+        path=self.state/INSTALL_TURN;kept=self.__dict__.get("_install_turn_kept")
+        if kept is None:
+            try:kept=json.loads(path.read_text())if path.is_file()and not path.is_symlink()else{}
+            except (OSError,ValueError):kept={}
+            turn=kept.get("turn")if isinstance(kept,dict)else None
+            if not isinstance(kept,dict)or turn is not None and not(isinstance(turn,dict)and isinstance(turn.get("until"),(int,float))
+                    and isinstance(turn.get("releases"),list)and isinstance(turn.get("after"),list)):kept={}
+        now=time.time();state=kept;limit=float(CONFIG.get("scheduler",{}).get("install_turn_seconds",600))
+        if owners:state={"owners":[task for task,_at in owners]}
+        elif kept.get("owners"):
+            waiting=[j["job_id"]for j in self._queued_releases()]
+            state={"turn":{"after":kept["owners"],"opened_at":now,"releases":waiting,
+                           "until":now+limit}}if waiting else{}
+        elif kept.get("turn")and not now<kept["turn"]["until"]<=now+limit:state={}  # over, or the clock went back
+        if state!=kept:
+            try:scheduler_module.Scheduler.write_record(path,state)
+            except OSError as error:broker_log("the releases' turn was not saved: "+type(error).__name__)  # it still holds in memory
+            if state.get("turn"):self.log_event("install_turn",detail={"after":state["turn"]["after"],"releases":state["turn"]["releases"][:40],"until":state["turn"]["until"]})
+        self._install_turn_kept=state
+        return state.get("turn")
+    def _install_turn_note(self,owners):
+        """_install_turn for a queue pass, which no fault in it may stop."""
+        try:self._install_turn(owners)
+        except Exception as error:broker_log("the releases' turn was not updated: "+type(error).__name__+": "+str(error)[:200])  # noqa: BLE001
+    def _queued_releases(self):
+        """Queued releases in queue order."""
+        return sorted((j for j in self.jobs.values()if j.get("isolated")and j.get("status")=="queued"and j.get("operation")in RELEASE_OPERATIONS),
+                      key=lambda j:self._start_order(j,()))
+    def _install_turn_wait(self,task):
+        """Why this task's broker install must not hold the queue yet, as {"reason", "until"}, else None (#530). lifecycle.trial asks
+        before anything holds or drains. Until 2027-01-01 the next install's hold was there before the last one's release had
+        ended, so four installs in a row kept eight releases waiting for 50 minutes. It waits for the release of another
+        task's live install (running, or ordered within the release grace), then while a release of the open turn can start.
+        One that waits for its audit, its base task, a pause or a running release does not keep an install waiting."""
+        owners=self._install_owner_times();turn=self._install_turn(owners);now=time.time()
+        if any(owner==task for owner,_at in owners):return None  # its own install again: nothing else may go live before it
+        grace=float(CONFIG.get("scheduler",{}).get("install_release_grace_seconds",300))
+        clock=lambda at:time.strftime("%H:%M:%S",time.localtime(at))
+        for owner,at in owners:
+            states={j["status"]for j in self.jobs.values()if j.get("task_id")==owner and j.get("operation")in RELEASE_OPERATIONS and j.get("status")in("queued","running")}
+            ordered=states or any(isinstance(v,dict)and v.get("task_id")==owner and(v.get("install_release")or{}).get("state")in("pending","submitting")
+                                  for v in self.work.values())
+            if "running"in states or ordered and now<at+grace:
+                until=None if "running"in states else at+grace
+                return {"until":until,"reason":"for the release of task %s, whose broker install is live and uncommitted (%s); the releases that "
+                        "already wait then get one turn before this install"%(owner,"until it ends"if until is None else"until "+clock(until)+" unless it starts")}
+        # Nothing can start now whatever the turn says: a hold, a drain or an uncertain release keeps them all.
+        if not turn or now>=turn["until"]or self._maintenance().get("drained")or self._install_hold()is not None or self._queue_hold():return None
+        # A job just started is in active_jobs while still "queued"; one that just ended is there for a moment after its end.
+        active=[j for key in self.active_jobs if(j:=self.jobs.get(key))and j.get("status")in("queued","running")];reserved=set();due=[]
+        for job in self._queued_releases():
+            if(job["job_id"]in self.active_jobs or self._queue_pause(job.get("task_id"))or self._stack_waiting(job)or self._audit_queue_wait(job)
+                    or(job.get("build_clash")or{}).get("build")in self.active_jobs):continue
+            if self.scheduler.queue_eligible(job,active,reserved)and job["job_id"]in turn["releases"]:due.append(job)
+        if not due:return None
+        return {"until":turn["until"],"reason":"until %s at the latest for the releases that already waited while the install of task %s went live: "
+                "they get one turn first (%s%s)"%(clock(turn["until"]),", ".join(map(str,turn["after"])),
+                ", ".join("%s of task %s"%(j["job_id"][:8],j.get("task_id"))for j in due[:4])," and %d more"%(len(due)-4)if len(due)>4 else"")}
     def _wake_queue_at(self,deadline):
         """Re-run the queue once at deadline + 1 s, for a hold that ends by a clock. One timer per broker: an earlier
         deadline replaces a later one, and the wake schedules the next itself while anything is still held."""
@@ -11000,6 +11285,10 @@ class Broker:
         if parent.get("stacked_on"):
             raise ValueError("begin on: task " + on + " is itself stacked on " + parent["stacked_on"]
                              + "; stacking is one level only. Stack on " + parent["stacked_on"] + " or wait for " + on + "'s release")
+        if parent.get("stack_alone"):
+            # Until housekeeping moves it onto published source (never while its release waits), its draft holds that work.
+            raise ValueError("begin on: task " + on + "'s draft still holds the unreleased work of " + parent["stack_alone"]
+                             + ", without which it is released; wait for " + on + "'s release, or begin without on")
         tree = Path(parent["workspace_path"]).parent
         fingerprint = self._draft_fingerprint(tree)
         blob = self._tree_snapshot(tree)
@@ -11032,7 +11321,8 @@ class Broker:
             return "released"
         if parent.get("status") == "closed" and self.scheduler.failed_release(parent):
             grace = 60 * float(CONFIG.get("scheduler", {}).get("park_after_minutes", 15))
-            if time.time() - float(parent.get("finished_at") or 0) > grace:
+            # From the release's end: the task's own time is its hand-in, often long before the failure (#1047).
+            if time.time() - float(release_job.get("finished_at") or parent.get("finished_at") or 0) > grace:
                 return "ended"
         return "waiting"
 
@@ -11906,14 +12196,14 @@ class Broker:
         # An uncertain release holds only work with effects (releases, deploys); checks keep starting.
         held=bool(self._show_queue_hold())
         if controlled and len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:
-            owners=self._install_owner_times();full="waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"]
+            owners=self._install_owner_times();self._install_turn_note(owners);full="waits for a free build execution slot: all %d are in use"%CONFIG["scheduler"]["max_phases"]
             self._check_group_sweep()
             for job in self.jobs.values():
                 if job["status"]!="queued" or job["job_id"] in self.active_jobs or held or self._check_group_of(job):continue
                 if job["operation"]=="check":
                     # A check names its install hold, else the full slots: an ended hold's text must not stay (#411,
                     # 12-23: 33257171 kept "held by the broker install" while every slot was in use).
-                    job["waiting_reason"]=self._check_held(job) or full
+                    self._waiting(job,self._check_held(job) or full)
                 elif job.get("isolated"):
                     # A release that something else holds names that hold; a full slot is its reason only when nothing
                     # else holds it (#426: six releases said "slot" while they waited for an install's own release).
@@ -11926,6 +12216,7 @@ class Broker:
         chain=self._install_owner()
         first=set(chain)
         owners=self._install_owner_times()
+        self._install_turn_note(owners)  # before anything starts: the turn belongs to the releases queued now
         pending = sorted(self.jobs.values(), key=lambda value: self._start_order(value, first))
         # An install commits after the installs below it in the chain: while a lower one's release is queued or running, wait.
         releasing={j.get("task_id") for j in self.jobs.values() if j.get("operation")=="host_service_deploy" and j.get("status") in ("queued","running")}
@@ -11941,14 +12232,12 @@ class Broker:
             if job["operation"]=="check"and job["status"]=="queued"and job["job_id"]in self.check_runs:
                 reason=self._check_held(job)
                 if reason:
-                    job["waiting_reason"]=reason
+                    self._waiting(job,reason)
                     if self._stopped_check_held(job):stopped.setdefault(job["preemptions"][-1].get("group")or job["job_id"],job)
                     continue
-                # The hold is over: its text must not outlive it (the Steward reads it as a current wait).
-                waited=job.pop("waiting_reason",None)
                 # Opt-in test groups are optional work: admitted only while no release build runs.
                 if job.get("check_task")=="test_group"and any(other.get("operation")in {"build","build_deploy"}and other.get("status")=="running"for other in self.jobs.values()):
-                    job["waiting_reason"]="waits until no release build runs";continue
+                    self._waiting(job,"waits until no release build runs");continue
                 # Checks leave the last release_slots build slots while a release wants one (README "Release priority",
                 # #426). Before queue_eligible, so a check that waits here reserves no scope a release would wait for.
                 kept=min(CONFIG["scheduler"].get("release_slots",2),CONFIG["scheduler"]["max_phases"]//2)
@@ -11959,12 +12248,14 @@ class Broker:
                     if wants[1]:
                         limit-=kept
                         if len(self.active_jobs)>=limit:
-                            job["waiting_reason"]="waits: the last %d build slots are kept for releases"%kept;continue
+                            self._waiting(job,"waits: the last %d build slots are kept for releases"%kept);continue
                 if controlled and(reason:=self._behind_stopped(job,stopped,limit)):
-                    job["waiting_reason"]=reason;continue
+                    self._waiting(job,reason);continue
                 if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                     # Its wait has a name too, e.g. the Rust check pool (max_rust_checks) in use.
-                    job["waiting_reason"]=self._scope_reason(job,pending);continue
+                    self._waiting(job,self._scope_reason(job,pending));continue
+                # No hold is left: its text must not outlive it (the Steward reads it as a current wait).
+                waited=job.pop("waiting_reason",None)
                 if waited and self._check_group_start(job,pending,stopped):
                     if len(self.active_jobs)>=CONFIG["scheduler"]["max_phases"]:return
                     continue
@@ -11997,7 +12288,7 @@ class Broker:
                     self._waiting(job,self._build_clash_reason(clash));continue
                 job.pop("build_clash")
             if releasing.intersection(below):
-                job["waiting_reason"]="waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")";continue
+                self._waiting(job,"waits for the release of the broker install it went over ("+", ".join(t for t in below if t in releasing)+")");continue
             if controlled and not self._authority_ended(job)and not self.scheduler.queue_eligible(job,[self.jobs[key]for key in self.active_jobs],reserved):
                 self._waiting(job,self._scope_reason(job,pending));continue
             try:
@@ -12019,7 +12310,7 @@ class Broker:
                 live = self._current_release_blob()
                 resuming = job.pop("sync_resume", False) and (folder / "admitted_base.tar").is_file()
                 if resuming:
-                    base = (folder / "admitted_base.tar").read_bytes()
+                    base = self._candidate_base(folder)
                     task = (folder / "candidate.tar").read_bytes()
                 checkout = self._checkout_live()  # always read here: a preparation counts only for these very files
                 if ready is not None and (checkout is None or ready["inputs"] != self._start_inputs(base, task, live, checkout)):
@@ -12122,6 +12413,7 @@ class Broker:
                 candidate, changed = self._docs_index_candidate(candidate, changed)
                 digest, _ = context_digest(candidate)
                 release_root = folder / "release"
+                (folder / "candidate_base.tar").unlink(missing_ok=True)  # an earlier start's; must go before its candidate does
                 (folder / "candidate.tar").write_bytes(candidate)
                 (folder / "admitted_base.tar").write_bytes(live)
                 # Started before and back in the queue (a decision, or its audit's question to the user, #926): the live
@@ -12230,6 +12522,17 @@ class Broker:
         with self.lock:
             return [dict(row) for row in (self.work.get(key) or {}).get("ui_waivers", ())]
 
+    def _missing_tests(self, trusted, workspace, task_id, **named):
+        """(refusal, note) for tests named that the task's draft does not have (executor missing_tests). Reads the draft
+        outside the broker lock; a draft that cannot be read now gives no verdict, and the run decides as before."""
+        key = hashlib.sha256(canonical([trusted["user_id"], workspace, task_id])).hexdigest()
+        tree = self.work_dir / "trees" / (self.work.get(key) or {}).get("key", key) / "v3"
+        try:
+            return executor_module.missing_tests(tree, **named) if tree.is_dir() else (None, None)
+        except Exception as error:  # noqa: BLE001 - a lookup fault never stops a check
+            broker_log("named tests of " + str(task_id) + " not looked up: " + type(error).__name__)
+            return None, None
+
     def set_ui_waivers(self, args, trusted, workspace):
         """Replace the open task's per-test UI waivers; an empty list clears them."""
         # The app adds a request_id to every call; waivers are idempotent, so it is accepted and unused.
@@ -12250,6 +12553,7 @@ class Broker:
             rows.append({"test": path, "name": name, "reason": reason})
         if len(rows) > 8 or len({(r["test"], r["name"]) for r in rows}) != len(rows):
             raise ValueError("At most 8 distinct waived tests")
+        absent, unsure = self._missing_tests(trusted, workspace, args.get("task_id"), pages=[(r["test"], r["name"]) for r in rows])
         with self.lock:
             self._incoming_lease(trusted)
             key = hashlib.sha256(canonical([trusted["user_id"], workspace, args.get("task_id")])).hexdigest()
@@ -12258,6 +12562,8 @@ class Broker:
                 raise ValueError("state closed_after_failed_release: " + failed_release_reopen(self.scheduler.store, item))
             if not item or item.get("mode") != "isolated" or item["status"] != "open":
                 raise ValueError("Open isolated task required (task_id is the task label)")
+            if absent:
+                raise ValueError(absent)
             now = time.time()
             if rows:
                 item["ui_waivers"] = [{**r, "set_at": now, "by": trusted["user_id"]} for r in rows]
@@ -12267,14 +12573,14 @@ class Broker:
             return {"task_id": item["task_id"], "ui_waivers": item.get("ui_waivers", []),
                     "note": ("Waived tests still run. A run whose only failures are these exact tests reports "
                              "status passed_with_waivers with each waiver's outcome; any other failure still fails. "
-                             "Releases always run every selected fixture.")}
+                             "Releases always run every selected fixture." + (" " + unsure if unsure else ""))}
 
     @staticmethod
     def _python_test_argv(image, mount, names):
         """The locked container one run of broker tests gets; the tree is the only thing of the host it can read."""
         return ["docker", "run", "--rm", "--network", "none", "--init", "--read-only", "--cap-drop", "ALL",
                 "--security-opt", "no-new-privileges", "--user", str(CONFIG["app_uid"]) + ":" + str(CONFIG["app_gid"]),
-                "--memory", "1g", "--pids-limit", "256", "--cpus", "2", "--tmpfs", "/tmp:rw,size=512m,mode=1777",
+                "--memory", "2g", "--pids-limit", "512", "--cpus", str(PYTHON_TEST_PROCESSES), "--tmpfs", "/tmp:rw,size=512m,mode=1777",
                 "--env", "HOME=/tmp", "--env", "PYTHONDONTWRITEBYTECODE=1", "--env", "PYTHONUNBUFFERED=1",
                 "--mount", "type=bind,src=" + str(mount) + ",dst=/candidate,readonly", "--workdir", "/candidate/v3/tests",
                 "--entrypoint", "python3", image, "-B", "-c", PYTHON_TEST_WATCHDOG, str(PYTHON_TEST_LIMIT), *names]
@@ -12783,7 +13089,7 @@ class Broker:
                     path.unlink()
                 elif path.exists():
                     shutil.rmtree(path)
-            for name in ("candidate.tar", "admitted_base.tar"):
+            for name in ("candidate_base.tar", "candidate.tar", "admitted_base.tar"):
                 (folder / name).unlink(missing_ok=True)
         except Exception as error:  # noqa: BLE001 - the release ends instead; it never runs on a half-reset record
             with self.lock:
@@ -13582,7 +13888,7 @@ class Broker:
             changes = "(unavailable)"
         return ValueError("Stale task source inputs: the draft's digest is now " + current + " (you sent " + expected[:12]
                           + "). Against its base the draft changes: " + changes + ". Nothing was queued. If those are your "
-                          "edits, send the check again with that digest and edit nothing until it ends.")
+                          "edits, send the check again with that digest.")
 
     def _check_inputs_diff(self, check_job, folder, task_blob):
         """'N files differ: a, b' between a check's kept source (<state>/checks/<id>/source) and the task's inputs now,
@@ -13895,7 +14201,7 @@ class Broker:
         kept = list((stopped or {}).values())
         active = [self.jobs[key] for key in self.active_jobs if key in self.jobs]
         policy = CONFIG["scheduler"]
-        if (sum(map(scheduler_module.rust_check, active + kept)) + 1 < policy.get("max_rust_checks", 4)
+        if (sum(map(scheduler_module.rust_check, active + kept)) + 1 < policy.get("max_rust_checks", 2)
                 and len(self.active_jobs) + len(kept) + 1 < policy["max_phases"]):
             return False  # the next check has a place of its own
         members, parts = [head], list(mine)
@@ -15853,8 +16159,10 @@ class Broker:
                         if self._remerge_still_open(other, tree, fingerprint):
                             other["base_inputs_sha256"] = context_digest(live)[0]
                     continue
-                # Built beside the tree, unlocked; only the re-check and the two renames take the broker lock.
-                staged, previous = self._stage_draft_base(tree, merged, live, checkout), None
+                # Built beside the tree, unlocked; only the re-check and the renames take the broker lock. In a folder of its
+                # own: a rebase of this draft sent meanwhile uses .remerge under the lock and failed on it (Errno 39, #719).
+                spare = lambda: tree.parent / (tree.name + ".ahead-" + uuid.uuid4().hex)
+                staged, previous = self._stage_draft_base(tree, merged, live, checkout, spare()), None
                 # #451/#474: the merged draft's digest, computed here so the lock never reads the task tree. A wrong
                 # value only ends a moved check as stale (_restore_queued_check snapshots the draft at its turn).
                 merged_draft = self.scheduler_preserve_inspection(merged, tree)
@@ -15879,6 +16187,8 @@ class Broker:
                             other["broker_moves"] = (other.get("broker_moves") or [])[-19:] + [
                                 {"from": draft_digest, "to": merged_digest, "at": time.time(), "release_task": item["task_id"]}]
                             self._move_queued_checks(other, tree, item, new=merged_digest)
+                            # Removed after the lock, so under a name no rebase uses (a .premerge refuses the next one).
+                            previous = previous.rename(spare())
                         finally:
                             holds.append(time.monotonic() - held)
                 finally:
@@ -15951,12 +16261,14 @@ class Broker:
 
     def _check_queued_releases(self, item, live, checkout, released):
         """#523: after a release goes live, each other task's queued release is merged onto it the way its start
-        will merge it; one that no longer merges tells its owner now instead of at its turn. The list is taken
+        will merge it; one that no longer merges tells its owner now instead of at its turn. So is a running one that has
+        not begun to publish, which merges again before it does (#761: it failed only after 37 minutes). The list is taken
         under the broker lock, the merges run outside it (#474) and the notice is re-checked under it. The queue
         order is unchanged and nothing is cancelled. Never raises."""
         with self.lock:
             queued = [(j["job_id"], j["task_id"]) for j in self.jobs.values()
-                      if j.get("operation") in RELEASE_OPERATIONS and j.get("status") == "queued" and j.get("isolated")
+                      if j.get("operation") in RELEASE_OPERATIONS and j.get("isolated")
+                      and (j.get("status") == "queued" or j.get("status") == "running" and not j.get("effects_started"))
                       and j.get("task_id") and j.get("task_id") != item.get("task_id")]
         for job_id, task_id in queued:
             try:
@@ -15976,14 +16288,17 @@ class Broker:
             with self.lock:
                 job = self.jobs.get(job_id) or {}
                 owner = next((w for w in self.work.values() if w.get("task_id") == task_id), None)
-                if job.get("status") != "queued" or owner is None:
+                running = job.get("status") == "running"
+                if (job.get("status") != "queued" and not running) or job.get("effects_started") or owner is None:
                     continue
                 job["conflicts_told"] = told
                 self._save(job)
             self._draft_notice(owner, "Automatic: the release of task " + item["task_id"] + " changed the same lines as your "
-                               "queued release " + job_id[:8] + ": " + lines + ". It stays in the queue but will not merge at its "
-                               "turn. Next: cancel it, reopen the task and rebase naming " + ", ".join(files[:10])
-                               + " in keep_draft, take_live or revert (or redo those lines), then finish again.")
+                               + ("running" if running else "queued") + " release " + job_id[:8] + ": " + lines + ". It "
+                               + ("goes on building but will fail when it publishes" if running else
+                                  "stays in the queue but will not merge at its turn") + ". Next: cancel it, reopen the task and rebase naming " + ", ".join(files[:10])
+                               + " in keep_draft, take_live or revert (or redo those lines), then finish again."
+                               + (" Its finished compile is used again when no compiled file changes." if running else ""))
 
     # Replace a draft tree with its merged files and make the live release its new base.
     def _remerge_still_open(self, other, tree, fingerprint):
@@ -16481,7 +16796,7 @@ class Broker:
             files = self.scheduler_entries(candidate.read_bytes())
             # An earlier try already committed exactly these files: later changes of the checkout no longer matter (#698:
             # a committed release was refused 223 times in three days because other releases had moved on).
-            made = commit = self._commit_made_for(job, files, None) if before.get("status") == "failed" else None
+            made = commit = self._commit_made_for(job, files, None) if before else None
             if made:  # what verified() goes by, without git work under the broker lock
                 self.__dict__.setdefault("_closing_commits", {})[job["job_id"]] = made
             # Every real runner has the checkout; only checkout-free test runners lack it.
@@ -17664,6 +17979,38 @@ class Broker:
         return {key: {"rule": "app_offline", "key": key, "since": since, "task": None, "session_name": None, "session_id": None,
                       "timer": None, "waiting_on_user": True, "detail": watch["found"], "summary": outside_names_text(watch["found"]) + "."}}
 
+    def _swapping_containers(self):
+        """A release is replacing the app's containers now. One that is live and waits for its last tests is not."""
+        with self.lock:
+            return any(job.get("status") == "running" and job.get("effects_started") and job.get("phase") != "confirming_tests"
+                       for job in self.jobs.values())
+
+    def _container_incidents(self, now):
+        """The Steward incident for a worker or browser container that stays down for CONTAINERS_LASTING_SECONDS. Looked up on
+        a thread of its own, as in _offline_incidents; while a release swaps containers the last answer stands."""
+        if not hasattr(self.runner, "followers_down"):
+            return {}
+        watch = self.__dict__.setdefault("_containers_watch", {"at": 0, "since": None, "found": {}})
+        if now - watch["at"] >= CONTAINERS_EVERY_SECONDS and not self._swapping_containers():
+            watch["at"] = now
+            def look():
+                try:
+                    found = self.runner.followers_down()
+                except Exception as error:  # noqa: BLE001 - asked again at the next turn
+                    broker_log("worker and browser containers not looked at: " + type(error).__name__)
+                    return
+                watch.update(found=found, since=(watch["since"] or now) if found else None)
+            threading.Thread(target=look, name="followers-down", daemon=True).start()
+        since, found = watch["since"], watch["found"]
+        if since is None or now - since < CONTAINERS_LASTING_SECONDS:
+            return {}
+        what = {WORKER: "The tool worker (agents' files, commands and terminals)", BROWSER: "The browser container (agents' browser tools)"}
+        text = " ".join("%s is down: %s is %s." % (what[name], name, state) for name, state in sorted(found.items()))
+        key = "container_down:" + str(int(since))
+        return {key: {"rule": "container_down", "key": key, "since": since, "task": None, "session_name": None, "session_id": None,
+                      "timer": None, "waiting_on_user": True, "detail": found,
+                      "summary": text + " The next release that builds images replaces it; `docker start` brings a stopped one back at once."}}
+
     def _helper_incidents(self, now):
         """The Steward incident for a running host helper older than this broker release (Builds page Steward card)."""
         drift = self.helper_drift()
@@ -18448,16 +18795,17 @@ class Broker:
 
     def _release_plan(self,changed,current_changed,candidate,base_blob,trusted,mixed_check=True):
         """Select the release lane once for finish and preflight; reads only, no reservation."""
-        # Broker files that already match the installed broker need no app build: the
-        # task's other files pick the lane, so a broker+UI task publishes as ui_deploy.
-        host_part=[p for p in current_changed if self.in_host_scope(p)]
-        host_split=(bool(host_part)and any(not self.in_host_scope(p) for p in changed)
-                    and self.host_source_only(host_part,candidate,trusted))
-        all_changed=changed
-        if host_split:changed=[p for p in changed if not self.in_host_scope(p)]
         # Read each archive once: release.entries hashes all ~40 MB on every call, and this ran up to six times per
         # changed file under the broker lock (#563).
         files=release.entries(candidate,context_digest);base_files=release.entries(base_blob,context_digest)
+        in_scope=lambda path:self.in_host_scope(path)or self.removed_module(path,files)
+        # Broker files that already match the installed broker need no app build: the
+        # task's other files pick the lane, so a broker+UI task publishes as ui_deploy.
+        host_part=[p for p in current_changed if in_scope(p)]
+        host_split=(bool(host_part)and any(not in_scope(p) for p in changed)
+                    and self.host_source_only(host_part,candidate,trusted))
+        all_changed=changed
+        if host_split:changed=[p for p in changed if not in_scope(p)]
         packaged=lambda path:generic_package_path(path,candidate,files)or generic_package_path(path,base_blob,base_files)
         package_changed=[path for path in changed if not hot_source_path(path) and packaged(path)]
         docs_changed=any(path.startswith("v3/docs/")and path.endswith(".md")for path in changed)
@@ -18517,15 +18865,15 @@ class Broker:
         # deploy.py are BROKER_APP_INPUTS, never host-lane, so a refusal that ignored the installed bytes looped forever).
         # Only top-level files the installer copies can be installed: a hand-installed file (HAND_INSTALLED) or one in a
         # subfolder never reaches the running broker by broker_install, so asking for one would refuse forever (12-25).
-        unlaned=[p for p in broker_code if (not host_split or not self.in_host_scope(p))
+        unlaned=[p for p in broker_code if (not host_split or not in_scope(p))
                  and "/" not in p.removeprefix("v3/build-service/") and p.removeprefix("v3/build-service/") not in HAND_INSTALLED]
         installed_ok=bool(broker_code) and not unlaned;differs=None
-        if (not host_only and unlaned and (host_split or not all(self.in_host_scope(p) for p in current_changed))
+        if (not host_only and unlaned and (host_split or not all(in_scope(p) for p in current_changed))
                 and self.administrator(trusted)):
             try:differs=self._installed_differs([p.removeprefix("v3/build-service/") for p in unlaned],files)
             except PermissionError:differs=unlaned[0].removeprefix("v3/build-service/")
             installed_ok=differs is None
-        if not host_only and unlaned and not installed_ok and (host_split or not all(self.in_host_scope(p) for p in current_changed)):
+        if not host_only and unlaned and not installed_ok and (host_split or not all(in_scope(p) for p in current_changed)):
             # 12-18: a mixed release committed host.py without installing it, so the running broker never had it.
             refusal=("Broker code is not installed: this release would commit "+", ".join(p.removeprefix("v3/") for p in unlaned[:5])
                      +" while the old broker keeps running"+(" (the running broker's build-service/"+differs+" differs; if it is new, list it in install.py INSTALLED_MODULES, or in host.py HAND_INSTALLED and the tests' NOT_INSTALLED)" if differs else "")+". "
@@ -18536,7 +18884,7 @@ class Broker:
         # The lane is the release plan's own choice for the task's other files (docs and tests aside): warn only when that
         # part needs an app build. Before the broker part is installed this call's own lane counts the broker files too,
         # so plan the other files alone.
-        app_part=[p for p in current_changed if not self.in_host_scope(p) and not p.startswith("v3/tests/")
+        app_part=[p for p in current_changed if not in_scope(p) and not p.startswith("v3/tests/")
                   and not (p.startswith("v3/docs/") and p.endswith(".md"))]
         mixed=None
         if mixed_check and broker_code and app_part:
@@ -18544,7 +18892,7 @@ class Broker:
             if lane=="build_deploy":
                 mixed=("This task changes both the broker and the app: its broker install holds every other release and check until "
                        "the full app build is done. Release the broker part in its own task first.")
-        if not host_only and broker_paths and all(self.in_host_scope(p) for p in current_changed):
+        if not host_only and broker_paths and all(in_scope(p) for p in current_changed):
             # A build_deploy would rebuild unchanged app images and still not install the broker.
             refusal=("Broker-only change is not installed: build_deploy would rebuild app images and leave the old broker running. "
                      +self._install_mismatch(current_changed,candidate)
@@ -18603,13 +18951,24 @@ class Broker:
         installed=Path(CONFIG["service_dir"])/("bootstrap.py" if broker=="install.py" else broker)
         return installed.is_file() and not installed.is_symlink()
 
+    @staticmethod
+    def removed_module(path,files):
+        """A top-level broker module this change deletes stays broker-only once an install has removed it too: the
+        installed file in_host_scope looks for is gone by then (#727). files: release.entries of the candidate."""
+        name=path.removeprefix("v3/build-service/")
+        return (name!=path and "/" not in name and name.endswith(".py") and path not in files
+                and name not in BROKER_APP_INPUTS and name not in HAND_INSTALLED)
+
     def _install_mismatch(self,changed,blob):
         """Which changed broker file the running broker does not carry, so a re-merge after broker_install is named (#230)."""
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return ""
         for path in sorted(changed):
             name=path.removeprefix("v3/build-service/")
-            if name==path or "/" in name or not name.endswith(".py") or path not in files:continue
+            if name==path or "/" in name or not name.endswith(".py"):continue
+            if path not in files:
+                if (Path(CONFIG["service_dir"])/name).exists():return "The running broker still has "+name+", which this task deletes. "
+                continue
             try:installed=(Path(CONFIG["service_dir"])/("bootstrap.py"if name=="install.py"else name)).read_bytes()
             except OSError:return "The running broker has no "+name+". "
             if installed!=files[path][1]:
@@ -18628,9 +18987,11 @@ class Broker:
         broker_change=any(p.startswith("v3/build-service/") for p in changed)
         def in_scope(p):
             return self.in_host_scope(p,to_install) or (broker_change and p.startswith("v3/docs/") and p.endswith(".md"))
-        if not self.administrator(trusted) or not changed or not all(in_scope(p) for p in changed):return False
+        others=[p for p in changed if not in_scope(p)]
+        if not self.administrator(trusted) or not changed or not all(p.startswith("v3/build-service/") for p in others):return False
         try:files=release.entries(blob,context_digest)
         except (ValueError,tarfile.TarError):return False
+        if not all(self.removed_module(p,files) for p in others):return False
         if to_install:return True  # its broker files are not installed yet; finish compares their bytes
         # Every changed broker file (listed or admitted by in_host_scope's installed-file rule) must equal the installed bytes.
         selected=sorted({p.removeprefix("v3/build-service/") for p in changed if p.startswith("v3/build-service/")
@@ -18646,7 +19007,9 @@ class Broker:
             path=Path(CONFIG["service_dir"])/("bootstrap.py"if name=="install.py"else name)
             # A module never installed yet is not "already installed": take the full path.
             try:fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_CLOEXEC)
-            except FileNotFoundError:return name
+            except FileNotFoundError:
+                if "v3/build-service/"+name not in files:continue  # deleted by this change and gone from the broker
+                return name
             try:
                 meta=os.fstat(fd)
                 if not stat.S_ISREG(meta.st_mode)or meta.st_uid!=0 or meta.st_mode&0o022 or meta.st_nlink!=1:raise PermissionError("Protected installed broker code required")
@@ -19048,7 +19411,7 @@ class Broker:
         if task=="plugin"and not self.resources.enabled:raise PermissionError("check=plugin requires enforced resource admission")
         if not isinstance(expected,str)or not re.fullmatch(r"[a-f0-9]{64}",expected):
             raise ValueError("expected_inputs_sha256 "+("missing" if expected is None else "is not a 64-character lowercase hex digest")+
-                ": send the workspace_inputs_sha256 of your latest file write, or expected_inputs_sha256 from review, and edit nothing until the check ends")
+                ": send the workspace_inputs_sha256 of your latest file write, or expected_inputs_sha256 from review")
         if type(timeout)is not int or not 1<=timeout<=600:raise ValueError("timeout_seconds must be a whole number from 1 to 600")
         source=args.get("source","draft")
         if source not in {"draft","published"}:
@@ -19146,6 +19509,12 @@ class Broker:
             timeout=min(3600,build_limit_seconds("check_compile_minutes")*max(1,sum(1 for part in parts or()if part!="dependencies")))
             # A filter that matches most of the suite takes as long as the suite, so it gets a suite step's limit.
             if any(broad_test_filter(name)for name in([selected]if selected else[])+[part[5:]for part in parts or()if part.startswith("test:")]):timeout=3600
+        # A named test that does not exist costs a place in the queue and a compile before anything says so.
+        absent=unsure=None
+        if source=="draft"and(selected or parts or selection or python_targets):
+            absent,unsure=self._missing_tests(trusted,workspace,task_id,
+                rust=[name for filters in[selected]*bool(selected)+[part[5:]for part in parts or()if part.startswith("test:")]for name in filters.split(",")],
+                pages=ids if selection else(),python=[name for name in python_targets or()if name!="gate"])
         with self.lock:
             self._incoming_lease(trusted)
             if request_key:
@@ -19161,6 +19530,7 @@ class Broker:
             if not item or item.get("mode")!="isolated"or item["status"]!="open":raise ValueError("Open isolated task required")
             key=item.get("key",key);root=self.work_dir/"trees"/key;blob=self._tree_snapshot(root);before=context_digest(blob)[0]
             if before!=expected:raise self._stale_inputs(root,blob,before,expected)
+            if absent:raise ValueError(absent)
             lint_paths=None
             if task in executor_module.LINT_TASKS:
                 # The workspace is not lint-clean, so findings are scoped to the Rust files this task changed.
@@ -19186,6 +19556,7 @@ class Broker:
             # A new check would replace the one the pending release is waiting for (finish reads the latest check).
             self._then_release_frozen(item,"A new check")
             hints=self._check_hints(item,task,selected,parts,changed_paths or(),bool(same and same["status"]=="failed"),settings)
+            if unsure:hints.append(unsure)
             ownership_value=None
             if self.scheduler.mode=="enforce":
                 if task in {"dependencies","runtime_readability"}:
@@ -19641,7 +20012,8 @@ class Broker:
         if item is None:
             if selection!="created":raise ValueError("Selected broker work is unavailable")
             summary=args.get("summary")or"Isolated source work"
-            self.handle({**request,"name":"v3_build_work","arguments":{"action":"begin","task_id":target,"summary":summary,"mode":"isolated"}})
+            self.handle({**request,"name":"v3_build_work","arguments":{"action":"begin","task_id":target,"summary":summary,"mode":"isolated",
+                **({"on":args["on"]}if args.get("on")is not None else{})}})  # only a new task can be stacked (#1046)
             item=self.work[key];item["broker_managed"]=True;self._save_work()
         replay=name in {"file_edit","file_write"}and receipt and rid in item.get("applies",{})
         # A closed task's preserved draft stays readable; only writes and begin need open work.
@@ -20178,9 +20550,9 @@ class Broker:
         return self._lessons_admin_view(module, store, loaded, jobs=jobs)
 
     def _audit_applies(self, item):
-        """Audit every builder's task, in-app or local operator, while a pre-build, post-build or second
-        auditor is assigned; an operator's requests, questions and verdicts travel through buildctl audit."""
-        return bool(audit_agent(self, item))  # the post-build stage and second auditor are retired
+        """Audit every builder's task, in-app or local operator, while an auditor is assigned; an operator's requests,
+        questions and verdicts travel through buildctl audit."""
+        return bool(audit_agent(self, item))
 
     def _audit_operator_item(self, audit_id):
         """The local operator task an audit judges, or None for an in-app builder's audit."""
@@ -21408,7 +21780,8 @@ class Broker:
         fields = ("job_id", "operation", "check", "status", "phase", "inputs_sha256", "reason", "created_at")
         return {"task_id": item.get("task_id"), "audit_id": launch["audit_id"],
                 "inputs_sha256": item.get("inputs_sha256"),
-                "jobs": [{key: job.get(key) for key in fields} for job in jobs],
+                # A failed job's reason can hold its whole log: 60 KB each, in every reply (#472).
+                "jobs": [{key: ends_of(job.get(key)) for key in fields} for job in jobs],
                 # #472: without path the changed files with their line counts (no diff text; it passed 32 KB on
                 # mid-sized tasks), with path that file's diff, bounded per call with a stated cut and offset.
                 **shown,
@@ -21640,7 +22013,7 @@ class Broker:
         return "waits for the build audit: " + str(gate.get("reason", ""))[:200]
 
     def _audit_released(self, job):
-        """Move a completed release's audit to its post-build stage; a failure never changes the release."""
+        """Mark a completed release's audit as deployed; a failure never changes the release."""
         try:
             note = self.audit.pass_note(job["audit_id"])
             if note:
@@ -22537,7 +22910,10 @@ class Broker:
         base = {"task_id": item["task_id"], "requests": item.get("user_requests") or [], "decisions": item.get("decisions") or []}
         audit_id = item.get("audit_id")
         if not audit_id:
-            return {**base, "audit": None}
+            job = self.jobs.get(item.get("job_id")) or {}
+            # Its release is still on its way and an auditor is assigned: the audit is yet to come (#721).
+            return {**base, "audit": None, "audit_expected": job.get("status") in ("queued", "running")
+                    and self._audit_applies(item)}
         snap = self.audit.snapshot(audit_id)
         return {**base, "audit": audit_id, "state": snap["state"], "tier": snap["tier"], "criteria": snap["criteria"],
                 "verdicts": self.audit.verdicts(audit_id), "cards": self.audit.cards(audit_id, "open"),
@@ -23127,7 +23503,7 @@ class Broker:
             try:
                 self.audit.record_shadow(
                     launch["audit_id"],
-                    {"paths": snap.get("tier_files") or [], "diff_text": "", "diff_lines": 0, "coverage": 0.0},
+                    {"paths": snap.get("tier_files") or []},  # no diff or coverage is at hand here
                     args.get("verdict"),
                 )
             except Exception as error:
@@ -23750,6 +24126,8 @@ class Broker:
                     if not state["drained"] and not state.get("held"):
                         self._start_next()
                 shown=self._maintenance()
+                # A broker install asks with its task before it holds the queue (lifecycle.turn_wait).
+                if args["action"]=="status"and args.get("task_id")and(wait:=self._install_turn_wait(args["task_id"])):shown["install_turn"]=wait
                 if shown.get("pause")and time.time()>=shown["pause"]["until"]:shown.pop("pause")
                 return {**shown,"held_by":self._queue_hold(serving=True),"busy":bool(self.active or self.active_ui or any(j["status"]=="running"for j in self.jobs.values())),"queued":sum(j["status"]=="queued" for j in self.jobs.values())}
             read_actions={"heartbeat","status","review","preflight","receipt","list","get","read","search","job","artifact","reservations","resources","takeover_preview","note","notes"}
@@ -24573,7 +24951,7 @@ class Broker:
                         return {"status": "needs_decision", "decision_task_id": parent_task,
                                 "synchronization": parent.get("synchronization")}
                     if job and job["status"] == "needs_decision" and (self.state / job["job_id"] / "admitted_base.tar").is_file():
-                        base = (self.state / job["job_id"] / "admitted_base.tar").read_bytes()
+                        base = self._candidate_base(self.state / job["job_id"])
                         task = (self.state / job["job_id"] / "candidate.tar").read_bytes()
                     live = self._current_release_blob()
                     perf_mark("live_blob")
@@ -24744,6 +25122,7 @@ class Broker:
                                 **({"overlaps": overlaps} if overlaps else {}), **self.docs_issue_brief(intended),
                                 "open_count": len(self._open_work()), **summary_notice(shortened, item),
                                 "workspace_path": item.get("workspace_path"),
+                                **({"stacked_on": item["stacked_on"]} if item.get("stacked_on") else {}),
                                 "workspace_inputs_sha256": digest, **session_notice(item),
                                 **({"holders": holders} if holders and (holders["held_by"] or holders["queued"]) else {})}
                     if mode == "shared" and (self.active is not None or self.active_ui is not None):
@@ -25497,6 +25876,13 @@ class Broker:
         with host_phase(job, name):
             yield
 
+    @staticmethod
+    def _candidate_base(folder):
+        """The release a job's candidate.tar was put together on: admitted_base.tar is the one it started from, and
+        _rebase_after_ui moves the candidate onto newer ones (#938)."""
+        moved = folder / "candidate_base.tar"
+        return (moved if moved.is_file() else folder / "admitted_base.tar").read_bytes()
+
     def _rebase_after_ui(self, job, blob, tested_runtime=False, live_blob=None, precompile=False):
         """Rebase a candidate onto the live release, or with precompile only prove the rebase is still safe."""
         live = self._current_release_blob()if live_blob is None else live_blob
@@ -25572,7 +25958,10 @@ class Broker:
                 raise ValueError("rebased release snapshot changed")
         else:
             release.extract(release_root, merged, context_digest)
+        # The candidate first: a stop between the two leaves an older base, which can only report a conflict. A newer base
+        # beside an older candidate would read as this job undoing the other release.
         (folder / "candidate.tar").write_bytes(merged)
+        (folder / "candidate_base.tar").write_bytes(live)
         with self.lock:
             job.update(inputs_sha256=digest, base_inputs_sha256=live_digest,
                        changed_paths=sorted(changed), release_root=str(release_root))
@@ -25902,6 +26291,27 @@ class Broker:
                 best = other
         return best, (None if best else reason)
 
+    @staticmethod
+    def _front_gate_record(job):
+        """The task's passed install front check as a check for _gate_proof, None, or why it cannot be read: root's receipt of the same gate, run on
+        the bytes this release was expected to have (front_gate)."""
+        key = job.get("ownership_id")
+        if not isinstance(key, str) or not re.fullmatch(r"[0-9a-f]{64}", key):
+            return None
+        try:
+            fd = os.open(Path(CONFIG["service_dir"]).parent.parent / "front-checks" / (key + ".json"), os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC)
+            with os.fdopen(fd, "rb") as stream:
+                info = os.fstat(fd)
+                receipt = json.loads(stream.read(4 * 1024 * 1024)) if info.st_uid == 0 and not info.st_mode & 0o022 else None
+        except FileNotFoundError:
+            return None
+        except (OSError, ValueError) as error:
+            return "the install's front check record cannot be read (%s)" % type(error).__name__
+        # A failure excused by the published source leaves no gate_proof.
+        if not isinstance(receipt, dict) or not receipt.get("passed") or not isinstance(receipt.get("gate_proof"), dict):
+            return None
+        return {"job_id": "front-check", "finished_at": receipt.get("at"), "python_gate_proof": receipt["gate_proof"]}
+
     def _gate_proof(self, job, targets):
         """A passed gate check of this task whose tests could read nothing that differs from this release: the same bytes
         in every file of gate_tree, the same image and recipe (gate_inputs), and every gate file run. Returns (check job or
@@ -25914,8 +26324,11 @@ class Broker:
                   and (other.get("python_test_result") or {}).get("status") == "passed"
                   and not other["python_test_result"].get("new_failures") and not other["python_test_result"].get("failing_on_published_too")
                   and isinstance(other.get("python_gate_proof"), dict)]
+        front = self._front_gate_record(job)
+        if isinstance(front, dict):
+            checks.append(front)
         if not need or not checks:
-            return None, "no passed gate check of this task recorded what its tests could read"
+            return None, front if isinstance(front, str) else "no passed gate check of this task recorded what its tests could read"
         files = release.entries(release.snapshot(Path(job["release_root"]), CONTEXT, context_digest), context_digest)
         now, reason = gate_inputs(files, self._python_test_argv(image, "TREE", ())), None
         for other in sorted(checks, key=lambda other: other.get("finished_at") or 0, reverse=True):
@@ -25953,7 +26366,8 @@ class Broker:
                 reused = [t for t in targets if t not in GATE_WHOLE_TREE]
                 job["python_gate_choice"] = {"source": "check_part", "job_id": part["job_id"], "files": len(reused), "inputs": proof["inputs"],
                                              "ran_again": [t for t in targets if t in GATE_WHOLE_TREE] + [t for t in proof["whole"] if t.split(".")[0] in reused]}
-                job["python_gate"] = "Reused python_test check %s for %d gate files: nothing they can read changed. " % (part["job_id"], len(reused)) \
+                job["python_gate"] = "Reused %s for %d gate files: nothing they can read changed. " % (
+                    "the install's front check" if part["job_id"] == "front-check" else "python_test check " + part["job_id"], len(reused)) \
                     + (self.python_test_check(job, Path(job["release_root"]), targets, 540 + more_seconds(job), gate=True, proof=proof)
                        if job["python_gate_choice"]["ran_again"] else "")
             job["python_gate_choice"]["seconds"] = round(time.monotonic() - started, 1)
@@ -26543,6 +26957,8 @@ class Broker:
                 if base_line:
                     current = job.get("failure_line") or ""
                     job["failure_line"] = (base_line + (" | " + current if current else ""))[:4000]
+                if job["status"] == "failed" and not job.get("effects_started") and isinstance(error, release.SourceConflict):
+                    self._record_admission_conflict(job, error)  # names the next step, as at its turn in the queue
                 if getattr(error, "log", None):
                     job["log"] = scrub(job.get("log", "") + error.log, self.runner.secrets)[-MAX_LOG:]
                 job["finished_at"] = time.time()
@@ -26644,7 +27060,7 @@ class Broker:
                 self._phase(job, "checking_" + role)
                 with host_phase(job, "checking_" + role):
                     if not self.runner.healthy(name, job["images"][role]):
-                        raise RuntimeError("replacement V3 " + role + " not healthy; rollback material retained")
+                        raise unhealthy_replacement(self.runner, job, role, name)
         finally:
             if browser is not None:
                 browser.result()
@@ -26709,13 +27125,18 @@ class Broker:
                     runner.remove(line.strip())
         except Exception as error:
             reason = scrub(str(error), runner.secrets)[:300]
-            restored = False
+            restored, failed = False, WORKER + "-failed-build-" + job_id
             try:
+                new = WORKER if started else candidate
                 if started:
                     runner.stop(WORKER, 15)
-                    runner.rename(WORKER, WORKER + "-failed-build-" + job_id)
-                elif runner.inspect_recovery(candidate) is not None:
-                    runner.rename(candidate, WORKER + "-failed-build-" + job_id)
+                if started or runner.inspect_recovery(candidate) is not None:
+                    # After _restore_worker the release's own worker has that name; this second one then goes, or the
+                    # earlier worker would not get its name back (#1070).
+                    if runner.inspect_recovery(failed) is None:
+                        runner.rename(new, failed)
+                    else:
+                        runner.remove(new)
                 if moved:
                     runner.rename(backup, WORKER)
                     runner.start(WORKER)
@@ -26842,6 +27263,8 @@ class Broker:
                 return False
             runner.start(WORKER)
             if not runner.healthy(WORKER, worker["Image"]):
+                runner.stop(WORKER, 15)  # running, _sync_worker would take it for current
+                broker_log("worker container not healthy after the restore; making a new one")
                 return False
             job["worker_sync"] = {"status": "restored", "image": worker["Image"]}
             return True
@@ -26876,9 +27299,10 @@ class Broker:
                 # auto_restore_backend puts promoted settings back first (ui_publication._reconcile).
                 result = self.ui_publication.auto_restore_backend(job)
                 outcome = {"status": "restored", "restored_release_id": result.get("restored_release_id")}
-                self._restore_browser(job)
+                # The worker first: its release must not serve the restored API while a browser takes up to 90 s.
                 if not self._restore_worker(job):
                     self._sync_worker(job)
+                self._restore_browser(job)
                 note = "; the captured predecessor containers were restored automatically and the candidates quarantined"
                 stopped = self._stopped_containers(job)
                 if stopped:
@@ -26940,6 +27364,8 @@ class Broker:
         if not self.deploy_lock.acquire(blocking=False):  # RLock.locked() needs Python 3.14
             return "a publication step"
         self.deploy_lock.release()
+        if getattr(getattr(self.runner, "executor", None), "warm_backups", None):
+            return "a copy of the warm release folder"
         return None
 
     def _sleep_state(self, now=None):
@@ -27041,33 +27467,47 @@ class Broker:
                     self._save(job)
 
     def _join_report_openers(self):
-        """Let audit threads (_audit_thread: report-only audits, late audit briefs) finish before the state goes away: all together within one limit, so a stop
-        stays well inside systemd's 90 s (TimeoutStopSec)."""
-        deadline = time.monotonic() + REPORT_OPENERS_STOP_SECONDS
+        """Let audit threads (_audit_thread: report-only audits, late audit briefs) finish before the state goes away: all
+        together within one limit, inside the stop's own (shutdown)."""
+        deadline = min(time.monotonic() + REPORT_OPENERS_STOP_SECONDS, self.__dict__.get("_stop_by", float("inf")))
         for opener in self.__dict__.get("_report_openers", []):
             opener.join(timeout=max(0.0, deadline - time.monotonic()))
             if opener.is_alive():  # it may still write after the state goes away: say so
                 broker_log("audit thread still running at shutdown: " + opener.name)
 
+    def _stop_wait(self, what, wait, limit=STOP_SECONDS):
+        """One wait of shutdown(): wait(seconds) answers whether it ended; all share the time until _stop_by (#700)."""
+        if not wait(max(0.0, min(limit, self._stop_by - time.monotonic()))):
+            broker_log("broker stop: gave up waiting for " + what)
+
     def shutdown(self):
+        """Stop, all waits together within STOP_SECONDS: systemd kills the broker after 90 s (TimeoutStopSec), and the
+        database and the lease must be closed by then."""
+        self._stop_by = time.monotonic() + STOP_SECONDS
+        def joined(thread):
+            return lambda seconds: (thread.join(seconds), not thread.is_alive())[1]
+        def ended(pool):
+            waiter = threading.Thread(target=pool.shutdown, kwargs={"wait": True}, daemon=True)
+            waiter.start()
+            return joined(waiter)
         if "_live_preview" in self.__dict__:
             self._live_preview.stop()
         self.__dict__.setdefault("_install_watch_stop", threading.Event()).set()
         watcher = self.__dict__.get("_install_watcher")
         if watcher is not None and watcher is not threading.current_thread():
-            watcher.join(30)
+            self._stop_wait("the install watcher", joined(watcher), 30)
         handle = self.__dict__.get("_early_running")
         if handle is not None:  # nobody may use it any more; its containers and sidekick hold end with it
             self._early_cancel(handle, "the broker is stopping")
-            handle["done"].wait(30)
+            self._stop_wait("the early release", handle["done"].wait, 30)
         if hasattr(self,"resources"):self.resources.close()
         self.performance.shutdown()
-        self.pool.shutdown(wait=True)
-        self.ui_pool.shutdown(wait=True)
+        self._stop_wait("running jobs", ended(self.pool))
+        self._stop_wait("running page releases", ended(self.ui_pool))
         # Unblock notices post on boards off the save path; let them finish before the state goes away.
-        for notice in self.__dict__.get("_notices",[]):notice.join(timeout=5)
+        for notice in self.__dict__.get("_notices",[]):self._stop_wait("a notice", joined(notice), 5)
         # So does a retry round (retry_closeouts), started by a job that ended just now; a stop ends its commands.
-        for retry in self.__dict__.get("_closeout_retries",[]):retry.join(timeout=30)
+        for retry in self.__dict__.get("_closeout_retries",[]):self._stop_wait("a close-out retry", joined(retry), 30)
         self._join_report_openers()
         self.scheduler.store.close()
         if self.lease is not None:
@@ -27282,6 +27722,7 @@ def main():
     # Closeouts the last restart cut off, listed while the broker was built; then the ones that had failed.
     threading.Thread(target=broker.closeouts_after_start, name="closeout-resume", daemon=True).start()
     threading.Thread(target=broker.live_preview_start, name="live-preview-start", daemon=True).start()
+    broker.runner.executor.warm_backups_resume()
     broker.woken()
     async def run():
         quiet = asyncio.Event()

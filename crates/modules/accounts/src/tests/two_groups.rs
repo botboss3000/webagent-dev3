@@ -1,5 +1,5 @@
-//! Two groups of accounts at once: the app's own and one client's. Nothing makes a second group
-//! outside tests, so this is where the separation is shown.
+//! Two groups of accounts at once: the app's own and one client's. Here the
+//! separation inside the accounts' own code is shown.
 use super::{Codec, Fixture};
 use crate::groups::{take_due, AccountsId, Due};
 use crate::Repository;

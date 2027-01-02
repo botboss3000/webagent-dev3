@@ -67,6 +67,14 @@ impl StorageStore {
 }
 
 impl StorageStore {
+    /// See `forget_guest_entry` of the access repository.
+    pub async fn forget_guest_entry(&self, user: &str, agent: &str) -> Result<bool> {
+        let scoped = self.for_agent(agent).await?;
+        scoped
+            .access_repository()
+            .forget_guest_entry(user, agent)
+            .await
+    }
     pub async fn record_agent_visit(&self, user: &str, agent: &str) -> Result<()> {
         let scoped = self.for_agent(agent).await?;
         let Some(value) = scoped

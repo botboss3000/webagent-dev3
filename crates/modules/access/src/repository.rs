@@ -680,6 +680,7 @@ impl<C: RecordCodec> Repository<'_, C> {
             })
             .collect()
     }
+    /// Afterwards, without the gate: [`Self::tier_clients`] for the people of client groups.
     pub async fn save_entitlement_tier(
         &self,
         mut tier: Tier,
@@ -739,7 +740,6 @@ impl<C: RecordCodec> Repository<'_, C> {
             )
             .await?;
         tx.commit().await?;
-        self.tier_clients(&tier.id, true).await?;
         Ok(tier)
     }
     pub async fn agent_membership(&self, user: &str, agent: &str) -> Result<Option<Value>> {
@@ -970,13 +970,47 @@ impl<C: RecordCodec> Repository<'_, C> {
     /// agent's revision and keeping an audit receipt like every membership write. Returns
     /// whether a row went.
     pub async fn remove_agent_membership(&self, user: &str, agent: &str) -> Result<bool> {
+        self.remove_row(user, agent, None, "guest_expired").await
+    }
+    /// Removes what the website chat wrote when it let `user` in as a guest of `agent`, now that
+    /// they have an account, so that the agent's rules decide as for anybody with one. What
+    /// somebody decided about them stays. Returns whether a row went.
+    pub async fn forget_guest_entry(&self, user: &str, agent: &str) -> Result<bool> {
+        let row: Option<Vec<u8>> = sqlx::query_scalar(
+            "SELECT value FROM agent_memberships WHERE user_id=? AND agent_id=?",
+        )
+        .bind(user)
+        .bind(agent)
+        .fetch_optional(self.agent_pool)
+        .await?;
+        let Some(row) = row else {
+            return Ok(false);
+        };
+        if !crate::membership::is_guest_entry(&self.unseal_agent(&row)?) {
+            return Ok(false);
+        }
+        self.remove_row(user, agent, Some(&row), "guest_signed_in")
+            .await
+    }
+    /// Removes the membership; with `only`, just while it is still exactly that.
+    async fn remove_row(
+        &self,
+        user: &str,
+        agent: &str,
+        only: Option<&[u8]>,
+        reason: &str,
+    ) -> Result<bool> {
         let mut tx = self.agent_pool.begin().await?;
-        let removed = sqlx::query("DELETE FROM agent_memberships WHERE user_id=? AND agent_id=?")
-            .bind(user)
-            .bind(agent)
-            .execute(&mut *tx)
-            .await?
-            .rows_affected()
+        let removed = sqlx::query(
+            "DELETE FROM agent_memberships WHERE user_id=?1 AND agent_id=?2 \
+             AND (?3 IS NULL OR value=?3)",
+        )
+        .bind(user)
+        .bind(agent)
+        .bind(only)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
             > 0;
         if removed {
             sqlx::query("UPDATE agents SET revision=revision+1 WHERE id=?")
@@ -984,7 +1018,7 @@ impl<C: RecordCodec> Repository<'_, C> {
                 .execute(&mut *tx)
                 .await?;
             let receipt = json!({"agent_id":agent,"user_id":user,"removed":true,
-                "reason":"guest_expired"});
+                "reason":reason});
             sqlx::query("INSERT INTO docs(key,value) VALUES(?,?)")
                 .bind(format!(
                     "agent:{agent}:membership_audit:{}",
@@ -1172,6 +1206,9 @@ impl<C: RecordCodec> Repository<'_, C> {
             .ok_or_else(|| anyhow!("Membership revision overflow"))?;
         let mut value = json!({"user_id":user,"agent_id":agent,"relationship":relationship,
             "agent_administrator":operator,"revision":revision,"origin":origin});
+        if actor.is_some() {
+            value["by_operator"] = json!(true);
+        }
         value["capability_level_id"] = if operator || relationship == Relationship::Owner {
             json!("operator")
         } else if let Some(level) = level {

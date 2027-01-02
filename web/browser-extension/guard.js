@@ -417,6 +417,21 @@ export function pickTab(tabs, wanted, current, avoid = []) {
   return usable.find(tab => tab.id === current) || usable.at(-1) || null;
 }
 
+// Why a tab is no longer the agent's, and what the agent hears when it goes on in tab `id` (`named`:
+// the call named it), or has no tab at all (`id` null). `gone` is [[tab, why]], the newest last.
+export const GONE = {closed: 'it was closed, by the person or by the page itself',
+  moved: 'the person took it out of the agent\'s tabs, so it is theirs now', draft: 'the draft check it was opened for is over'};
+export function goneText(id, gone, named) {
+  if (id == null) return 'No agent tab is open; use open first';
+  const why = gone.findLast(([tab]) => tab === id)?.[1];
+  if (named && !why) return `Tab ${id} is not an agent tab; call tabs`;
+  return `Tab ${id}${named ? '' : ', where the agent last worked,'} is gone: ${why || 'it is no longer one of the agent\'s tabs'}. Nothing was done. Call tabs and name the tab to go on in, or open the address again`;
+}
+
+// The cause in a refusal of tabRefusal, as one word of failure() in core.js.
+export const refusalKind = refusal => /^This tab is not one/.test(refusal) ? 'no_tab' : /^The user has not agreed/.test(refusal) ? 'not_agreed'
+  : /has no address yet/.test(refusal) ? 'not_started' : 'site';
+
 // What a page that a click, typing or key in an agent tab opened in a new tab becomes (A2):
 // 'wait' while it has no web address yet (a popup starts at about:blank), 'adopt' when the agent
 // may act there (on the list, not forbidden, agreed to), otherwise 'leave': the tab stays open as

@@ -25,6 +25,18 @@ test('a filled password, code or card field is a secret, an empty one is not', (
   assert.equal(holdsSecret(tab([input('text', 'Paris', { labels: [{ textContent: 'City' }] })])), false);
 });
 
+test('a field named only "code" and the boxes of a code are secrets, also with one box filled in', () => {
+  const box = (value) => input('text', value, { maxlength: '1' });
+  assert.equal(holdsSecret(tab([input('text', '123', { name: 'code' })])), true);
+  assert.equal(holdsSecret(tab([input('text', 'SPRING', { name: 'code', placeholder: 'Discount code' })])), false);
+  assert.equal(holdsSecret(tab([box('1'), box(''), box(''), box('')])), true);
+  assert.equal(holdsSecret(tab([box('1'), box('2'), box('')])), false, 'too few for a code');
+  const forms = [{}, {}, {}];
+  assert.equal(holdsSecret(tab(Array.from({ length: 18 }, (_, at) => ({ ...box('1'), form: forms[at % 3] })))), true, 'three forms with six boxes each');
+  assert.equal(holdsSecret(tab(Array.from({ length: 18 }, (_, at) => ({ ...box('1'), checkVisibility: () => at < 6 })))), true, 'six boxes show');
+  assert.equal(holdsSecret(tab(Array.from({ length: 81 }, () => box('1')))), false, 'a sudoku');
+});
+
 test('a page that cannot be asked counts as one with a secret', () => {
   assert.equal(holdsSecret({ evaluate: () => { throw Error('busy'); } }), true);
   assert.equal(holdsSecret({ evaluate: () => 5 }), true);

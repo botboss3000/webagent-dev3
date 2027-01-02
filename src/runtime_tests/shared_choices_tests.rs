@@ -565,9 +565,28 @@ async fn a_person_brings_a_moved_run_back() {
     let (_, shown) = call(&app, &cookie, "GET", &controls, Value::Null).await;
     assert_ne!(shown["browser"]["chosen_by"], "away");
 
+    // "My browser, then server" brings it back to the person's own browser instead.
+    browser_setting(&app, choice::OWN_SERVER).await;
+    app.store.delete(&place).await.unwrap();
+    let (_, shown) = call(&app, &cookie, "GET", &controls, Value::Null).await;
+    assert_eq!(shown["browser"], Value::Null, "nothing moved");
+    assert_eq!(shown["browser_home"], "own");
+    app.store.put(&place, &went).await.unwrap();
+    let (_, shown) = call(&app, &cookie, "GET", &controls, Value::Null).await;
+    assert_eq!(shown["browser"]["chosen_by"], "away");
+    for other in ["server", "page", "agent"] {
+        let (status, _) = call(&app, &cookie, "PUT", &url, json!({"browser":other})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{other}");
+    }
+    let (status, _) = call(&app, &cookie, "PUT", &url, json!({"browser":"own"})).await;
+    assert_eq!(status, StatusCode::OK);
+    let back = app.store.get(&place).await.unwrap().unwrap();
+    assert!(choice::came_back(&back, &run) && back["browser"] == "own");
+
     app.store.put(&place, &went).await.unwrap();
     browser_setting(&app, "both").await;
     let (_, shown) = call(&app, &cookie, "GET", &controls, Value::Null).await;
     assert_eq!(shown["browser"]["browser"], "unknown");
     assert!(shown["browser"]["chosen_by"].is_null());
+    assert!(shown["browser_home"].is_null());
 }

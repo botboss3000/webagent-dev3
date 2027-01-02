@@ -257,3 +257,106 @@ async fn quiet_hours_keep_pop_ups_back_but_not_a_reminder() {
         .unwrap();
     assert_eq!(shown().await, 1);
 }
+
+/// The app's own entry is read until its time, and then unread and new again, also in quiet hours.
+#[tokio::test]
+async fn an_app_notification_put_away_comes_back() {
+    let (_root, store) = chat(json!({"id":"r","session_id":"talk","status":"completed"})).await;
+    let who = olga();
+    store
+        .0
+        .add_notice("billing_limit", "warning", "Nearly used up")
+        .await
+        .unwrap();
+    let id = store.0.unread_notices().await.unwrap()[0].0;
+    let away = json!({"notice": id, "minutes": 1});
+    assert!(later_in(&store, Some(&who), &away).await.is_ok());
+    assert!(store.0.unread_notices().await.unwrap().is_empty());
+    // Reading everything meanwhile does not cancel it.
+    store.0.mark_notices_read(None).await.unwrap();
+    let gone = json!({"notice": id + 1, "minutes": 1});
+    assert_eq!(
+        refused(later_in(&store, Some(&who), &gone).await),
+        StatusCode::NOT_FOUND
+    );
+    let two = json!({"notice": id, "id": 1, "minutes": 1});
+    assert_eq!(
+        refused(later_in(&store, Some(&who), &two).await),
+        StatusCode::BAD_REQUEST
+    );
+    let minute = at() / 60;
+    let quiet = json!({"types": {}, "agents": {}, "revision": 0,
+        "quiet": {"on": true, "from": clock(minute - 60), "to": clock(minute + 60), "urgent": true}});
+    assert!(save_in(&store, Some(&who), &quiet).await.is_ok());
+    let shown = async |back: i64| {
+        let asked = HashMap::from([
+            ("agents".to_owned(), "0".to_owned()),
+            ("notices".to_owned(), id.to_string()),
+            ("help".to_owned(), "0".to_owned()),
+            ("back".to_owned(), back.to_string()),
+        ]);
+        let Ok(Json(answer)) = fresh_in(&store, Some(&who), &asked).await else {
+            panic!("refused")
+        };
+        answer["app"].as_array().unwrap().len()
+    };
+    assert_eq!(shown(0).await, 0, "not before its time");
+    assert!(store.0.put_notice_away(id, at() - 5).await.unwrap());
+    assert_eq!(shown(at() - 60).await, 1);
+    assert_eq!(shown(at() - 5).await, 0, "once for each open app");
+    assert_eq!(store.0.unread_notices().await.unwrap().len(), 1);
+    store.0.mark_notices_read(Some(id)).await.unwrap();
+    assert!(store.0.unread_notices().await.unwrap().is_empty());
+}
+
+/// A request for a person is put away by its chat or by what a device knows it as, and only by the
+/// person it was shown to.
+#[tokio::test]
+async fn a_request_for_a_person_put_away_comes_back() {
+    let team = crate::staff_requests::tests::fixture::team().await;
+    team.ask("h1", now()).await;
+    let (_root, store) = (team.root, Store(team.store));
+    let pool = &store.0.core.app_pool;
+    let who = olga();
+    for named in [
+        json!({"chat": "chat-1", "minutes": 1}),
+        json!({"event": "ana:help:h1:push:ask:olga", "minutes": 1}),
+    ] {
+        assert!(
+            later_in(&store, Some(&who), &named).await.is_ok(),
+            "{named}"
+        );
+        let vera = someone("vera", Role::User, CredentialKind::Person);
+        assert_eq!(
+            refused(later_in(&store, Some(&vera), &named).await),
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert!(help_alerts::due_back(pool, at(), 9)
+        .await
+        .unwrap()
+        .is_empty());
+    let later = at() + 60;
+    let due = help_alerts::due_back(pool, later, 9).await.unwrap();
+    assert_eq!(due.len(), 1);
+    assert_eq!(help_alerts::next_back(pool).await.unwrap(), Some(later));
+    // Brought back as if its time had been a minute ago.
+    help_alerts::put_away(pool, "olga", "chat-1", at() - 60)
+        .await
+        .unwrap();
+    help::bring_back(pool, &due[0], at() - 30).await.unwrap();
+    let asked = async |back: i64| {
+        let asked = HashMap::from([
+            ("agents".to_owned(), "0".to_owned()),
+            ("notices".to_owned(), "0".to_owned()),
+            ("help".to_owned(), at().to_string()),
+            ("back".to_owned(), back.to_string()),
+        ]);
+        let Ok(Json(answer)) = fresh_in(&store, Some(&who), &asked).await else {
+            panic!("refused")
+        };
+        answer["asked"].as_array().unwrap().len()
+    };
+    assert_eq!(asked(at() - 50).await, 1);
+    assert_eq!(asked(at() - 10).await, 0);
+}

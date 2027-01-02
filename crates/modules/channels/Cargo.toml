@@ -1,0 +1,27 @@
+[package]
+name = "webagent-channels"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Messaging apps of an agent (docs/channels.md): the rules without a database or the app. The
+# switch file, the webhook proof, reading Telegram updates, splitting answers, commands, fixed
+# texts in ten languages and the Telegram calls behind one transport.
+[features]
+# The pretend Telegram, for the tests of this module's other crates.
+pretend = []
+
+[dependencies]
+anyhow = "1"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+url = "2"
+webagent-web-egress = { path = "../../web-egress" }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+[lints]
+workspace = true

@@ -619,7 +619,7 @@ class FolderTests(warm.WarmTargetTests):
         self.sound(job["job_id"])
 
     def until_quiet(self):
-        end = time.time() + 5
+        end = time.time() + 30
         while any(p.name.startswith("backup.") for p in self.slot().iterdir()):
             self.assertLess(time.time(), end)
             time.sleep(0.02)

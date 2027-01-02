@@ -9,17 +9,18 @@
 // agent's own tabs, and post the result. The agent never touches tabs outside its own tabs,
 // never acts on a site outside the agent's list, and never on this app's own address or a
 // private one (guard.js, checked at every action and again before each input).
-import {ACTIONS, ANY_SITE, TEST_READS, TEST_SETTINGS, emulationLabel, emulationOf, nextEmulation, samplePixels, testRefusal, INPUT_CHANGED, INPUT_PRESSED, describeRefusal, expectRefusal, inputAnswer, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, shownDialogs, siteAllowed,
+import {ACTIONS, ANY_SITE, TEST_READS, TEST_SETTINGS, emulationLabel, emulationOf, nextEmulation, samplePixels, testRefusal, INPUT_CHANGED, INPUT_PRESSED, describeRefusal, expectRefusal, inputAnswer, consentRefusal, effectTracker, exclusive, pinchPath, pinchReach, pinchWay, reloadForUpdate, describeTab, forbiddenHost, frameRefusal, hostOf, newTabVerdict, pickTab, GONE, goneText, refusalKind, shownDialogs, siteAllowed,
   tabRefusal, blockedSites} from './guard.js';
 import {DRAFT_ACTIONS, draftOf, draftRules, draftTabs, inDraft, LOOK_ONLY} from './draft.js';
 import {overlayLook} from './look.js';
+import {createSignInCards} from './sign-ins.js';
 import {changeSummary, MODAL_LINE, pageWords, settleByChange} from './settle.js';
 
 const API = '/api/v3/browser';
 // This code's own version (0.13.0), kept equal to both manifests by guard.test.mjs. It is what the
 // server is told: a copy whose files were replaced without a reload still runs its old code while
 // the manifest already shows the new version, and the server picks the actions it sends by version.
-const VERSION = '0.19.0';
+const VERSION = '0.23.0';
 // This install's own address, so the server can let its side panel, and no other page, frame the chat.
 const HEADERS = {'content-type': 'application/json', 'x-webagent-extension': VERSION,
   'x-webagent-extension-origin': chrome.runtime.getURL('').replace(/\/$/, '')};
@@ -48,7 +49,10 @@ const APP_HOSTS = chrome.runtime.getManifest().content_scripts.flatMap(script =>
 const drafts = draftTabs(session, chrome.declarativeNetRequest);
 // Whether the call under way may have changed something (#810, guard.js effectTracker).
 const effects = effectTracker();
-const failure = (message, started = false) => Object.assign(new Error(message), {started});
+// `kind` names the cause in one word (TROUBLES in crates/modules/browser/src/own.rs); the text may quote a website.
+const failure = (message, kind = 'refused', started = false) => Object.assign(new Error(message), {started, kind});
+// A failure on its way through keeps what it says of its cause and effect.
+const passOn = error => failure(String(error.message || error), error.kind || 'failed', error.started === true);
 
 let driver;
 // Whether this start reloads the extension instead of working (reloadForUpdate).
@@ -63,6 +67,8 @@ export function start(pageDriver) {
     markEffect: () => effects.mark()});
   chrome.tabs.onCreated.addListener(noteNewTab);
   chrome.tabs.onUpdated.addListener((tabId, change) => {
+    if (where.has(tabId) && change.url) where.set(tabId, {url: change.url, loaded: false});
+    if ((change.url || change.status === 'complete') && tabRules.has(tabId)) watchSignIn(tabId).catch(() => {});
     if (change.url && tabRules.has(tabId) && !siteAllowed(change.url, tabRules.get(tabId).sites, tabRules.get(tabId).blocked)) {
       undoEmulation(tabId, 'the tab left the agent\'s sites').catch(() => {});
     }
@@ -79,12 +85,14 @@ export function start(pageDriver) {
     await changeRecord(tabId, () => null).catch(() => {});
     await forgetUndone(tabId).catch(() => {});
     tabRules.delete(tabId);
+    where.delete(tabId);
+    signIns.drop(tabId);
     const popups = await session.get('popups') || [];
     if (popups.some(p => p.tab === tabId)) await session.set('popups', popups.filter(p => p.tab !== tabId));
   });
   chrome.runtime.onMessage.addListener(onMessage);
   chrome.alarms.create('poll', {periodInMinutes: 0.5});
-  chrome.alarms.onAlarm.addListener(() => { if (!running) { sweepEmulation().catch(() => {}); endDrafts().catch(() => {}); } poll(); });
+  chrome.alarms.onAlarm.addListener(() => { signIns.sweep(); if (!running) { sweepEmulation().catch(() => {}); endDrafts().catch(() => {}); } poll(); });
   chrome.runtime.onStartup.addListener(() => poll());
   chrome.runtime.onInstalled.addListener(() => poll());
   poll();
@@ -103,9 +111,9 @@ async function bootId() {
   return id;
 }
 
-async function api(link, path, body) {
+async function api(link, path, body, signal) {
   return fetch(link.origin + API + path, {
-    method: 'POST',
+    method: 'POST', signal,
     headers: {...HEADERS, authorization: 'Bearer ' + link.secret, 'x-webagent-extension-boot': await bootId()},
     body: JSON.stringify(body || {}),
   });
@@ -143,6 +151,8 @@ async function linkWith(code, origin) {
   });
   if (!response.ok) throw new Error('Link failed: ' + response.status);
   const linked = await response.json();
+  // What was typed for the account linked before is not this one's.
+  signIns.clear();
   await local.set('link', {origin, secret: linked.secret, user_id: linked.user_id, username: target.username,
     device_id: linked.device_id});
   await local.set('last_account', {user_id: linked.user_id, username: target.username, origin});
@@ -187,10 +197,12 @@ function confirmLink(details) {
 }
 
 async function unlink() {
+  signIns.clear();
   await undoAll('the browser was unlinked');
   const link = await local.get('link');
   if (link) await api(link, '/unlink').catch(() => {});
   await chrome.storage.local.remove('link');
+  signIns.clear();
   await session.set('chat', null);
 }
 
@@ -264,7 +276,7 @@ const poll = exclusive(async () => {
       let call = null;
       try {
         const response = await api(link, '/next');
-        if (response.status === 401) { await chrome.storage.local.remove('link'); return; }
+        if (response.status === 401) { signIns.clear(); await chrome.storage.local.remove('link'); return; }
         if (response.status === 426) {
           // Too old for this server: say so in the popup and ask again now and then.
           const {error} = await response.json().catch(() => ({}));
@@ -287,31 +299,58 @@ const poll = exclusive(async () => {
 });
 
 async function run(link, call) {
-  const ack = await api(link, '/ack', {id: call.id});
+  const ack = await told(link, '/ack', {id: call.id}, ACK_WAITS);
+  // No answer at all: the app may have noted that this browser has the action, so it hears that
+  // nothing was done as soon as it can be reached.
+  if (!ack) {
+    await told(link, '/result', {id: call.id, error: UNREACHED, kind: 'extension_failed', started: false}, RESULT_WAITS);
+    return;
+  }
   if (!ack.ok) return;
   const look = overlayLook(call.look);
   // The conversation the side panel opens on.
   if (call.session) await session.set('chat', {session: call.session, name: look.name});
-  let body;
+  let body, started = true;
   effects.begin(call.id);
   try {
     // The app's own hosts: those the server names, plus the one this browser is linked to.
     const blocked = [...new Set([...(call.blocked_hosts || []), ...APP_HOSTS, hostOf(link.origin)].filter(Boolean)),
       ...blockedSites(call.blocked_sites)];
     body = {id: call.id, output: await act(call.args, {sites: call.sites || [], blocked, consent: call.consent ?? null,
-      look, confined: call.confined === true, chat: call.session || null, draft: draftOf(call, link.origin)})};
+      look, confined: call.confined === true, chat: call.session || null, call: call.id, draft: draftOf(call, link.origin)})};
   } catch (error) {
     // started=false only when proven (#810): nothing that can leave an effect was sent for this call.
-    body = {id: call.id, error: String(error.message || error), started: error.started === true || effects.started(call.id)};
+    body = {id: call.id, error: String(error.message || error), kind: 'extension_' + (error.kind || 'failed'),
+      started: error.started === true || effects.started(call.id)};
     // A bound input's answer (B4): changed or not_armed.
     const answer = inputAnswer(body.error);
-    if (answer) body.answer = answer;
+    if (answer) Object.assign(body, {answer, kind: 'extension_changed'});
     // The press arrived before the page changed under it (a menu that opens on press).
     if (String(body.error || '') === INPUT_PRESSED) body.pressed = true;
   } finally {
+    started = effects.started(call.id);
     effects.end();
   }
-  await api(link, '/result', body).catch(() => {});
+  const taken = await told(link, '/result', body, RESULT_WAITS);
+  if (taken?.status === 413) {
+    await told(link, '/result', {id: call.id, error: TOO_LARGE, kind: 'extension_too_large', started}, RESULT_WAITS);
+  }
+}
+
+// Sends the app what it must know, again while it cannot be reached or fails: a lost connection or a
+// short lock of its database is no answer. Asking twice changes nothing there (the action stays this
+// browser's, a result counts once), and no action is ever done again for it. Null when no answer came.
+const ACK_WAITS = [500, 1000, 1500, 2000], RESULT_WAITS = [500, 1000, 2000, 5000, 10000, 20000];
+const ANSWER_MS = 15000;
+const UNREACHED = 'The app could not be reached for a moment, so this was not done. Try it again';
+const TOO_LARGE = 'What the page gave back is too large to send (over 200 KB); ask for less of it';
+async function told(link, path, body, waits) {
+  for (const wait of [...waits, null]) {
+    const answer = await api(link, path, body, AbortSignal.timeout(ANSWER_MS)).catch(() => null);
+    if (answer && answer.status < 500 && answer.status !== 429) return answer;
+    if (wait != null) await sleep(wait);
+  }
+  return null;
 }
 
 // ---- The agent's tabs -------------------------------------------------------------------
@@ -359,7 +398,7 @@ async function overlayBlocked(tabId, link) {
 const tabRules = new Map();
 
 function rememberRules(tabId, rules) {
-  tabRules.set(tabId, {sites: rules.sites, blocked: rules.blocked, consent: rules.consent});
+  tabRules.set(tabId, {sites: rules.sites, blocked: rules.blocked, consent: rules.consent, call: rules.call, look: rules.look});
 }
 
 // Whether the extension may change the page's own script world of `tabId` (Firefox's dialogs.js
@@ -377,13 +416,15 @@ async function pageWorld(tabId) {
 async function agentTabs() {
   const ids = await session.get('tabs') || [];
   const group = await session.get('group');
-  const tabs = [];
+  const tabs = [], gone = [];
   for (const id of ids) {
     try {
       const tab = await ownTab(id);
       if (group != null && tab.groupId === group) tabs.push(tab);
-    } catch { /* closed by the user */ }
+      else gone.push([id, GONE.moved]);
+    } catch { gone.push([id, GONE.closed]); }
   }
+  await noteGone(gone);
   await session.set('tabs', tabs.map(tab => tab.id));
   return tabs;
 }
@@ -397,11 +438,26 @@ async function avoided(rules) {
 // A confined call (another owner's agent) names its tab and never moves the shared current tab;
 // the person's own agents never reach a tab in `avoid` (pickTab in guard.js).
 async function currentTab(wanted, rules = {}) {
-  const tabs = await agentTabs();
-  const tab = pickTab(tabs, wanted ?? null, await session.get('current'), await avoided(rules));
-  if (!tab) throw failure(wanted == null ? 'No agent tab is open; use open first' : `Tab ${wanted} is not an agent tab; call tabs`);
+  const tabs = await agentTabs(), avoid = await avoided(rules), current = await session.get('current');
+  // The tab the agent works in went away: another one of its tabs is another page, so it chooses.
+  const lost = wanted ?? (current != null && !tabs.some(tab => tab.id === current) ? current : null);
+  const tab = wanted == null && lost != null ? null : pickTab(tabs, wanted ?? null, current, avoid);
+  if (!tab) throw failure(goneText(lost, avoid.includes(lost) ? [] : await session.get('gone') || [], wanted != null), 'no_tab');
   if (!rules.confined) await session.set('current', tab.id);
   return tab;
+}
+
+// A tab this extension closes itself: no tab of the agent's any more. With `why`, the agent hears that
+// when it goes on there.
+async function letGo(tabId, why) {
+  await session.set('tabs', (await session.get('tabs') || []).filter(id => id !== tabId));
+  if (why) await noteGone([[tabId, why]]);
+  else if (await session.get('current') === tabId) await session.set('current', null);
+}
+
+// Why the newest 30 tabs are no longer the agent's: [tab, why].
+async function noteGone(tabs) {
+  if (tabs.length) await session.set('gone', [...await session.get('gone') || [], ...tabs].slice(-30));
 }
 
 async function context(rules) {
@@ -412,12 +468,12 @@ async function context(rules) {
 // since the last check. On a forbidden host the driver lets go of the tab.
 async function guard(tabId, action, rules) {
   let tab;
-  try { tab = await ownTab(tabId); } catch { throw failure('The agent tab was closed'); }
+  try { tab = await ownTab(tabId); } catch { throw failure('The agent tab was closed', 'no_tab'); }
   const refusal = tabRefusal(action, tab, await context(rules));
   if (refusal) {
     await undoEmulation(tabId, 'the tab left the agent\'s sites');
     if (refusal.includes('never acts there')) await driver.detach(tabId);
-    throw failure(refusal);
+    throw failure(refusal, refusalKind(refusal));
   }
   return tab;
 }
@@ -567,14 +623,85 @@ async function openTab(url, agent, confined = false) {
   return tab;
 }
 
+// ---- A sign-in the person makes in an agent tab (sign-ins.js) -----------------------------
+
+// The address and state of each agent tab, as the browser has them, for what its page tells.
+const where = new Map();
+const signIns = createSignInCards({
+  async ask(call, body) {
+    const link = await local.get('link');
+    if (!link) throw new Error('not linked');
+    const response = await api(link, '/sign-in', {...body, call});
+    return {status: response.status, body: await response.json().catch(() => null)};
+  },
+  show: (tabId, card) => { driver.overlay(tabId, 'signInCard', card).catch(() => {}); },
+  stop: tabId => { driver.overlay(tabId, 'signInWatch', false).catch(() => {}); },
+  say: (tabId, text) => { driver.overlay(tabId, 'said', text).catch(() => {}); },
+  consent: mayStore,
+});
+
+// In Firefox nothing tells whether a page covers or imitates the card, so each Save is asked again in a window of
+// the extension, which no page can touch. From there Firefox also asks, once, whether the extension may send a
+// login. Versions that cannot ask never offer to save one.
+const LOGIN = {data_collection: ['authenticationInfo']};
+const canStore = async () => driver.name !== 'Firefox' || 'data_collection' in await chrome.permissions.getAll();
+async function mayStore(login) {
+  if (driver.name !== 'Firefox') return true;
+  if (!await canStore()) return false;
+  return confirmLink({store: true, ...login});
+}
+
+const WEB = /^https?:/;
+// As pageWorld, for the address just read: a second look could meet the tab between two pages.
+const siteFits = (tabId, tab) => {
+  const rules = tabRules.get(tabId);
+  return !!rules && siteAllowed(tab.url, rules.sites, rules.blocked) && !consentRefusal(tab.url, rules.sites, rules.consent);
+};
+
+// While the person has control: whether the page of `tabId` is watched for a sign-in. Never in a private
+// window, in a draft check, or where the last action's agent may not be; the server decides the rest.
+async function watchSignIn(tabId) {
+  const rules = tabRules.get(tabId);
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  // Between two pages a tab has no web address for a moment: that is not leaving the website.
+  if (tab && !WEB.test(tab.url || '') && tab.status !== 'complete') return;
+  const may = tab && WEB.test(tab.url || '') && !tab.incognito && rules?.call && await session.get('paused') && await isAgentTab(tabId) && !await drafts.has(tabId)
+    && siteFits(tabId, tab) && await canStore().catch(() => false);
+  if (!may) { signIns.drop(tabId); return; }
+  where.set(tabId, {url: tab.url, loaded: tab.status === 'complete'});
+  if (!await signIns.arm(tabId, tab.url, rules.call) || !await session.get('paused')) return;
+  // A new page starts without knowing whose it is and that the person has control.
+  for (const [method, value] of [['agent', rules.look], ['user', true], ['signInWatch', true]]) {
+    await driver.overlay(tabId, method, value).catch(() => {});
+    // Handed back meanwhile, which a busy page may hear of first.
+    if (!await session.get('paused')) { await driver.overlay(tabId, 'user', false).catch(() => {}); return; }
+  }
+}
+
+async function signInSignal(tabId, message) {
+  if (!await session.get('paused') || !await isAgentTab(tabId)) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (tab && !WEB.test(tab.url || '') && tab.status !== 'complete') return;
+  if (!tab || !siteFits(tabId, tab)) { signIns.drop(tabId); return; }
+  where.set(tabId, {url: tab.url, loaded: tab.status === 'complete'});
+  await signIns.hear(tabId, message, () => where.get(tabId)?.url || '', tab.status === 'complete');
+}
+
 // The overlay's signal from an agent tab: the user took over, or handed control back.
 async function userSignal(tabId, payload) {
+  if (String(payload).startsWith('sign-in:')) {
+    let message = null;
+    try { message = JSON.parse(payload.slice('sign-in:'.length)); } catch { return; }
+    await signInSignal(tabId, message);
+    return;
+  }
   if (!['took-over', 'resume'].includes(payload) || !await isAgentTab(tabId)) return;
   await setPaused(payload === 'took-over');
 }
 
 async function setPaused(paused) {
   if (paused) dropCandidates();
+  else signIns.clear();
   // Paused first, so no further input goes out; then the page settings are put back.
   await session.set('paused', paused);
   // Marked before anything waits, so an action finishing meanwhile cannot keep its setting.
@@ -586,6 +713,7 @@ async function setPaused(paused) {
   // and the person's answer waits at most REPAINT_WAIT_MS for the bars.
   await Promise.race([sleep(REPAINT_WAIT_MS), Promise.all((await agentTabs()).filter(tab => driver.attached(tab.id))
     .map(tab => driver.overlay(tab.id, 'user', paused).catch(() => {})))]);
+  if (paused) for (const tab of await agentTabs()) watchSignIn(tab.id).catch(() => {});
 }
 
 
@@ -905,7 +1033,7 @@ async function fitImage(data) {
   } finally {
     bitmap.close();
   }
-  throw failure('The picture of the page is too large to send even when made smaller; read the page instead');
+  throw failure('The picture of the page is too large to send even when made smaller; read the page instead', 'no_picture');
 }
 
 // Chrome names a window's shown tab, not the tab whose page called window.open, as a new tab's
@@ -966,7 +1094,7 @@ export const WAIT_DEFAULT_MS = 5000, WAIT_MAX_MS = 15000, WAIT_EVERY_MS = 300;
 const squash = text => String(text).replace(/\s+/g, ' ').trim().toLowerCase();
 async function waitFor(tab, args, rules, overlay) {
   const byText = typeof args.text === 'string' && args.text.trim() !== '';
-  if (byText === (args.ref != null)) throw failure('wait_for needs exactly one of text or ref');
+  if (byText === (args.ref != null)) throw failure('wait_for needs exactly one of text or ref', 'arguments');
   const limit = Math.min(WAIT_MAX_MS, Math.max(0, Number.isFinite(args.timeout_ms) ? args.timeout_ms : WAIT_DEFAULT_MS));
   const gone = args.gone === true;
   const what = byText ? `the text "${args.text}"` : `ref ${args.ref} (${labels.get(tab.id)?.get(args.ref)})`;
@@ -1005,7 +1133,7 @@ async function waitFor(tab, args, rules, overlay) {
       if (!present && gone) return {...await page(tab.id, rules), met: true, waited_ms: Date.now() - start};
     }
     if (Date.now() - start >= limit) {
-      throw failure(`Waited ${Math.round(limit / 100) / 10} s; ${what} ${gone ? 'is still on the page' : 'did not appear'}. Read the page to see what it shows`);
+      throw failure(`Waited ${Math.round(limit / 100) / 10} s; ${what} ${gone ? 'is still on the page' : 'did not appear'}. Read the page to see what it shows`, 'not_appeared');
     }
     await new Promise(resolve => setTimeout(resolve, WAIT_EVERY_MS));
   }
@@ -1027,14 +1155,14 @@ async function testAction(tab, action, args, rules, still, overlay) {
     if (!points) {
       const at = await driver.test(tab.id, 'center', [args.selector]);
       if (at.refused) throw failure(at.refused);
-      if (at.missing) throw failure('No rendered element matches the selector');
+      if (at.missing) throw failure('No rendered element matches the selector', 'arguments');
       points = [at];
     }
     await showTab(tab);
     const taken = await driver.shot(tab.id, shotRules(rules));
-    if (taken.refused) throw failure(`No colours were read: ${taken.refused}; try again`);
+    if (taken.refused) throw failure(`No colours were read: ${taken.refused}; try again`, 'no_picture');
     const after = await still();
-    if (after.url !== before.url) throw failure('The page changed while the colours were read; try again');
+    if (after.url !== before.url) throw failure('The page changed while the colours were read; try again', 'changed');
     const view = await driver.test(tab.id, 'viewport', []);
     const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(taken.data), c => c.charCodeAt(0))], {type: 'image/png'}));
     try {
@@ -1051,16 +1179,16 @@ async function testAction(tab, action, args, rules, still, overlay) {
     const result = await driver.test(tab.id, action, call);
     // Nothing of a page that left the site meanwhile is returned.
     const after = await still();
-    if (after.url !== before.url) throw failure('The page changed meanwhile; try again');
+    if (after.url !== before.url) throw failure('The page changed meanwhile; try again', 'changed');
     return note(result);
   }
   // Settings: Chrome only (testRefusal), never while the person has control (refuseIfTaken). The record
   // is written before the first command, so a take-over or an undo meanwhile always finds it; after
   // the commands the tab is checked again, and anything amiss puts the page back before answering.
   const current = (await emulationRecords())[tab.id];
-  if (current?.undo) throw failure(`The page settings of this tab are still being put back (${current.undo}); try again in a moment`);
+  if (current?.undo) throw failure(`The page settings of this tab are still being put back (${current.undo}); try again in a moment`, 'setting');
   const next = nextEmulation(current?.state, action, args);
-  if (next?.refused) throw failure(next.refused);
+  if (next?.refused) throw failure(next.refused, 'arguments');
   await overlay('caption', {screen_size: 'Changing the page size', keyboard: args.height ? 'Opening the on-screen keyboard' : 'Closing the on-screen keyboard', display_preferences: 'Changing display preferences'}[action]);
   await changeRecord(tab.id, () => ({state: next, at: Date.now(), pending: true}));
   let problem = null;
@@ -1094,7 +1222,7 @@ async function testAction(tab, action, args, rules, still, overlay) {
     await changeRecord(tab.id, rec => ({...(rec || {state: next, at: Date.now()}), undo: rec?.undo || problem}));
     const back = await undoEmulation(tab.id, problem);
     await forgetUndone(tab.id);
-    throw failure(`The setting was not kept: ${problem}; ${back ? 'the page is back as it was' : 'putting the page back failed and is tried again'}`, true);
+    throw failure(`The setting was not kept: ${problem}; ${back ? 'the page is back as it was' : 'putting the page back failed and is tried again'}`, 'setting', true);
   }
   await driver.overlay(tab.id, 'setting', emulationLabel(next)).catch(() => {});
   const shown = await driver.test(tab.id, 'viewport', []);
@@ -1113,6 +1241,7 @@ async function endDrafts() {
     if (!await isAgentTab(tabId)) continue;
     await driver.detach(tabId).catch(() => {});
     await chrome.tabs.remove(tabId).catch(() => {});
+    await letGo(tabId, GONE.draft);
     await drafts.drop(tabId);
   }
 }
@@ -1130,10 +1259,10 @@ async function draftCall(args, rules) {
   });
   const known = at && (await drafts.all())[at.id];
   if (!to && !known) return null;
-  if (!DRAFT_ACTIONS.has(action)) throw failure(LOOK_ONLY);
-  if (leads && !to) throw failure('This tab is for the draft check only; use open for another website');
+  if (!DRAFT_ACTIONS.has(action)) throw failure(LOOK_ONLY, 'draft');
+  if (leads && !to) throw failure('This tab is for the draft check only; use open for another website', 'draft');
   // What an earlier check, or another agent's, left on the page is not this one's.
-  if (!leads && action !== 'close' && known.cookie !== rules.draft.cookie) throw failure('This tab still shows an earlier draft check; navigate to the page again');
+  if (!leads && action !== 'close' && known.cookie !== rules.draft.cookie) throw failure('This tab still shows an earlier draft check; navigate to the page again', 'draft');
   return {tab: known ? at : null, rules: draftRules(rules)};
 }
 
@@ -1172,13 +1301,13 @@ async function refuseIfFailed(tabId, rules) {
   const tab = await ownTab(tabId).catch(() => null);
   if (!tab || tabRefusal('read', tab, await context(rules)) !== null) return;
   const reason = await driver.loadError(tabId).catch(() => null);
-  if (reason) throw failure(`The page in tab ${tabId} cannot be used: ${reason}. Check the address, or navigate there again in a moment`);
+  if (reason) throw failure(`The page in tab ${tabId} cannot be used: ${reason}. Check the address, or navigate there again in a moment`, 'not_loaded');
 }
 
 // The person may take over while an action waits for a page; nothing from it is returned then.
 async function refuseIfTaken() {
   if (await session.get('paused')) {
-    throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.');
+    throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.', 'taken_over');
   }
 }
 
@@ -1186,20 +1315,20 @@ async function actIn(args, rules) {
   const {action} = args;
   // Refused before anything happens in a tab: an action this version does not know (a newer
   // server's), and what this browser or these arguments cannot do.
-  if (!ACTIONS.has(action)) throw failure(`Unknown action ${action}: this extension (version ${VERSION}) does not know it; it needs updating`);
+  if (!ACTIONS.has(action)) throw failure(`Unknown action ${action}: this extension (version ${VERSION}) does not know it; it needs updating`, 'arguments');
   await afterRestart();
   const badTest = TEST_READS.has(action) || TEST_SETTINGS.has(action) || action === 'preview' ? testRefusal(action, args, driver.name) : null;
-  if (badTest) throw failure(badTest);
+  if (badTest) throw failure(badTest, 'arguments');
   // Settings idle too long are undone before the next action looks at the tab.
   // Bounded: an undo stuck in another tab ends within the commands' 5 s limits anyway.
   await Promise.race([sweepEmulation().catch(() => {}), sleep(SWEEP_WAIT_MS)]);
   // describe's target and nonce, and an input's `expect` (B4), before anything happens in a tab.
   const badArgs = action === 'describe' ? describeRefusal(args) : expectRefusal(args.expect, action);
-  if (badArgs) throw failure(badArgs);
-  if (action === 'pinch' && !driver.pinch) throw failure(`${driver.name} gives extensions no two-finger gestures, so pinch is not available here`);
-  if (action === 'touch' && args.ref == null) throw failure('touch needs a ref from the latest read');
+  if (badArgs) throw failure(badArgs, 'arguments');
+  if (action === 'pinch' && !driver.pinch) throw failure(`${driver.name} gives extensions no two-finger gestures, so pinch is not available here`, 'arguments');
+  if (action === 'touch' && args.ref == null) throw failure('touch needs a ref from the latest read', 'arguments');
   if (action === 'pinch' && !(Number(args.scale) >= 0.25 && Number(args.scale) <= 4)) {
-    throw failure('pinch needs scale between 0.25 (fingers together, zoom out) and 4 (apart, zoom in)');
+    throw failure('pinch needs scale between 0.25 (fingers together, zoom out) and 4 (apart, zoom in)', 'arguments');
   }
   await refuseIfTaken();
   const check = await draftCall(args, rules);
@@ -1219,17 +1348,17 @@ async function actIn(args, rules) {
     return {tabs: own.map(t => ({...describeTab(t, ctx), current: t.id === current}))};
   }
   if ((action === 'open' || action === 'navigate') && !siteAllowed(args.url, rules.sites, rules.blocked)) {
-    throw failure(`${args.url} is not on this agent's site list, or is an address the agent never opens`);
+    throw failure(`${args.url} is not on this agent's site list, or is an address the agent never opens`, 'site');
   }
   const unagreed = (action === 'open' || action === 'navigate') && consentRefusal(args.url, rules.sites, rules.consent);
-  if (unagreed) throw failure(unagreed);
+  if (unagreed) throw failure(unagreed, 'not_agreed');
   if (action === 'open') {
     const tab = await openTab(args.url, rules.look.name, rules.confined);
     rememberRules(tab.id, rules);
     await driver.attach(tab.id, await overlayBlocked(tab.id));
     const loaded = await driver.settle(tab.id);
     await refuseIfTaken();
-    if (loaded === 'old') throw failure(NOT_STARTED);
+    if (loaded === 'old') throw failure(NOT_STARTED, 'not_started');
     await refuseIfFailed(tab.id, rules);
     // A redirect to a forbidden host lets go of the tab and says so.
     await guard(tab.id, 'navigate', rules);
@@ -1246,11 +1375,12 @@ async function actInTab(args, rules) {
   // Every action but navigate and close needs a page that loaded (the error page answers nothing).
   if (action !== 'navigate' && action !== 'close') await refuseIfFailed(current.id, rules);
   const tab = await guard(current.id, action, rules);
-  if (args.expect && args.expect.tab !== tab.id) throw failure(`expect is for tab ${args.expect.tab}, not tab ${tab.id}; describe in this tab first`);
+  if (args.expect && args.expect.tab !== tab.id) throw failure(`expect is for tab ${args.expect.tab}, not tab ${tab.id}; describe in this tab first`, 'arguments');
   if (action === 'close') {
     await driver.detach(tab.id);
     effects.mark();
     await chrome.tabs.remove(tab.id);
+    await letGo(tab.id);
     return {closed: tab.id};
   }
   rememberRules(tab.id, rules);
@@ -1281,7 +1411,7 @@ async function actInTab(args, rules) {
     await driver.navigate(tab.id, args.url);
     const loaded = await driver.settle(tab.id, from);
     await refuseIfTaken();
-    if (loaded === 'old') throw failure(NOT_STARTED);
+    if (loaded === 'old') throw failure(NOT_STARTED, 'not_started');
     await refuseIfFailed(tab.id, rules);
     return loading(await page(tab.id, rules), loaded);
   }
@@ -1298,11 +1428,11 @@ async function actInTab(args, rules) {
     if (loaded !== true && !text.text.trim()) {
       // Firefox cannot close a dialog the page showed before dialogs.js ran; the page is then held.
       throw failure(STILL_LOADING + (driver.name === 'Firefox'
-        ? '; in Firefox it may instead show a dialog the extension cannot close: if it still shows nothing, ask the person to close any dialog in that tab' : ''));
+        ? '; in Firefox it may instead show a dialog the extension cannot close: if it still shows nothing, ask the person to close any dialog in that tab' : ''), 'not_started');
     }
     // A page that moved during the read is not returned: it may be somewhere else now.
     const after = await still();
-    if (after.url !== before.url) throw failure('The page changed while it was read; read again');
+    if (after.url !== before.url) throw failure('The page changed while it was read; read again', 'changed');
     const dialogs = await answeredDialogs(tab.id, rules);
     return loading(dialogs.length ? {...text, dialogs} : text, loaded);
   }
@@ -1312,17 +1442,17 @@ async function actInTab(args, rules) {
     if (loaded !== 'old') await refuseIfFailed(tab.id, rules);
     const before = await still();
     const taken = await driver.shot(tab.id, shotRules(rules));
-    if (taken.refused) throw failure(`No picture was taken: ${taken.refused}; read the page instead, or try again`);
+    if (taken.refused) throw failure(`No picture was taken: ${taken.refused}; read the page instead, or try again`, 'no_picture');
     // The picture is dropped when the person took over or the page left the site meanwhile.
     const after = await still();
-    if (after.url !== before.url) throw failure('The page changed while the picture was taken; try again');
+    if (after.url !== before.url) throw failure('The page changed while the picture was taken; try again', 'changed');
     return {...await fitImage(taken.data), covered: taken.covered, url: after.url.slice(0, 2048), title: (after.title || '').slice(0, 300), tab: tab.id};
   }
   if (TEST_READS.has(action) || TEST_SETTINGS.has(action)) return testAction(tab, action, args, rules, still, overlay);
   // A ref names a control of the agent's latest read of this tab, and nothing else: an older
   // read's ref may name another element now (Chrome reuses node ids across pages).
   const fromRead = ref => {
-    if (ref != null && !labels.get(tab.id)?.has(ref)) throw failure(`ref ${ref} is not on the page as last read; read again`);
+    if (ref != null && !labels.get(tab.id)?.has(ref)) throw failure(`ref ${ref} is not on the page as last read; read again`, 'changed');
   };
   if (action === 'describe') {
     const {target} = args;
@@ -1347,13 +1477,13 @@ async function actInTab(args, rules) {
   const unbound = async () => {
     if (!args.expect) return {};
     const ended = await driver.unbind(tab.id);
-    if (ended === 'person') throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.');
-    if (ended === 'pressed') throw failure(INPUT_PRESSED);
-    if (ended !== 'done') throw failure(INPUT_CHANGED);
+    if (ended === 'person') throw failure('The user took over this browser window. Wait until they hand control back, then read the page again.', 'taken_over');
+    if (ended === 'pressed') throw failure(INPUT_PRESSED, 'changed');
+    if (ended !== 'done') throw failure(INPUT_CHANGED, 'changed');
     return {answer: 'done'};
   };
   if (args.ref != null && !labels.get(tab.id)?.has(args.ref)) {
-    throw failure(`ref ${args.ref} is not on the page as last read; read again`);
+    throw failure(`ref ${args.ref} is not on the page as last read; read again`, 'changed');
   }
   const label = labels.get(tab.id)?.get(args.ref) || 'the page';
   if (action === 'click') {
@@ -1373,7 +1503,7 @@ async function actInTab(args, rules) {
       await driver.click(tab.id, args.ref, target);
       answer = await unbound();
     } catch (error) {
-      throw failure(String(error.message || error), error.started === true);
+      throw passOn(error);
     } finally {
       if (args.expect) await driver.unbind(tab.id).catch(() => {});
     }
@@ -1410,7 +1540,7 @@ async function actInTab(args, rules) {
       if (args.submit) { await still(); await key(tab.id, 'Enter'); }
       answer = await unbound();
     } catch (error) {
-      throw failure(String(error.message || error), error.started === true);
+      throw passOn(error);
     } finally {
       if (args.expect) await driver.unbind(tab.id).catch(() => {});
     }
@@ -1440,7 +1570,7 @@ async function actInTab(args, rules) {
       await key(tab.id, args.key);
       answer = await unbound();
     } catch (error) {
-      throw failure(String(error.message || error), error.started === true);
+      throw passOn(error);
     } finally {
       if (args.expect) await driver.unbind(tab.id).catch(() => {});
     }
@@ -1449,8 +1579,8 @@ async function actInTab(args, rules) {
   if (action === 'wait_for') return waitFor(tab, args, rules, overlay);
   if (['hover', 'wheel', 'touch', 'pinch'].includes(action)) {
     const dx = Number(args.dx) || 0, dy = Number(args.dy) || 0;
-    if (action === 'hover' && args.ref == null) throw failure('hover needs a ref from the latest read');
-    if (action === 'wheel' && !dx && !dy) throw failure('wheel needs dx or dy (pixels)');
+    if (action === 'hover' && args.ref == null) throw failure('hover needs a ref from the latest read', 'arguments');
+    if (action === 'wheel' && !dx && !dy) throw failure('wheel needs dx or dy (pixels)', 'arguments');
     let target = null;
     if (args.ref != null) {
       await pointAt(tab.id, args.ref, {hover: 'Pointing at ', wheel: 'Scrolling ', touch: 'Tapping ', pinch: 'Pinching '}[action] + label, action);
@@ -1486,7 +1616,7 @@ async function actInTab(args, rules) {
             : await driver.wheel(tab.id, args.ref, target, dx, dy);
       if (action === 'touch') answer = await unbound();
     } catch (error) {
-      throw failure(String(error.message || error), error.started === true);
+      throw passOn(error);
     } finally {
       if (args.expect) await driver.unbind(tab.id).catch(() => {});
     }
@@ -1521,5 +1651,5 @@ async function actInTab(args, rules) {
     const scrollY = await driver.scroll(tab.id, args.dy || 600);
     return {...await page(tab.id, rules), scroll_y: scrollY};
   }
-  throw failure('Unknown action ' + action);
+  throw failure('Unknown action ' + action, 'arguments');
 }

@@ -139,6 +139,17 @@ pub(super) async fn exchange_attempts(
     )
     .await
     .map_err(|error| anyhow::anyhow!(error.1))?;
+    take_answer(&tracker, report, sent, &answer).await
+}
+
+/// Keep the sent notes the broker refused, then apply its answer. The notes are settled before
+/// the database work, so a failure there neither drops a refused note nor repeats a posted one.
+async fn take_answer(
+    tracker: &Issues,
+    report: &mut AttemptsReport,
+    sent: Vec<Value>,
+    answer: &Value,
+) -> anyhow::Result<()> {
     // Only the notes the broker posted (or can never post) stop; the rest go again next minute.
     let noted: Vec<i64> = answer["noted"]
         .as_array()
@@ -146,12 +157,13 @@ pub(super) async fn exchange_attempts(
         .flatten()
         .filter_map(Value::as_i64)
         .collect();
-    tracker.broker_report(&answer, &noted).await?;
-    let events = answer["events"].as_array().cloned().unwrap_or_default();
     report.unclaimed = sent;
+    report.keep_unposted(&noted, Vec::new());
+    tracker.broker_report(answer, &noted).await?;
+    let events = answer["events"].as_array().cloned().unwrap_or_default();
     let (acked, unclaimed) = tracker.broker_events(&events).await?;
     report.acked = acked;
-    report.keep_unposted(&noted, unclaimed);
+    report.keep_unposted(&[], unclaimed);
     Ok(())
 }
 
@@ -164,7 +176,7 @@ async fn ask(app: &App, request: Value) -> anyhow::Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{close_fixed, AttemptsReport, DocsReport, NOTES_KEPT, READ_EVERY};
+    use super::{close_fixed, take_answer, AttemptsReport, DocsReport, NOTES_KEPT, READ_EVERY};
     use serde_json::json;
     use std::time::Instant;
     use webagent_issue_reporting::Issues;
@@ -187,6 +199,53 @@ mod tests {
         report.keep_unposted(&[], vec![json!({"text": "d"}); NOTES_KEPT]);
         assert_eq!(report.unclaimed.len(), NOTES_KEPT);
         assert_eq!(report.unclaimed[0]["text"], "d");
+    }
+
+    #[tokio::test]
+    async fn a_failed_database_write_keeps_refused_notes_and_drops_posted_ones() {
+        let folder = tempfile::tempdir().unwrap();
+        let tracker = Issues::open(folder.path()).await.unwrap();
+        let sent = vec![
+            json!({"text": "posted", "attempt": -1}),
+            json!({"text": "refused", "attempt": -2}),
+        ];
+        let begin = json!({"id": "t1:begin", "task": "t1", "event": "begin", "issues": [999]});
+        let mut report = AttemptsReport {
+            last_note: -2,
+            ..Default::default()
+        };
+        let answer = json!({"noted": [-1], "events": [begin]});
+        take_answer(&tracker, &mut report, sent.clone(), &answer)
+            .await
+            .unwrap();
+        assert_eq!(report.acked, vec![json!("t1:begin")]);
+        assert_eq!(report.unclaimed.len(), 2);
+        assert_eq!(report.unclaimed[0], sent[1]);
+        assert_eq!(report.unclaimed[1]["attempt"], -3);
+
+        let path = folder.path().join("db/issues.db");
+        let pool = sqlx::SqlitePool::connect(&format!("sqlite://{}", path.display()))
+            .await
+            .unwrap();
+        sqlx::query("DROP TABLE work_attempts")
+            .execute(&pool)
+            .await
+            .unwrap();
+        // The first answer fails in broker_report, the second one in broker_events.
+        for (failing, refused) in [
+            (
+                json!({"noted": [-1], "tasks": {"t1": {"open": true}}}),
+                vec![sent[1].clone()],
+            ),
+            (json!({"noted": [], "events": [begin]}), sent.clone()),
+        ] {
+            let mut report = AttemptsReport::default();
+            assert!(take_answer(&tracker, &mut report, sent.clone(), &failing)
+                .await
+                .is_err());
+            assert_eq!(report.unclaimed, refused);
+            assert!(report.acked.is_empty());
+        }
     }
 
     #[test]

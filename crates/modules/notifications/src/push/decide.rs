@@ -51,7 +51,6 @@ pub struct CompletedFacts<'a> {
     pub started: Started,
     /// The run's `closing` status (its flag), `Null` while none is recorded.
     pub closing: &'a Value,
-    /// The status call is still running.
     /// What code settled when the reply was published (`{"flag", ...}`), kept until the status is
     /// recorded; null once it is.
     pub closing_pending: &'a Value,

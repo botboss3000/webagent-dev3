@@ -200,10 +200,15 @@ pub(crate) async fn ack(
         .await?
         .ok_or_else(gone)?;
     let key = rules::seen(&user, agent);
-    let mut seen = app.store.get(&key).await?.unwrap_or(Value::Null);
     let session = call["session"].as_str().unwrap_or("");
-    rules::took(&mut seen, page, session, at);
-    app.store.put(&key, &seen).await?;
+    let noted = async {
+        let mut seen = app.store.get(&key).await?.unwrap_or(Value::Null);
+        rules::took(&mut seen, page, session, at);
+        app.store.put(&key, &seen).await
+    };
+    // The page has the call now, whatever becomes of this note, which only says whom to ask first next time:
+    // an error here would make the page drop a call that no other one may do.
+    let _ = noted.await;
     drop(guard);
     Ok(Json(
         json!({"taken":true,"spoke":spoke(&app, &user, session).await}),
@@ -244,6 +249,7 @@ pub(crate) async fn result(
             call["state"] = json!("failed");
             call["error"] = json!(error.chars().take(500).collect::<String>());
             call["started"] = json!(input["started"] == true);
+            call["kind"] = json!(rules::trouble(&input["kind"]));
         } else {
             call["state"] = json!("replied");
             call["output"] = input["output"].clone();

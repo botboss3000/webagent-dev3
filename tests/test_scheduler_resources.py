@@ -90,6 +90,13 @@ class ResourceTests(unittest.TestCase):
         self.root=tempfile.TemporaryDirectory();self.time=100;self.sample={"available":5*G,"total":7*G,"swap_free":10*G,"swap_total":12*G,"pressure":{"cpu":0,"memory":0,"io":0}}
         self.runner=Fake();self.scheduler=m.Resources(self.root.name,self.runner,{"mode":"enforce"},lambda:self.time,lambda:dict(self.sample))
     def tearDown(self):self.scheduler.close();self.root.cleanup()
+    def test_a_sampling_round_that_outlives_close_saves_nothing(self):
+        """#694: it could write into the folder while that was being deleted, or over the next broker's file."""
+        import threading
+        self.phase();self.scheduler.stop.set();self.scheduler.path.unlink()
+        late=self.scheduler.thread=threading.Thread(target=self.scheduler.persist);late.start();late.join()
+        self.assertFalse(self.scheduler.path.exists())
+        self.scheduler.persist();self.assertTrue(self.scheduler.path.exists())  # a job that ends after it is still saved
     def phase(self,name="one",phase="compile_release"):
         self.scheduler.enter(name,{"job_id":"job","lease_until":time.time()+60},phase,"engine-release","plugin")
         self.scheduler.attached(name,"container")
@@ -634,6 +641,7 @@ class ResourceTests(unittest.TestCase):
             first=start("first",9);second=start("second",9);third=start("third",9)
             self.until(lambda:len((third.get("resource_waiting")or{}).get("ahead",[]))==2)
             self.assertEqual("headroom",first["resource_waiting"]["reason"])
+            self.assertEqual([("check-0",10*G)],[(o["job_id"],o["estimate_bytes"])for o in first["resource_waiting"]["owners"]])  # #483
             for ends,goes,waits in (("check0","first",{"second","third"}),("first","second",{"third"}),("second","third",set())):
                 self.end(ends);self.until(lambda:goes in rows);self.assertEqual(set(),waits&set(rows))
             self.assertEqual(["first","second"],[w["job_id"]for w in third["last_resource_wait"]["ahead"]])

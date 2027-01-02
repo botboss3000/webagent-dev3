@@ -12,7 +12,7 @@ When unsure which browser this chat uses, or whether the person's browser is rea
 ## Modes
 
 - Signed out (the default): any public `http` or `https` site the agent's site policy allows, with a fresh private profile per chat session and nothing saved. Every request goes through an egress guard that refuses addresses that are not public: the server itself, private networks, Tailscale, cloud metadata and local names. A blocked page is rejected with its reason.
-- Signed in to a saved site: navigating to a site the user saved a sign-in for opens it with that sign-in (see Site sign-ins).
+- Signed in to a saved site: navigating to a site the user saved a sign-in for opens it with that sign-in (see Site sign-ins); `site_login` in the result says how that went, while `app_signed_in` is only ever about this app.
 - Signed in: only when an administrator has turned it on in `config/browser/browser-pages.json` and the agent's "Sign in to this app" setting is on, and only on the person's own agents and the app's, navigating to this app signs this browser in as the person chatting, with only their own permissions; `navigate` with `signed_in: false` opts out. While signed in the browser stays on the app; navigating anywhere else switches to a separate signed-out browser. The sign-in renews itself while the browser is in use.
 - Draft check: `browser_read` `navigate` with `preview_task` shows an administrator's agent its own unreleased page edits in this app, view-only, in all three browsers. The server browser and the browser inside the app take presses and typing there, and the app refuses what would save or send; the own browser only looks (read, scroll, screenshot).
 - Signed in as a test account: after the Diagnostics `test_login` tool (administrators only), navigating to this app opens it as that tier's test account, with any app page and its own chats; the app itself refuses what that account may not see. It ends with the turn, when the browser leaves the app, or when the sign-in expires.
@@ -28,7 +28,7 @@ The user can keep this browser signed in to other sites without you ever seeing 
 2. Navigate to the site's sign-in page, read it, then type every field and submit with one `browser_sign_in` `fill` call. For a code the site sends by email or text, ask the user to save it with `request_credential` and type that entry.
 3. When the page shows the user signed in, save it with `browser_sign_in` `save_login`; the user approves.
 
-Later navigations to the site open it signed in. Captchas and push approvals on a phone need the user. Opening another site clears the saved site's cookies from the browser. The user lists and removes saved sign-ins on the abilities page. With the Browser setting Browser page, then server, the app itself offers the person to save a sign-in they make in the browser inside the app; you go on with it here when the app is closed. You neither ask for that card nor see what is saved. On an agent another owner runs, only sign-ins and vault entries saved through that owner's agents are used.
+Later navigations to the site open it signed in. Captchas and push approvals on a phone need the user. Opening another site clears the saved site's cookies from the browser. The user lists and removes saved sign-ins on the abilities page. With the Browser setting Browser page, then server, the app itself offers the person to save a sign-in they make in the browser inside the app; you go on with it here when the app is closed. With My browser, then server, their browser extension offers the same for the user name and password. You neither ask for that card nor see what is saved. On an agent another owner runs, only sign-ins and vault entries saved through that owner's agents are used.
 
 ## Site policy
 
@@ -42,7 +42,7 @@ The agent's Browser Control settings hold an allow list and a block list of host
 
 One browser per chat session, at most two at once on the server; a session closes after 180 seconds idle. After an uncertain input or timeout, read the page before another action; nothing replays clicks, typing or navigation.
 
-In the browser inside the app: when the person closes the app, a call waits some minutes for them and then fails with nothing done (`app_closed`): finish what needs no browser, then end your turn with what is done, what is left and that you go on when they are back and press Continue or send a message. A result with `moved_to: server` means the opposite: your browser tools now work in the server browser until your turn ends, so go on there as it says. With `keep_open_note` in a result, tell them once to keep the app open.
+In the browser inside the app: when the person closes the app, a call waits some minutes for them and then fails with nothing done (`app_closed`): finish what needs no browser, then end your turn with what is done, what is left and that you go on when they are back and press Continue or send a message. A result with `moved_to: server` means the opposite: your browser tools now work in the server browser until your turn ends, so go on there as it says. With `keep_open_note` in a result, tell them once to keep the app open. The person's own browser gives `app_closed` and `keep_open_note` too, when that browser is closed; only with the Browser setting My browser, then server it gives `moved_to: server` instead.
 
 ## This app
 

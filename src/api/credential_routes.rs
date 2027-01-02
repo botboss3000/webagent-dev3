@@ -109,6 +109,8 @@ impl Route {
 /// offers, and administrators cannot sign in to a widget. `embed::scope_request` then binds
 /// every session, run and approval to the widget's agent; the browser's own routes bind themselves.
 pub(crate) const ROUTES: &[Route] = &[
+    // The website's `signOut()`: ends this credential only.
+    widget("/api/v3/embed/{id}/sign-out", "POST"),
     // The visitor's runs and the open conversation list (status poll every 3 s).
     both("/api/v3/user/status", "GET"),
     // List and start conversations; a new one is forced to the widget's agent.
@@ -367,6 +369,9 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/agents/{id}/chat-images/{image}"),
     read("/api/v3/agents/{id}/context-composition"),
     read("/api/v3/agents/{id}/context-composition/revision"),
+    none("/api/v3/agents/{id}/client-pass"),
+    none("/api/v3/agents/{id}/client-pass/keys"),
+    none("/api/v3/agents/{id}/client-pass/keys/{kid}"),
     none("/api/v3/agents/{id}/embed").draft(),
     none("/api/v3/agents/{id}/embed/triggers").draft(),
     none("/api/v3/agents/{id}/mcp/connections/{connection}"),
@@ -451,6 +456,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/browser/page/live"),
     public("/api/v3/browser/next"),
     public("/api/v3/browser/result"),
+    public("/api/v3/browser/sign-in"),
     // The Browser page: signed-in people only, with their agent (docs/browser-page.md).
     none("/api/v3/browser/page/sign-in"),
     none("/api/v3/browser/site-request"),
@@ -496,6 +502,7 @@ pub(crate) const ROUTES: &[Route] = &[
     public("/api/v3/embed/{id}/challenge"),
     public("/api/v3/embed/{id}/descriptor"),
     public("/api/v3/embed/{id}/guest"),
+    public("/api/v3/embed/{id}/identify"),
     public("/api/v3/embed/{id}/resume"),
     public("/api/v3/embed/redeem"),
     none("/api/v3/feedback"),
@@ -510,6 +517,7 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/models/agents/{agent}/main-notes/proposals/{id}"),
     none("/api/v3/models/agents/{agent}/main-notes/topics/{id}/delete"),
     read("/api/v3/models/agents"),
+    none("/api/v3/models/agents/{id}/accounts"),
     none("/api/v3/models/agents/{id}/adoptions"),
     none("/api/v3/models/agents/{id}/credentials"),
     none("/api/v3/models/agents/{id}/credentials/load"),

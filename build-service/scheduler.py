@@ -1642,7 +1642,7 @@ class Scheduler:
         try:
             scopes=self.job_scopes(job)
             if any(scopes&self.job_scopes(other)for other in active):return False
-            if rust_check(job)and sum(map(rust_check,active))>=self.config.get("scheduler",{}).get("max_rust_checks",4):return False
+            if rust_check(job)and sum(map(rust_check,active))>=self.config.get("scheduler",{}).get("max_rust_checks",2):return False
             def writes(value):
                 # A check writes no source, so it never waits on another job's path claims.
                 if value.get("operation")=="check":return []
@@ -1656,7 +1656,7 @@ class Scheduler:
             if job.get("ownership_id"):self.assert_job(job)
             return True
         except (ValueError,PermissionError):
-            job["waiting_reason"]="ownership recovery required";return False
+            return False  # the queue pass names why (_scope_reason)
 
     # Grant exclusive resources in one queue order: a refused job keeps its scopes reserved, so no later job takes them first and no wait cycle can form.
     def queue_eligible(self,job,active,reserved):
@@ -2186,8 +2186,11 @@ class Scheduler:
             with self.broker.lock:
                 if not self.failed_release(item):
                     job=self.broker.jobs.get(item.get("job_id"))or{}
+                    busy=[]if item.get("status")!="closed"else self.unsettled(item)
                     hint=(f"job {job['job_id'][:8]} is paused for a decision ({job.get('phase')}), not failed; cancel it (buildctl cancel {job['job_id']}) or decide it, then reopen"
                           if job.get("status")=="needs_decision"else
+                          "these jobs of the task can still run or left an effect to reconcile: "+", ".join(f"{j['job_id'][:8]} ({j.get('operation')}, {j.get('status')})"for j in busy[:5])+"; cancel them (buildctl cancel JOB) or let them end, then reopen"
+                          if busy else
                           f"task is {item.get('status')}, latest job {str(item.get('job_id'))[:8]} is {job.get('status')}; reopen needs a closed task whose release failed or was cancelled before any deployment effect, otherwise begin a new task")
                     raise ValueError("Cannot reopen: "+hint)
                 current=self.store.get(value["id"])

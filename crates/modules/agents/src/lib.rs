@@ -4,6 +4,7 @@ pub mod avatar;
 pub mod build_agents;
 pub mod designer;
 pub mod modes;
+pub mod own_accounts;
 pub mod repository;
 pub mod service;
 pub use webagent_configuration::built_in;

@@ -418,6 +418,15 @@ impl StorageStore {
         )
         .execute(&self.app_pool)
         .await?;
+        // Written with the removal from the directory, so the start can tell a deleted agent from
+        // a lost one. An agent that is registered again can be lost again.
+        sqlx::raw_sql(
+            "CREATE TABLE IF NOT EXISTS agent_deletions(agent_id TEXT PRIMARY KEY);
+            CREATE TRIGGER IF NOT EXISTS agent_deletions_returned AFTER INSERT ON agent_directory
+            BEGIN DELETE FROM agent_deletions WHERE agent_id=NEW.id; END;",
+        )
+        .execute(&self.app_pool)
+        .await?;
         agent_stop::install(&self.app_pool).await?;
         let owner: Option<String> =
             sqlx::query_scalar("SELECT owner_id FROM agent_directory WHERE id='shared_default'")

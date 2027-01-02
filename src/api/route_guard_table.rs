@@ -11,6 +11,7 @@ DELETE /api/v3/admin/models/catalog/entries/{entry_id}/credential/pending
 DELETE /api/v3/admin/usage/models/analytics
 DELETE /api/v3/agents/{id}/chat-config/{document}
 DELETE /api/v3/agents/{id}/chat-images/{image}
+DELETE /api/v3/agents/{id}/client-pass/keys/{kid}
 DELETE /api/v3/agents/{id}/mcp/connections/{connection}
 DELETE /api/v3/agents/{id}/saved-scripts/scripts/{name}
 DELETE /api/v3/agents/{id}/shop
@@ -131,6 +132,7 @@ GET /api/v3/agents/{id}/actions
 GET /api/v3/agents/{id}/allowance
 GET /api/v3/agents/{id}/chat-config/{document}
 GET /api/v3/agents/{id}/chat-images
+GET /api/v3/agents/{id}/client-pass
 GET /api/v3/agents/{id}/context-composition
 GET /api/v3/agents/{id}/context-composition/revision
 GET /api/v3/agents/{id}/dashboard
@@ -177,6 +179,7 @@ GET /api/v3/guest-archives
 GET /api/v3/guest-archives/{id}
 GET /api/v3/guest-archives/{id}/download
 GET /api/v3/models/agents
+GET /api/v3/models/agents/{id}/accounts
 GET /api/v3/models/agents/{id}/credentials
 GET /api/v3/models/agents/{id}/identity
 GET /api/v3/models/agents/{id}/main-chat
@@ -330,6 +333,7 @@ POST /api/v3/admin/push/new-key
 POST /api/v3/admin/system/memory/release
 POST /api/v3/admin/usage/models/undo
 POST /api/v3/agents/{id}/chat-images
+POST /api/v3/agents/{id}/client-pass/keys
 POST /api/v3/agents/{id}/mcp/inspect
 POST /api/v3/agents/{id}/mcp/search
 POST /api/v3/agents/{id}/saved-approvals/{entry}
@@ -368,6 +372,7 @@ POST /api/v3/designer/sessions
 POST /api/v3/diagnostics/script-errors
 POST /api/v3/diagnostics/ui-trace/events
 POST /api/v3/embed/authorize
+POST /api/v3/embed/{id}/sign-out
 POST /api/v3/feedback
 POST /api/v3/file-manager
 POST /api/v3/git-hosts/access
@@ -499,6 +504,7 @@ PUT /api/v3/agents/{id}/abilities/{ability}/tools/{tool}/result-deduplication
 PUT /api/v3/agents/{id}/ability-permissions
 PUT /api/v3/agents/{id}/capability-ladder
 PUT /api/v3/agents/{id}/capability-levels/{level}
+PUT /api/v3/agents/{id}/client-pass
 PUT /api/v3/agents/{id}/embed
 PUT /api/v3/agents/{id}/embed/triggers
 PUT /api/v3/agents/{id}/mcp/connections/{connection}
@@ -514,6 +520,7 @@ PUT /api/v3/auth/profile
 PUT /api/v3/auth/session-policy
 PUT /api/v3/auth/time-zone
 PUT /api/v3/control
+PUT /api/v3/models/agents/{id}/accounts
 PUT /api/v3/models/agents/{id}/credentials
 PUT /api/v3/models/agents/{id}/identity
 PUT /api/v3/models/agents/{id}/main-chat

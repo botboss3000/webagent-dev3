@@ -3,6 +3,7 @@
 //! account and application pools and codec. Root calls these methods on its `Store` through
 //! `Deref` with this trait imported.
 pub mod group_accounts;
+pub mod group_making;
 pub mod groups;
 pub mod place;
 
@@ -189,6 +190,8 @@ impl AccountsStore for StoreCore {
     }
 }
 
+#[cfg(test)]
+mod group_making_tests;
 #[cfg(test)]
 mod groups_tests;
 #[cfg(test)]

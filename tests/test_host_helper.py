@@ -4,6 +4,7 @@ import os
 import shutil
 import time
 import tempfile
+import threading
 import unittest
 from unittest import mock
 from pathlib import Path
@@ -1263,10 +1264,10 @@ class SupervisorTests(unittest.TestCase):
         with mock.patch.object(lifecycle, "secure_dirs", lambda path: Path(path).mkdir(parents=True, exist_ok=True)):
             self.assertEqual(lifecycle.merge_holders(tree, old, [{"file": "host.py"}], merged), [])
             ran = []
-            runner = lambda v, t, code, names, timeout, scratch: (ran.append((Path(code), names)), ("Ran 1 test\nOK\n", True))[1]
+            runner = lambda v, t, code, *rest: (ran.append(Path(code)), {"passed": True, "files": ["test_host_joint"], "ran": 1})[1]
             result = lifecycle.front_check(value, merged, tree, lifecycle.install_safety({}), ["host.py"], runner=runner)
         self.assertTrue(result["passed"])
-        self.assertEqual(ran, [(merged, ["test_host_joint"])])
+        self.assertEqual(ran, [merged])
         self.assertEqual((merged / "host.py").read_bytes(), b"A\nb\nc\nd\nE\n")
         lifecycle.front_checked(value, tree, merged)
         # The helper side: those merged bytes go live; its own merge agrees.
@@ -1711,9 +1712,10 @@ class SupervisorTests(unittest.TestCase):
             with self.subTest(uid=uid, **changes), self.assertRaises(error):
                 self.withdraw(mine, uid, **changes)
         for state in ("pending", "running", "done", "failed", "cancelled"):
-            self.helper.save({**mine, "state": state, "cancelled_by": "admin"})
-            with self.subTest(state), self.assertRaisesRegex(ValueError, "not started"):
+            self.helper.save({**mine, "state": state, "cancelled_by": "admin", "install_wait": {"phase": "draining"}})
+            with self.subTest(state), self.assertRaisesRegex(ValueError, "until it stops other work"):
                 self.withdraw(mine)
+            self.assertNotIn("withdrawn_by", self.helper.load(mine["id"]))
         for changed in ({"action": "supervisor_update"}, {"requester": {"channel": "app", "session": "chat-1"}},
                         {"requester": {"channel": "ssh", "identity": "ar"}}):
             self.helper.save({**mine, **changed})
@@ -1752,8 +1754,98 @@ class SupervisorTests(unittest.TestCase):
             self.assertEqual(state, self.helper.load(mine["id"])["state"])
         self.assertEqual([], [c for c in self.commands if c[0] == "systemd-run"])
 
+    def waiting_for_its_gap(self, during_wait):
+        """Run a session's own install while another release is running; during_wait(record) is called at its first pause."""
+        mine = self.ssh_install("t-1")
+        self.helper.save({**mine, "state": "running"})
+        (self.state_root / "job9.json").write_text('{"status": "running", "operation": "build_deploy"}')
+        actions, real, calls = [], self.helper.maintenance, []
+        self.helper.maintenance = lambda action, task: (actions.append(action), real(action, task))[1]
+        def sleep(_):
+            calls.append(1)
+            if len(calls) == 1:
+                during_wait(mine)
+            (self.state_root / "job9.json").unlink(missing_ok=True)
+        helper_module.time.sleep = staticmethod(sleep)
+        self.helper.settle(self.helper.load(mine["id"]))
+        return self.helper.load(mine["id"]), actions
+
+    def test_an_install_waiting_for_its_gap_can_be_withdrawn_and_frees_the_hold(self):
+        """#714: an install started a minute into a long release held every new check and release for up to 15 minutes."""
+        replies = []
+        ended, actions = self.waiting_for_its_gap(lambda mine: replies.append(self.withdraw(mine)))
+        self.assertEqual("running", replies[0]["state"])
+        self.assertEqual(("cancelled", "requester: chat-1"), (ended["state"], ended["cancelled_by"]))
+        self.assertEqual(["hold", "resume"], actions)
+        self.assertFalse([c for c in self.commands if "install" in c and "--staged" in c and "trial" not in c])
+
+    def test_an_install_withdrawn_during_a_trial_that_says_wait_never_starts_again(self):
+        mine = self.ssh_install("t-1")
+        self.helper.save({**mine, "state": "running"})
+        def trial(*_):
+            self.withdraw(mine)
+            raise helper_module.InstallWaiting("another install is ahead")
+        self.helper.install_trial = trial
+        self.helper.settle(self.helper.load(mine["id"]))
+        self.assertEqual("cancelled", self.helper.load(mine["id"])["state"])
+        # The trial may have joined the install queue again after the withdrawal dropped its place.
+        self.assertEqual(1, len([c for c in self.commands if "leave-queue" in c]))
+        self.helper.start_waiting()
+        self.assertEqual([], [c for c in self.commands if c[0] == "systemd-run"])
+
+    def test_an_install_told_to_wait_keeps_its_place(self):
+        mine = self.ssh_install("t-1")
+        self.helper.save({**mine, "state": "running"})
+        def trial(*_):
+            raise helper_module.InstallWaiting("another install is ahead")
+        self.helper.install_trial = trial
+        self.helper.settle(self.helper.load(mine["id"]))
+        self.assertEqual("approved", self.helper.load(mine["id"])["state"])
+        self.assertEqual([], [c for c in self.commands if "leave-queue" in c])
+
+    def test_a_withdrawal_never_puts_running_back_over_a_failed_install(self):
+        """The final state waits for the lock a withdrawal holds from its read to its save."""
+        mine = self.ssh_install("t-1")
+        self.helper.save({**mine, "state": "running"})
+        def trial(*_):
+            raise RuntimeError("the trial failed")
+        self.helper.install_trial = trial
+        with self.helper.transition():
+            settling = threading.Thread(target=self.helper.settle, args=(self.helper.load(mine["id"]),)); settling.start()
+            settling.join(0.3)
+            self.assertEqual("running", self.helper.load(mine["id"])["state"])
+        settling.join(10)
+        with self.assertRaisesRegex(ValueError, "this request is failed"):
+            self.withdraw(mine)
+        self.assertEqual("failed", self.helper.load(mine["id"])["state"])
+
+    def test_a_withdrawal_in_the_last_look_still_wins_over_the_drain(self):
+        mine = self.ssh_install("t-1")
+        self.helper.save({**mine, "state": "running"})
+        actions, real, log = [], self.helper.maintenance, self.helper.log
+        self.helper.maintenance = lambda action, task: (actions.append(action), real(action, task))[1]
+        self.helper.log = lambda event: (log(event), event["event"] == "broker_install_gap" and self.withdraw(mine))
+        self.helper.settle(self.helper.load(mine["id"]))
+        self.assertEqual("cancelled", self.helper.load(mine["id"])["state"])
+        self.assertEqual(["hold", "resume"], actions)
+
+    def test_once_an_install_drains_a_withdrawal_is_refused_and_it_goes_on(self):
+        refused = []
+        gap = self.helper.wait_for_gap
+        def then_withdraw(request_id, task_id):
+            result = gap(request_id, task_id)
+            try:
+                self.withdraw(self.helper.load(request_id))
+            except ValueError as error:
+                refused.append(str(error))
+            return result
+        self.helper.wait_for_gap = then_withdraw
+        ended, actions = self.waiting_for_its_gap(lambda mine: None)
+        self.assertIn("already past that point", refused[0])
+        self.assertEqual("done", ended["state"], ended.get("error"))
+        self.assertIn("drain", actions)
+
     def test_a_withdrawal_racing_the_start_has_exactly_one_winner(self):
-        import threading
         for number in range(40):
             mine = self.ssh_install("race-%d" % number)
             self.helper.save({**mine, "state": "approved"})
@@ -1768,8 +1860,10 @@ class SupervisorTests(unittest.TestCase):
             before = len(self.commands)
             gate.wait(); self.helper.run_approved(stale); thread.join()
             started = any(c[0] == "systemd-run" for c in self.commands[before:])
-            state = self.helper.load(mine["id"])["state"]
-            self.assertEqual((not started, "cancelled" if won else "running"), (bool(won), state))
+            after = self.helper.load(mine["id"])
+            # Withdrawn first: it never starts. Started first: it runs on to its gap wait, which reads the withdrawal (#714).
+            self.assertEqual((["withdrawn"], "running" if started else "cancelled"), (won, after["state"]))
+            self.assertEqual("requester: chat-1", after["withdrawn_by" if started else "cancelled_by"])
             self.helper.save({**self.helper.load(mine["id"]), "state": "done"})
 
     def test_the_install_lock_lets_only_one_supervisor_settle_at_a_time(self):

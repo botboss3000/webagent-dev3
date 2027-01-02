@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 const {chromium} = await import(process.env.PLAYWRIGHT_MODULE || 'playwright');
-const overlay = await fs.readFile(new URL('./overlay.js', import.meta.url), 'utf8');
+const overlay = (await Promise.all(['secret.js', 'overlay.js'].map(file => fs.readFile(new URL(file, import.meta.url), 'utf8')))).join('\n');
 const probeSource = await fs.readFile(new URL('./probe.js', import.meta.url), 'utf8');
 
 const ALLOWED = {sites: ['shop.test'], blocked: ['app.test']};

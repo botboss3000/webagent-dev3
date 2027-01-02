@@ -896,6 +896,12 @@ mod tests {
                 .unwrap();
             assert!(list.is_some(), "{request}");
         }
+        for document in webagent_access::browser_choice::chat_documents(&parent) {
+            app.store
+                .put(&document, &json!({"of":parent}))
+                .await
+                .unwrap();
+        }
         let at = revision(parent.clone()).await;
         assert!(crate::delete_session_api(
             webagent_app_state::State(app.clone()),
@@ -904,6 +910,10 @@ mod tests {
         )
         .await
         .is_ok());
+        for document in webagent_access::browser_choice::chat_documents(&parent) {
+            let left = app.store.get(&document).await.unwrap();
+            assert!(left.is_none(), "{document}");
+        }
         for sid in [parent.as_str(), child.as_str()] {
             let marker = store.get(&format!("session:{sid}")).await.unwrap().unwrap();
             assert_eq!(marker["status"], "deleted", "{sid}");
@@ -1170,6 +1180,31 @@ mod api_tests {
         .await
         .unwrap();
         assert!(open().await.unwrap().0["session_id"].is_null());
+    }
+    /// Every automation pass opens all agents of this list, so one that is gone would end it.
+    #[tokio::test]
+    async fn a_deleted_agent_leaves_the_main_chat_list_of_who_opened_it() {
+        use crate::plus_tier_moved_tests::{add_tier, member, owned_agent};
+        let (_root, app) = crate::runtime_tests::fixture().await;
+        add_tier(&app, "plus").await;
+        let alice = member(&app, "gone-alice", "plus").await;
+        let bob = member(&app, "gone-bob", "plus").await;
+        let gone = owned_agent(&app, &alice).await;
+        let own = owned_agent(&app, &bob).await;
+        let view = app.store.for_user(&bob).await.unwrap();
+        for agent in ["shared_default", &gone] {
+            view.index_main_chat_user(agent).await.unwrap();
+        }
+        let listed = view.main_chat_agent_ids().await.unwrap();
+        assert!(listed.contains(&gone), "{listed:?}");
+        app.store.unregister_agent(&gone).await.unwrap();
+        let listed = view.main_chat_agent_ids().await.unwrap();
+        for agent in &listed {
+            ability_on(&view, agent).await.unwrap();
+        }
+        let mut kept = vec![own, "shared_default".to_owned()];
+        kept.sort();
+        assert_eq!(listed, kept);
     }
     #[tokio::test]
     async fn a_save_recreates_a_missing_main_chat_session() {

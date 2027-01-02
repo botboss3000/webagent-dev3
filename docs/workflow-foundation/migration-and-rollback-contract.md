@@ -3,7 +3,7 @@ title: "Migration and rollback contract"
 status: living
 summary: "Migration and rollback contract, a part of V3 workflow and storage decision (Phase 0)"
 index: false
-covers: crates/modules/storage/src/agent_stop.rs
+covers: crates/modules/storage/src/agent_stop.rs, crates/modules/agents/host-storage/src/lib.rs
 ---
 
 # Migration and rollback contract
@@ -41,6 +41,11 @@ at a compatible point or explicitly reconciling agent changes. The runtime must
 fail on changed legacy source rows, missing agent databases, ownership conflicts,
 foreign rows, or malformed encrypted records rather than silently choosing one
 copy. When one agent is the cause, the start error names its ID and the reason.
+The legacy row of an agent that was deleted stays too. The deletion writes the agent's ID to `agent_deletions` in
+`app.db`, and the start passes over the legacy rows of those agents only.
+The record goes when the ID is registered again. The rows passed over still count in the digest. A version
+whose code does not create `agent_deletions` does not know the record: once such an agent was deleted, that
+version refuses to start.
 This migration never opens or copies user session databases.
 
 ## An agent stopped by the safety check

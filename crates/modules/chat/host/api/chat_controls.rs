@@ -226,23 +226,27 @@ pub(crate) async fn chat_controls_get(State(app): State<App>, Path(sid): Path<St
     shown["composer"]["voice"] = json!(held.allows(Action::Dictation));
     // The browser and the agent's reason are the whole chat's; a joined person who sees a part
     // gets neither, like browser_status (EARLIER_PART_TOOLS).
-    shown["browser"] = if held.allows(Action::Browser) && !crate::shared_chat::sees_part(&app) {
+    let (browser, home) = if held.allows(Action::Browser) && !crate::shared_chat::sees_part(&app) {
         chat_browser(&app, &sid).await?
     } else {
-        Value::Null
+        (Value::Null, Value::Null)
     };
+    shown["browser"] = browser;
+    shown["browser_home"] = home;
     Ok(Json(shown))
 }
 
 /// The chat's browser for its switch (Chat options), only under the agent's `both` setting:
 /// the browser in use (`server`, `own` or `unknown`), who chose it (`person` or `agent`) and the
 /// agent's reason, which the person is shown; `chosen_by` is `away` while a run goes on in the
-/// server browser since the app was closed. Null for an agent that uses one browser only.
-async fn chat_browser(app: &App, sid: &str) -> Result<Value, ApiError> {
+/// server browser since the app, or the person's own browser, was closed. Null for an agent that uses
+/// one browser only, and while none has moved. Beside it the browser a run may leave and be brought
+/// back to (`browser_choice::home`: `page` or `own`), or null.
+async fn chat_browser(app: &App, sid: &str) -> Result<(Value, Value), ApiError> {
     use webagent_access::browser_choice as choice;
     let visibility = crate::session_agent_abilities(app, sid).await?;
     if !choice::reads_chat_record(&visibility) {
-        return Ok(Value::Null);
+        return Ok((Value::Null, Value::Null));
     }
     let record = app
         .store
@@ -250,17 +254,20 @@ async fn chat_browser(app: &App, sid: &str) -> Result<Value, ApiError> {
         .await?
         .unwrap_or(Value::Null);
     let browser = choice::effective(&visibility);
-    if choice::may_move(&visibility) && browser == choice::Browser::Page {
-        return Ok(Value::Null);
+    let home = choice::home(&visibility);
+    let leaves = home.map_or(Value::Null, |home| json!(choice::label(home)));
+    if home == Some(browser) {
+        return Ok((Value::Null, leaves));
     }
     // A run's move counts only under the setting that lets it, not after a change to Both.
-    let record = if choice::away_run(&record).is_some() && !choice::may_move(&visibility) {
+    let record = if choice::away_run(&record).is_some() && home.is_none() {
         Value::Null
     } else {
         record
     };
-    Ok(json!({"browser":choice::label(browser),
-        "chosen_by":record["set_by"],"reason":record["reason"]}))
+    let shown = json!({"browser":choice::label(browser),
+        "chosen_by":record["set_by"],"reason":record["reason"]});
+    Ok((shown, leaves))
 }
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

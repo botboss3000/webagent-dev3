@@ -304,7 +304,7 @@ class InstallEffectsTests(unittest.TestCase):
                 raise KeyError(name)
             return account(name, self.accounts[name])
         self.commands, self.owners, self.modes, self.release = [], [], [], None
-        self.copying_fails = False
+        self.copying_fails, self.edit_while_copying = False, None
         for target, name, value in ((lifecycle, "UNIT_ROOT", str(self.units)), (lifecycle, "LIB_ROOT", str(root / "var/lib/webagent")),
                                     (lifecycle, "TOOLS", tools), (lifecycle.pwd, "getpwnam", getpwnam),
                                     (lifecycle.pwd, "getpwuid", lambda uid: account("svc", 2300)), (lifecycle.cfg, "load", self.load),
@@ -332,6 +332,9 @@ class InstallEffectsTests(unittest.TestCase):
         service = Path(json.loads(Path(os.environ["WEBAGENT_BUILD_CONFIG"]).read_text())["service_dir"])
         # #1048: operator commands look their program up in the live config, so it names the new folder only once that is full.
         self.live_while_copying = Path(json.loads(self.config.read_text())["service_dir"]).name
+        if self.edit_while_copying:
+            live = json.loads(self.config.read_text()); self.edit_while_copying(live["scheduler"])
+            self.config.write_text(json.dumps(live))
         if self.copying_fails:
             raise ValueError("Installation raced source edit")
         service.mkdir(exist_ok=True)
@@ -453,6 +456,22 @@ class InstallEffectsTests(unittest.TestCase):
         self.assertEqual(json.loads(self.config.read_text())["service_dir"], str(self.release))
         self.assertEqual(os.environ["WEBAGENT_BUILD_CONFIG"], str(self.config))
         self.assertEqual(list(self.config.parent.glob("*.installing*")), [])
+
+    def test_a_setting_changed_while_the_install_works_is_kept(self):
+        self.layout()
+        live = json.loads(self.config.read_text()); live["scheduler"].update(max_rust_checks=2, test_threads=6); self.config.write_text(json.dumps(live))
+        def edit(policy): policy["max_rust_checks"] = 3; del policy["test_threads"]
+        self.edit_while_copying = edit
+        self.install()
+        written = json.loads(self.config.read_text())
+        self.assertEqual(written["scheduler"]["max_rust_checks"], 3); self.assertNotEqual(written["scheduler"].get("test_threads"), 6)
+        self.assertEqual(written["service_dir"], str(self.release))
+
+    def test_a_changed_setting_the_new_release_refuses_is_named(self):
+        self.layout()
+        self.edit_while_copying = lambda policy: policy.update(max_rust_checks="many")
+        with self.assertRaisesRegex(RuntimeError, "changed during the install does not fit.*max_rust_checks"):
+            self.install()
 
     def test_an_install_that_fails_while_copying_leaves_the_live_config_alone(self):
         self.layout()

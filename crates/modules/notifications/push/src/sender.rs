@@ -915,7 +915,12 @@ async fn help_step(
         return Ok(Step::Drop("off"));
     }
     let agent = Some(waiting.agent_id.as_str());
-    if let Some(word) = unwanted(storage, &job.person, choices::HELP, agent, now).await? {
+    // They chose the time of a reminder they asked for, so quiet hours let it through.
+    let asked_for = help::is_asked_for(owner, &job.event_id);
+    if let Some(word) = unwanted(storage, &job.person, choices::HELP, agent, now)
+        .await?
+        .filter(|word| !(asked_for && *word == "quiet"))
+    {
         return Ok(Step::Drop(word));
     }
     let (_, needs) = jobs::sent_last_hour(&storage.core.app_pool, &job.device_id, now).await?;
@@ -932,7 +937,7 @@ async fn help_step(
         place: job.place.clone(),
         silent: false,
         group: Vec::new(),
-        buttons: vec!["join"],
+        buttons: vec!["join", "later"],
         asks: Value::Null,
     }))
 }
@@ -1231,6 +1236,7 @@ pub(crate) fn single(
             (Kind::Approval, _) => vec!["review", "deny"],
             (_, Some(Outcome::Question)) => vec!["answer"],
             (_, Some(Outcome::Finished { .. })) => vec!["result", "later"],
+            _ if may_retry(job, kind, outcome, facts) => vec!["retry", "later"],
             (Kind::Stopped, _) | (_, Some(Outcome::CouldNot { .. })) => vec!["error", "later"],
             (_, Some(Outcome::Scheduled { .. })) => vec!["open", "later"],
             _ => vec!["open"],
@@ -1240,6 +1246,16 @@ pub(crate) fn single(
             _ => Value::Null,
         },
     }
+}
+
+/// Whether "Try again" can be sent from the notification: the run is over without its result, and
+/// it is the person's own chat, where they may write, not a helper's.
+fn may_retry(job: &Job, kind: Kind, outcome: Option<Outcome>, facts: &ChatFacts) -> bool {
+    let over = match kind {
+        Kind::Stopped => facts.run["status"] != "paused",
+        _ => matches!(outcome, Some(Outcome::CouldNot { .. })),
+    };
+    over && !facts.helper && job.owner_user.as_deref() == Some(job.person.as_str())
 }
 
 /// How far back a grouped notice looks for chats it names again (a limit lasts at most a day).

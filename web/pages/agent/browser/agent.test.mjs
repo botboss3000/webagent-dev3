@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgent } from './agent.js';
 import { createControl } from './control.js';
+import { CLOSED, createClosed } from './tabs.js';
 import { personProblem } from './sites.js';
 
 const handle = (node) => ({ frame: 1n, documentGeneration: 1n, node: BigInt(node) });
@@ -18,7 +19,7 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
   const tree = (control) => ({ handle: control.handle, role: control.role, name: control.name ?? '', value: control.value, properties: [], children: [] });
   const tab = {
     url: () => page.url, title: () => page.title, isDisposed: () => false, frames: () => [{ id: 1n, url: page.url }],
-    evaluate: () => JSON.stringify(all.filter(({ value, attributes }) => value && attributes.type === 'password').map(() => ({ type: 'password', autocomplete: '', hint: '' }))),
+    evaluate: () => JSON.stringify([all.filter(({ value, attributes }) => value && attributes.type === 'password').map(() => ({ type: 'password', autocomplete: '', names: [] })), []]),
     getFullAXTree: ({ root }) => {
       if (root) return { nodes: at(root).shown ? [{ role: 'StaticText', name: at(root).shown }] : [] };
       const top = { handle: handle(1), role: 'RootWebArea', name: '', properties: [], children: all.map((control) => control.handle) };
@@ -36,15 +37,16 @@ function made(controls, { answerYes = async () => {}, open = async () => ({ ok: 
   };
   const entry = { id: 1, tab, main: 1n, navigating: 0, driver: 'agent', chat: 's', refs: new Map(), frames: new Map(), nextRef: 1, secrets: new Set(), dialogs: [], files: [], left: '', control: null };
   const control = createControl({ tabs: () => [entry] });
+  const closed = createClosed();
   const agent = createAgent({
-    control, shows: (_, what) => { page.shown.push(what); }, pace: async () => { await page.onPace?.(); }, watched: () => true,
+    control, closed, shows: (_, what) => { page.shown.push(what); }, pace: async () => { await page.onPace?.(); }, watched: () => true,
     tabs: () => [entry], newTab() {}, closeTab() {}, show() {}, open, answerYes, inFlight: () => false,
     photograph: async (_, covers) => { page.photos = (page.photos ?? 0) + 1; covers(); await page.onPhoto?.(entry); return { image: 'aW1n', mime: 'image/png', width: 8, height: 6, covers: covers() }; },
     send: (_, tag, val) => { page.sent.push([tag, val]); page.onSend?.(tag, entry); },
     robotCheck: () => false, asksSecret: () => Boolean(page.secret), view: () => ({ width: 800, height: 600 }), personAt: () => -Infinity, personProblem, stopped,
   });
   const act = (args, yes) => agent.run({ call: { session: 's', args, sites: ['shop.example'], blocked: [], ask_sites: false }, yes });
-  return { page, entry, agent, act, control, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
+  return { page, entry, agent, act, control, closed, pressed: () => page.sent.filter(([tag]) => tag === 'pointer-down' || tag === 'key-down').length };
 }
 
 test('a read numbers the controls, keeps the numbers and leaves a password out', async () => {
@@ -191,7 +193,7 @@ test('a tab whose page cannot be opened again gives an error, not an empty page'
   const { error, started } = await act({ action: 'read' });
   assert.match(error, /could not be opened again \(connect\)/);
   assert.equal(started, false);
-  assert.match((await act({ action: 'read', tab: 7 })).error, /closed to make room, or this call reached another window/);
+  assert.match((await act({ action: 'read', tab: 7 })).error, /may have reached another window/);
 });
 
 test('a visit that was stopped before anything came does not pass for the page the tab had', async () => {
@@ -257,7 +259,7 @@ test('stepping in while the pointer moves stops the press, while typing it stops
 test('a scroll that leaves the page where it was says so', async () => {
   const { act, entry, page } = made([{ role: 'button', name: 'Next' }]);
   let at = 0;
-  entry.tab.evaluate = (code) => (code.includes('scrollY') ? String(at) : '[]');
+  entry.tab.evaluate = (code) => (code.includes('scrollY') ? String(at) : '[[],[]]');
   page.onSend = (tag) => { if (tag === 'wheel') at += 600; };
   const moved = (await act({ action: 'scroll', dy: 600 })).output;
   assert.deepEqual([moved.scroll_y, moved.not_moved], [600, undefined]);
@@ -266,7 +268,7 @@ test('a scroll that leaves the page where it was says so', async () => {
   assert.equal(stays.scroll_y, 600);
   assert.match(stays.not_moved, /list or panel/);
   let asked = 0; // too busy to answer before the scroll: it is scrolled all the same
-  entry.tab.evaluate = (code) => { if (code.includes('scrollY') && !asked++) throw new Error('timeout'); return code.includes('scrollY') ? '600' : '[]'; };
+  entry.tab.evaluate = (code) => { if (code.includes('scrollY') && !asked++) throw new Error('timeout'); return code.includes('scrollY') ? '600' : '[[],[]]'; };
   const busy = (await act({ action: 'scroll', dy: 600 })).output;
   assert.deepEqual([busy.scroll_y, busy.not_moved], [600, undefined]);
 });
@@ -437,4 +439,31 @@ test('what a read keeps from the agent is in no picture either, also without a r
     assert.match((await made([control]).act({ action: 'screenshot' })).error, /filled in/);
   }
   assert.equal((await made([{ role: 'textbox', name: 'City', tag: 'textarea', value: 'Paris' }]).act({ action: 'screenshot' })).output.image, 'aW1n');
+});
+
+test('a code field named only "code", and the boxes of a code, are secret; a sudoku is not', async () => {
+  const box = (more = {}) => ({ role: 'textbox', name: '', tag: 'input', attributes: { type: 'text', maxlength: '1', ...more } });
+  for (const controls of [[{ role: 'textbox', name: 'Enter the code we sent you', tag: 'input', attributes: {} }], [{ role: 'textbox', name: 'Value', tag: 'input', attributes: { name: 'token' } }], Array.from({ length: 6 }, () => box())]) {
+    const { act, page } = made(controls);
+    const read = await act({ action: 'read' });
+    assert.match(read.output.text, /secret field/);
+    assert.match((await act({ action: 'type', ref: 1, text: '1' })).error, /never typed/);
+    assert.deepEqual(page.sent, []);
+  }
+  for (const controls of [[{ role: 'textbox', name: 'Code', tag: 'textarea', attributes: { name: 'code' } }], [{ role: 'combobox', name: 'Code', tag: 'select', attributes: { name: 'code' } }], Array.from({ length: 81 }, () => box()), [box(), box(), box()]]) {
+    assert.doesNotMatch((await made(controls).act({ action: 'read' })).output.text, /secret field/);
+  }
+});
+
+test('a closed tab is named with its reason, and every failure with its kind', async () => {
+  const { act, closed, entry } = made([{ role: 'button', name: 'Next' }]);
+  closed.note({ id: 7, chat: 's', driver: 'agent', tab: { url: () => 'https://shop.example/cart' } }, CLOSED.page());
+  const gone = await act({ action: 'read', tab: 7 });
+  assert.match(gone.error, /Tab 7 is gone: the page closed itself/);
+  assert.equal(gone.kind, 'page_no_tab');
+  assert.deepEqual((await act({ action: 'read' })).output.closed_tabs, ['Tab 7 (shop.example) is gone: the page closed itself.']);
+  assert.equal((await act({ action: 'read' })).output.closed_tabs, undefined, 'told once');
+  assert.equal((await act({ action: 'click', ref: 99 })).kind, 'page_control');
+  entry.tab.getFullAXTree = () => { throw new Error('unreachable'); };
+  assert.equal((await act({ action: 'read' })).kind, 'page_engine', 'the engine’s own failure is no refusal');
 });

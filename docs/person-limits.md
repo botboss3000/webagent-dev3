@@ -192,8 +192,10 @@ never used up by it):
 | `guest_expiry_dry_run` | false | On: the retention pass only reports (API log, audit) what it would delete. Boolean. |
 
 Sign-ups at agents with accounts of their own count apart from the app's: `client_accounts.new_accounts_per_group_per_day`
-(default 200) in the same policy file, for each client separately ([accounts-sign-in.md](accounts-sign-in.md)). The limits
-per address above cover everybody.
+(default 200) in the same policy file, for each such agent's accounts separately ([accounts-sign-in.md](accounts-sign-in.md)).
+New people with a pass of a client's website count in neither: `client_pass.new_people_per_day` (500) is theirs, for each
+website connection ([website-sign-in.md](website-sign-in.md)). The limits
+per address above cover the guests and sign-ups of every agent, but not people who come with such a pass.
 
 A guest who comes by a link to a shared chat counts in all of these. The three request limits of shared chats
 (`per_address_per_minute.invitation`, `per_user_per_minute.people_send`, `per_user_per_minute.help`) are in

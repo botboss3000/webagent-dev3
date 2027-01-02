@@ -258,7 +258,7 @@ pub(crate) fn admit<'a>(
     let lock = File::open(roots.control.join("dispatch.lock"))?;
     flock(&lock, FlockOperation::LockExclusive)?;
     if std::fs::read_to_string(roots.control.join("shutoff"))?.trim() != "0" {
-        return Err(rejected_kind("execution_disabled", "execution disabled"));
+        return Err(rejected_kind("execution_disabled", crate::PAUSED));
     }
     // The workspace is the app's, never the model's argument: its problems have their own
     // kind, so they are not counted as the agent's mistakes (docs/auto-plus.md).

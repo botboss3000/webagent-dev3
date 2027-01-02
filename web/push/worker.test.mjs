@@ -214,6 +214,16 @@ test('Approve, a choice and the reminder are sent with the browser\'s own sign-i
   assert.equal(w.shown.length + w.opened.length, 0);
 });
 
+test('"Try again" is an ordinary message in the chat, and marks its entry read', async () => {
+  const w = pressing([SIGNED_IN, {}, {}]);
+  await w.press('retry', { data: { event: 'e1', chat: 'c-1', page: '' } });
+  const [said, read] = w.sent.filter((one) => one.method === 'POST');
+  assert.equal(said.url, '/api/v3/sessions/c-1/messages');
+  assert.deepEqual([said.body.text, typeof said.body.client_message_id], ['Try again', 'string']);
+  assert.equal(read.body.event, 'e1');
+  assert.equal(w.opened.length, 0);
+});
+
 test('a refused answer comes back saying why, and is not sent again', async () => {
   const data = { event: 'e1', chat: 'c-1', page: '', approval: 'ap-1' };
   const refused = pressing([SIGNED_IN, { status: 403, body: { error: 'Open the app to approve this' } }]);

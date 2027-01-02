@@ -13,6 +13,8 @@ use webagent_chat_host_storage::help_alerts::agent_name;
 use webagent_host_core::{bad, conflict, now, Api, ApiError};
 use webagent_notifications::agent_news::{self, Entry, Filter, Named, Which};
 use webagent_notifications::choices::{self, Choices};
+use webagent_notifications::help_alerts;
+use webagent_notifications::push::help;
 use webagent_notifications_host_storage::UserNotices;
 use webagent_store_host::Store;
 
@@ -118,9 +120,10 @@ pub(crate) async fn fresh(
 }
 
 /// What came since the last look of an open app, for its pop-ups: the address gives the `agents`,
-/// `notices` and `help` marks of the last answer. Without them it only gives the marks, so an app
-/// that was just opened shows nothing old. `agents` counts milliseconds, `notices` ids and `help`
-/// seconds. `asked` holds the people who ask for a person, as `GET /staff-requests` lists them.
+/// `notices`, `help` and `back` marks of the last answer. Without them it only gives the marks, so
+/// an app that was just opened shows nothing old. `agents` counts milliseconds, `notices` ids and
+/// `help` seconds; `back` is the time of the look, from which what was put away counts as new
+/// again. `asked` holds the people who ask for a person, as `GET /staff-requests` lists them.
 async fn fresh_in(
     store: &Store,
     identity: Option<&Identity>,
@@ -135,6 +138,9 @@ async fn fresh_in(
     };
     let (agents_since, notices_since, help_since) =
         (mark("agents")?, mark("notices")?, mark("help")?);
+    let back_at = at();
+    // An app opened before this mark existed has none: nothing came back to it.
+    let back_since = mark("back")?.unwrap_or(back_at);
     let pool = &store.0.core.app_pool;
     let unread = store.0.unread_notices().await?;
     let notices_at = unread.first().map_or(0, |(id, _)| *id);
@@ -147,23 +153,34 @@ async fn fresh_in(
     else {
         let agents_at = agent_news::newest(pool, user).await?;
         return Ok(Json(json!({
-            "agents": agents_at, "notices": notices_at, "help": help_at,
+            "agents": agents_at, "notices": notices_at, "help": help_at, "back": back_at,
             "entries": [], "app": [], "asked": [],
         })));
     };
-    asked_for.retain(|request| asked_at(request) > help_since);
+    let people_back = help_alerts::returned(pool, user, back_since, back_at).await?;
+    let came_back = |request: &Value| {
+        people_back
+            .iter()
+            .any(|chat| request["session_id"] == chat.as_str())
+    };
+    asked_for.retain(|request| asked_at(request) > help_since || came_back(request));
+    let notices_back = store.0.returned_notices(back_since, back_at).await?;
     agent_news::mark_looked(pool, user, at()).await?;
     let arrived = agent_news::arrived(pool, user, agents_since, FRESH).await?;
     let agents_at = arrived.last().map_or(agents_since, |(shown, _)| *shown);
     let mut app = Vec::new();
     let mut entries = Vec::new();
-    if !arrived.is_empty() || notices_at > notices_since || !asked_for.is_empty() {
+    if !arrived.is_empty()
+        || notices_at > notices_since
+        || !notices_back.is_empty()
+        || !asked_for.is_empty()
+    {
         let (wanted, _) = choices::read(pool, user).await?;
         // Quiet hours keep back all but what the person lets through, and their own reminders.
         let minute = crate::news::minute(&store.0, user, at()).await?;
         asked_for.retain(|request| {
             wanted.popup(choices::HELP, request["agent"]["id"].as_str())
-                && !wanted.quiet(choices::HELP, minute)
+                && (came_back(request) || !wanted.quiet(choices::HELP, minute))
         });
         let wanted_entries = arrived
             .into_iter()
@@ -174,11 +191,10 @@ async fn fresh_in(
             })
             .collect();
         entries = readable(store, user, wanted_entries).await?;
-        let pops = |kind: &str| {
-            !wanted.quiet_at(minute)
+        let new = |id: i64, kind: &str| {
+            (notices_back.contains(&id) || (id > notices_since && !wanted.quiet_at(minute)))
                 && choices::type_of_notice(kind).is_none_or(|kind| wanted.popup(kind, None))
         };
-        let new = |id: i64, kind: &str| id > notices_since && pops(kind);
         if unread.iter().any(|(id, kind)| new(*id, kind)) {
             let page = store.0.notices().await?;
             app = page["notices"]
@@ -200,7 +216,7 @@ async fn fresh_in(
     }
     Ok(Json(json!({
         "agents": agents_at, "notices": notices_at.max(notices_since),
-        "help": help_at.max(help_since), "entries": entries, "app": app, "asked": asked_for,
+        "help": help_at.max(help_since), "back": back_at, "entries": entries, "app": app, "asked": asked_for,
     })))
 }
 
@@ -224,17 +240,19 @@ async fn read_in(store: &Store, identity: Option<&Identity>, body: &Value) -> Ap
     Ok(Json(json!({"marked": marked})))
 }
 
-/// Puts one entry away, `{"id": n}` or `{"event": id}` as a device knows it, for `minutes`.
+/// Puts one away for `minutes`: an agent's entry (`{"id": n}`), one of the app's own
+/// (`{"notice": n}`), the request for a person in a chat (`{"chat": id}`), or what a device knows
+/// as `{"event": id}`.
 pub(crate) async fn later(Extension(app): Extension<App>, Json(body): Json<Value>) -> Api {
     later_in(&app.store, app.identity.as_deref(), &body).await
 }
 
 async fn later_in(store: &Store, identity: Option<&Identity>, body: &Value) -> Api {
     let user = own_sign_in(identity)?;
-    let which = match (body["id"].as_i64(), body["event"].as_str()) {
-        (Some(id), None) => Named::Id(id),
-        (None, Some(event)) => Named::of_event(event),
-        _ => return Err(bad("Name an id or an event")),
+    let named = ["id", "notice", "chat", "event"];
+    let mut given = named.into_iter().filter(|name| !body[*name].is_null());
+    let (Some(name), None) = (given.next(), given.next()) else {
+        return Err(bad("Name an id, a notice, a chat or an event"));
     };
     let minutes = body["minutes"]
         .as_i64()
@@ -242,7 +260,18 @@ async fn later_in(store: &Store, identity: Option<&Identity>, body: &Value) -> A
         .ok_or_else(|| bad("minutes is between 1 and 10080"))?;
     let now = at();
     let until = now + minutes * 60;
-    if !agent_news::remind(&store.0.core.app_pool, user, which, until, now).await? {
+    let pool = &store.0.core.app_pool;
+    let put = match (name, body[name].as_i64(), body[name].as_str()) {
+        ("id", Some(id), _) => agent_news::remind(pool, user, Named::Id(id), until, now).await?,
+        ("notice", Some(id), _) => store.0.put_notice_away(id, until).await?,
+        ("chat", _, Some(chat)) => help_alerts::put_away(pool, user, chat, until).await?,
+        ("event", _, Some(event)) => match help::chat_of(pool, user, event).await? {
+            Some(chat) => help_alerts::put_away(pool, user, &chat, until).await?,
+            None => agent_news::remind(pool, user, Named::of_event(event), until, now).await?,
+        },
+        _ => return Err(bad("Invalid notification")),
+    };
+    if !put {
         return Err(ApiError(
             StatusCode::NOT_FOUND,
             "This notification is no longer there".into(),

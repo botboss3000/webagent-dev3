@@ -53,6 +53,8 @@
     "config/models/model-health.json",
     "config/models/models-runtime.json",
     "config/models/providers/*.json",
+    "config/channels/*.settings.json",
+    "config/channels/channels.json",
     "config/notifications/*.settings.json",
     "config/notifications/admin-alerts.json",
     "config/notifications/app-messages.json",

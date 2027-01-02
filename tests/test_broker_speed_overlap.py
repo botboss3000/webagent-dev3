@@ -299,6 +299,31 @@ class BrowserBesideHealthTests(unittest.TestCase):
         host,broker,job,events,done=self.broker(healthy=False)
         with self.assertRaisesRegex(RuntimeError,"api not healthy"):host.Broker._check_health_and_browser(broker,job)
         self.assertTrue(done.is_set())
+    def test_an_unhealthy_app_is_no_broker_fault_and_says_its_state(self):
+        # Release 1c6340c0 (12-31, incident 507): the released app never became healthy, and the broker took the blame.
+        def failed(inspect):
+            host,broker,job,events,done=self.broker(healthy=False)
+            broker.runner.inspect=inspect
+            # Not assertRaises: it drops the traceback, which failure_fields reads.
+            try:host.Broker._check_health_and_browser(broker,job)
+            except RuntimeError as error:fields=host.failure_fields(error)
+            else:self.fail("an unhealthy app passed")
+            self.assertIn("api not healthy",fields["failure_line"])
+            job.update(operation="build_deploy",status="failed",phase="publication_reconciled",finished_at=1.0,**fields)
+            return job,host.broker_failures([job],"/nonexistent/start-failures.json")["releases"]
+        state={"Status":"restarting","ExitCode":1,"OOMKilled":False,"Health":{"Status":"unhealthy","Log":[{"Output":"private"}]}}
+        job,faults=failed(lambda name:{"Image":"sha256:a","RestartCount":4,"State":state})
+        self.assertEqual(faults,[])
+        self.assertEqual(job["failure_kind"],"contract")
+        self.assertIn("container restarting, health unhealthy, exit code 1, restarts 4, out of memory no",job["failure_line"])
+        self.assertIn("-failed-build-"+job["job_id"],job["failure_line"])
+        self.assertNotIn("private",job["failure_line"])
+        # What the broker itself got wrong stays its fault: another image under the name, a container it cannot read.
+        def gone(name):raise OSError("no docker")
+        for inspect in (lambda name:{"Image":"sha256:other","State":state},gone):
+            with self.subTest(inspect):
+                job,faults=failed(inspect)
+                self.assertEqual([row["reason"].split(":")[0]for row in faults],["RuntimeError at host.py"])
     def test_without_an_executor_the_old_order_stays(self):
         host,broker,job,events,done=self.broker()
         broker.runner.executor=None;broker._sync_browser=lambda job:events.append(("browser",))

@@ -6,7 +6,8 @@
 //! as `page_browser_read`, ... and always take the stricter of the server browser's permission and
 //! [`own_ceiling`]; no level has a permission of its own for it. `page_server` is the same until the
 //! person closes the app: then the chat's record ([`away_record`]) makes it the server browser for the
-//! rest of that run (docs/browser-page-away.md), decided by the server browser's permission. Under `both`
+//! rest of that run (docs/browser-page-away.md), decided by the server browser's permission. `own_server` is
+//! `own` with the same move when the person's own browser is gone. Under `both`
 //! the chat's own record (`browser_control_chat:<sid>`) picks one; with no record the browser
 //! is unknown and a call is decided by the stricter of the two browsers' permissions. A shared
 //! tool decided for the own browser is decided under its own name (`own_browser_read`, ...), and
@@ -27,6 +28,15 @@ use serde_json::Value;
 pub const ABILITY: &str = "browser_control";
 /// Where a chat's own choice is stored, followed by the session id.
 pub const CHAT_RECORD: &str = "browser_control_chat:";
+/// Where a chat's record of the browser on the person's side is kept (`webagent_browser::page::chat`),
+/// followed by the session id. It can hold addresses.
+pub const PLACE_RECORD: &str = "browser_page_chat:";
+
+/// The documents about the browsers of the chat `sid`, which go with it when it is deleted for good.
+pub fn chat_documents(sid: &str) -> [String; 2] {
+    [CHAT_RECORD, PLACE_RECORD].map(|prefix| format!("{prefix}{sid}"))
+}
+
 /// Where [`decorate`] puts the chat's record in a visibility value; never a saved setting.
 pub const VISIBILITY_KEY: &str = "_browser_control_chat";
 
@@ -59,9 +69,11 @@ pub fn effective(visibility: &Value) -> Browser {
     match setting {
         "own" => Browser::Own,
         "page" => Browser::Page,
-        PAGE_SERVER if moved_away(&visibility[VISIBILITY_KEY]) => Browser::Server,
+        PAGE_SERVER | OWN_SERVER if moved_away(&visibility[VISIBILITY_KEY]) => Browser::Server,
         PAGE_SERVER => Browser::Page,
-        "both" if moved_away(&visibility[VISIBILITY_KEY]) => Browser::Unknown,
+        OWN_SERVER => Browser::Own,
+        // Left by a move under another setting: no choice made under this one.
+        "both" if away_or_back(&visibility[VISIBILITY_KEY]) => Browser::Unknown,
         "both" => match visibility[VISIBILITY_KEY]["browser"].as_str() {
             Some("server") => Browser::Server,
             Some("own") => Browser::Own,
@@ -76,7 +88,7 @@ pub fn effective(visibility: &Value) -> Browser {
 /// `both` a tool the server browser has is listed and each call is decided for its browser.
 pub fn listing(visibility: &Value) -> Browser {
     match visibility["settings"][ABILITY]["browser"].as_str() {
-        Some("own") => Browser::Own,
+        Some("own" | OWN_SERVER) => Browser::Own,
         Some("page" | PAGE_SERVER) => Browser::Page,
         _ => Browser::Server,
     }
@@ -96,32 +108,58 @@ pub fn may_move(visibility: &Value) -> bool {
     visibility["settings"][ABILITY]["browser"] == PAGE_SERVER
 }
 
-/// Whether the chat's record decides the browser.
-pub fn reads_chat_record(visibility: &Value) -> bool {
-    may_move(visibility) || visibility["settings"][ABILITY]["browser"] == "both"
+/// The setting for the person's own browser that goes on in the server browser once it is gone.
+pub const OWN_SERVER: &str = "own_server";
+
+/// Whether the agent goes on in the server browser when the person's own browser is gone.
+pub fn own_may_move(visibility: &Value) -> bool {
+    visibility["settings"][ABILITY]["browser"] == OWN_SERVER
 }
 
-/// The chat record of `run`, which goes on in the server browser since the app is closed. It counts
-/// while that run goes on ([`away_run`]): the next one starts in the app's browser again.
+/// The browser on the person's side that a run may leave for the server browser under the agent's
+/// setting, and that a person brings it back to; `None` when runs never move.
+pub fn home(visibility: &Value) -> Option<Browser> {
+    if may_move(visibility) {
+        Some(Browser::Page)
+    } else if own_may_move(visibility) {
+        Some(Browser::Own)
+    } else {
+        None
+    }
+}
+
+/// Whether the chat's record decides the browser.
+pub fn reads_chat_record(visibility: &Value) -> bool {
+    home(visibility).is_some() || visibility["settings"][ABILITY]["browser"] == "both"
+}
+
+/// The chat record of `run`, which goes on in the server browser since the browser on the person's
+/// side is gone. It counts while that run goes on ([`away_run`]): the next one starts at [`home`] again.
 pub fn away_record(run: &str, at: u64) -> Value {
     serde_json::json!({"browser":"server","set_by":"away","run":run,"at":at})
 }
 
-/// The run a chat record was made for when the app was closed.
+/// Whether the chat record `record` moved its run in the very step `step` (its `model_turn`): the
+/// other calls of that step were written for the browser it left.
+pub fn moved_in(record: &Value, step: &Value) -> bool {
+    !step.is_null() && record["step"] == *step
+}
+
+/// The run a chat record was made for when it moved.
 pub fn away_run(record: &Value) -> Option<&str> {
     record["run"].as_str().filter(|_| moved_away(record))
 }
 
-/// Whether `record` lets `run` work in the server browser under [`PAGE_SERVER`]: only the run it
+/// Whether `record` lets `run` work in the server browser once it moved: only the run it
 /// was made for.
 pub fn went(record: &Value, run: &str) -> bool {
     away_run(record) == Some(run)
 }
 
-/// The chat record once the person brought `run` back to the app's browser: its next call there
-/// hears so first ([`BACK`]).
-pub fn back_record(run: &str, at: u64) -> Value {
-    serde_json::json!({"browser":"page","set_by":"back","run":run,"at":at})
+/// The chat record once the person brought `run` back to `home`: its next call there hears so
+/// first ([`back_text`]).
+pub fn back_record(run: &str, home: Browser, at: u64) -> Value {
+    serde_json::json!({"browser":label(home),"set_by":"back","run":run,"at":at})
 }
 
 /// Whether `record` still has to tell `run` that it was brought back.
@@ -129,11 +167,24 @@ pub fn came_back(record: &Value, run: &str) -> bool {
     record["set_by"] == "back" && record["run"] == run
 }
 
-/// What the first call of a run hears after the person brought it back.
+/// What the first call of a run hears after the person brought it back to `home`.
+pub fn back_text(home: Browser) -> &'static str {
+    if home == Browser::Own {
+        OWN_BACK
+    } else {
+        BACK
+    }
+}
+
+pub const OWN_BACK: &str = "The person brought this task to their own browser again, so this call did nothing and your browser tools work there from now on. If that browser was closed, its earlier tabs are not yours any more, and what you did in the server's browser does not show there. Call browser_read tabs, open the address you need again, and look on the website what is already done before you repeat anything.";
 pub const BACK: &str = "The person is back and brought this task to the app's browser again, so this call did nothing and your browser tools work there from now on. The tabs there are as they were before: what you did in the server's browser does not show in them. Call browser_read tabs, open the address you need again, and look on the website what is already done before you repeat anything.";
 
 fn moved_away(record: &Value) -> bool {
     record["set_by"] == "away"
+}
+
+fn away_or_back(record: &Value) -> bool {
+    moved_away(record) || record["set_by"] == "back"
 }
 
 /// The name a pending call records for the browser it was decided for.
@@ -466,11 +517,26 @@ mod tests {
         assert_eq!(moved(PAGE_SERVER), Browser::Server);
         assert_eq!(moved("page"), Browser::Page);
         assert_eq!(moved("own"), Browser::Own);
+        assert_eq!(moved(OWN_SERVER), Browser::Server);
         assert_eq!(moved("both"), Browser::Unknown, "a changed setting");
         for chat in [None, Some("server"), Some("own")] {
             let v = with(Some(PAGE_SERVER), chat);
             assert_eq!((effective(&v), listing(&v)), (Browser::Page, Browser::Page));
             assert!(reads_chat_record(&v) && may_move(&v) && on_page(&v["settings"][ABILITY]));
+        }
+        for chat in [None, Some("server"), Some("page")] {
+            let v = with(Some(OWN_SERVER), chat);
+            assert_eq!((effective(&v), listing(&v)), (Browser::Own, Browser::Own));
+            assert!(reads_chat_record(&v) && !may_move(&v) && !on_page(&v["settings"][ABILITY]));
+            assert_eq!(home(&v), Some(Browser::Own));
+        }
+        assert_eq!(home(&with(Some(PAGE_SERVER), None)), Some(Browser::Page));
+        for setting in ["server", "own", "both", "page"] {
+            assert_eq!(
+                home(&with(Some(setting), None)),
+                None,
+                "{setting} never moves"
+            );
         }
         assert!(!may_move(&with(Some("page"), None)));
         assert_eq!(away_run(&away_record("r", 5)), Some("r"));
@@ -480,11 +546,22 @@ mod tests {
         );
         assert!(!person_chose(&away_record("r", 5)));
         assert!(went(&away_record("r", 5), "r") && !went(&away_record("r", 5), "s"));
-        let back = back_record("r", 6);
+        let mut step = away_record("r", 5);
+        assert!(!moved_in(&step, &json!(null)) && !moved_in(&step, &json!(2)));
+        step["step"] = json!(2);
+        assert!(moved_in(&step, &json!(2)) && !moved_in(&step, &json!(3)));
+        let back = back_record("r", Browser::Page, 6);
         assert!(came_back(&back, "r") && !came_back(&back, "s") && !went(&back, "r"));
         let mut v = with(Some(PAGE_SERVER), None);
         decorate(&mut v, Some(back));
         assert_eq!(effective(&v), Browser::Page);
+        for (setting, browser) in [(OWN_SERVER, Browser::Own), ("both", Browser::Unknown)] {
+            let mut v = with(Some(setting), None);
+            decorate(&mut v, Some(back_record("r", Browser::Own, 6)));
+            assert_eq!(effective(&v), browser, "{setting}");
+        }
+        assert!(back_text(Browser::Own).contains("their own browser"));
+        assert_eq!(back_text(Browser::Page), BACK);
     }
 
     #[test]

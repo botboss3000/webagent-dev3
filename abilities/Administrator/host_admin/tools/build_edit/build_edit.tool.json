@@ -1,6 +1,6 @@
 {
   "name": "build_edit",
-  "description": "Begin and manage broker work: begin a task, review it, reserve paths, rebase, take over, recover, suspend, post notes and set UI waivers.",
+  "description": "Begin and manage broker work: begin a task, review it, reserve paths, rebase, take over, recover, suspend, post notes and set UI waivers. To abandon, check, finish, reopen or cancel, use build_release.",
   "effect": "write",
   "record": "summary",
   "retention": {
@@ -55,10 +55,10 @@
     "required": ["action"],
     "additionalProperties": false
   },
-  "usage_hint": "begin takes broker_id new, label and summary; file_edit and file_write then continue that task. A field the action does not take is ignored with a one-line warning.",
+  "usage_hint": "begin takes broker_id new, label and summary; file_edit and file_write then continue that task. A field the action does not take is ignored with a one-line warning. abandon, check, finish, reopen and cancel are actions of build_release.",
   "hints": {
     "actions": {
-      "begin": "begin takes broker_id new, label (unique lowercase hyphenated slug) and summary (one sentence; it becomes the release note), optional paths. Optional on: the Broker ID of another open task whose unreleased draft this task builds on (one level; its release then waits for that task's). Optional alternative_of with version: this task is one of several versions the user asked for; the same alternative_of text (what they are versions of) on each version's task, and a short version label such as B. It never builds or deploys.",
+      "begin": "begin takes broker_id new, label (unique lowercase hyphenated slug) and summary (one sentence; it becomes the release note), optional paths. Optional on: the Broker ID of another open or handed-in task (its release queued, running, parked or waiting for a decision) whose unreleased draft this task builds on (one level; its release then waits for that task's). Optional alternative_of with version: this task is one of several versions the user asked for; the same alternative_of text (what they are versions of) on each version's task, and a short version label such as B. It never builds or deploys.",
       "review": "review returns expected_inputs_sha256 and a bounded diff of the draft.",
       "rebase": "rebase takes expected_revision and expected_epoch (from build_status status) and request_id; name each conflicting file in keep_draft, take_live or revert.",
       "take_over": "take_over takes task_id and optional reason; it recovers a stopped task with its draft and claims."

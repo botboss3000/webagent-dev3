@@ -4,7 +4,7 @@
   "lessons": [
     {
       "id": "setting-needs-description",
-      "hint": "New live config file or value? Describe each value in the owner's .settings.json (its \"excluded\" object must exclude /schema_version), or give the file an excluded_files reason in settings-catalog.json. Run check=test test_filter=catalog.",
+      "hint": "New live config file or value? Describe each value in the owner's .settings.json (exclude /schema_version), list a new config file in live-files.json, and exclude its *.settings.json in settings-catalog.json. Run test_filter=catalog.",
       "moments": [
         "edit",
         "failure"
@@ -26,7 +26,8 @@
         "job:d10cdc54",
         "job:aa479d9a",
         "job:319bfbd5",
-        "job:02aaf44f"
+        "job:02aaf44f",
+        "job:10dfc15f"
       ],
       "state": "active",
       "approved_by": "user",
@@ -1582,6 +1583,263 @@
       "approved_by": "Browser sign-ins to vault",
       "approved_at": "2027-01-01",
       "review_after": "2027-01-31"
+    },
+    {
+      "id": "notice-types-start-off",
+      "hint": "Testing a pop-up or phone notification? Use a type that starts on, such as model. Storage and resumed start without pop-ups; storage, billing, security and announce never go to a phone (table in crates/modules/notifications/src/choices.rs).",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/notifications/push/src/*_tests.rs"
+      ],
+      "evidence": [
+        "job:7c437651 (test an_app_notification_put_away_comes_back)"
+      ],
+      "state": "active",
+      "approved_by": "App notification system design",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
+    },
+    {
+      "id": "broker-regex-on-draft-files",
+      "hint": "A regular expression the broker runs on draft files can freeze it for everybody. Give each character one reading (after \\\\. use [^\\\\], not .) and test it with 5,000 escapes in one text.",
+      "paths": [
+        "build-service/executor.py",
+        "build-service/host.py"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "evidence": [
+        "request:116a1741 (broker install sent back by the audit, task check-named-tests)",
+        "job:af645371"
+      ],
+      "approved_by": "Broker restart fixes",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
+    },
+    {
+      "id": "broker-test-account-no-name",
+      "hint": "Broker install tests also run in a container whose account has no name or home entry: pwd.getpwuid raises KeyError there, though it works locally. Patch lifecycle.pwd.getpwuid. Run check python_test and let it pass before the install.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_install_*.py"
+      ],
+      "errors": [
+        "getpwuid(): uid not found"
+      ],
+      "evidence": [
+        "job:d7bd46aa",
+        "request:5b1798c6 (broker install refused, task install-turn)"
+      ],
+      "state": "active",
+      "approved_by": "Turns between broker installs",
+      "approved_at": "2027-01-01",
+      "review_after": "2027-01-31"
+    },
+    {
+      "id": "browser-retry-stays-down",
+      "hint": "Making the page ask the server again after an error? Test also that it stays down past the last try: no answer is not \"the run was stopped\". The agent must hear that nothing was done, or what was already done.",
+      "paths": [
+        "web/pages/agent/browser/agent-link.js",
+        "web/browser-extension/core.js"
+      ],
+      "evidence": [
+        "job:c3ab43e7-dba3-43b7-b696-99d4f058dd0a",
+        "job:28a8b7c5-ab65-422c-893b-86d3594e4524"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "state": "active",
+      "approved_by": "Browser handover build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "own-browser-away-checks",
+      "hint": "Letting a call through while the person's browser is offline? Every later check that looks for an online device (too old, parents_open, any site, pinned tab) must count the away one too, or it refuses with a wrong reason.",
+      "paths": [
+        "crates/modules/browser/host/browser.rs"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:5ccdd668-57ec-4322-932b-77036dafa9bf"
+      ],
+      "state": "active",
+      "approved_by": "Browser handover build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "worker-fact-from-app-expires",
+      "hint": "The app tells the worker something about a run (over, waiting)? Act on it in that same call and don't keep it: the run can start again a second later and nobody takes the word back.",
+      "paths": [
+        "crates/modules/worker/src/browser/pool.rs"
+      ],
+      "moments": [
+        "edit"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:5ccdd668-57ec-4322-932b-77036dafa9bf"
+      ],
+      "state": "active",
+      "approved_by": "Browser handover build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "send-not-general-enough",
+      "hint": "Work given to tokio::spawn: await it through a fn returning `impl Future<Output=T> + Send + 'a` around `webagent_boundary::future(..)`. If a step that waits on a lock or disk still fails, run it with spawn_blocking + Handle::block_on.",
+      "moments": [
+        "failure"
+      ],
+      "paths": [],
+      "tests": [],
+      "errors": [
+        "implementation of `std::marker::Send` is not general enough",
+        "implementation of `Send` is not general enough"
+      ],
+      "evidence": [
+        "job:35974ac6-17c5-4ca2-8441-98f12bbe51ab",
+        "job:5991b7b2-a24b-461a-aeae-ec779a8b92b1",
+        "job:d31cec6f-dbba-4d6d-a6cd-7cf0940790f2",
+        "job:60211160-b887-405e-ac1c-45a520a72105"
+      ],
+      "state": "active",
+      "approved_by": "Account databases: step 1",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "test-filter-path-list-exact",
+      "hint": "A test filter list with '::' in every name matches full test paths exactly: 'proof::tests' matches nothing. Give bare test function names, or one name ending in '::'.",
+      "moments": [
+        "failure"
+      ],
+      "errors": [
+        "the filter matched no Rust test"
+      ],
+      "evidence": [
+        "job:7d7febf8"
+      ],
+      "approved_by": "Messaging apps build",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "device-route-base-store",
+      "hint": "Routes a linked browser calls with its device secret run on the administrator's store: find the chat with shared_chat::resolve(app, sid, user), and test with someone who is not the administrator.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/browser/host/*.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:4fb6352a-3c97-4a52-898a-aaefdad49dd7"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "summary-failure-empty-answer",
+      "hint": "A summary model can fail by an error, an empty answer or one over the limit: handle and test all three. A mock must also answer the merge prompt (\"--- Part 1 of\"), and the test history must exceed the limit.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/engine/src/runtime/*compaction.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:964c1150",
+        "job:c187ca53",
+        "job:c04b5b07"
+      ],
+      "state": "active",
+      "approved_by": "Compaction fallback",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "broker-test-reads-app-file",
+      "hint": "Most broker tests run without the app's own files (src, crates, web, docs, plugins, abilities, most of config): one that opens one passes locally and refuses the install. Write what it needs in the test, or list the file in GATE_WHOLE_TREE.",
+      "moments": [
+        "edit",
+        "failure"
+      ],
+      "paths": [
+        "tests/test_engine_*.py",
+        "tests/test_executor_*.py",
+        "tests/test_broker_*.py"
+      ],
+      "tests": [],
+      "errors": [
+        "No such file or directory: '/candidate/v3/"
+      ],
+      "evidence": [
+        "request:ec9ac01c (broker install refused, task broker-small-fixes)"
+      ],
+      "state": "active",
+      "approved_by": "Broker issue fixes",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "extension-layer-moved",
+      "hint": "Drawing something in the extension's layer? Pages add elements to <html>; moving the layer behind them closes an open popover. Test on a page that keeps adding elements, in packed Firefox too: it has no isVisible.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "web/browser-extension/overlay.js"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:7eb982df-7200-4991-a515-e581b8d9048d"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
+    },
+    {
+      "id": "worker-result-for-store",
+      "hint": "Cleaning or changing what the server browser returns? site_login and site_cookies go to the person's store, not the agent: leave them as they are. Check both save_login and a visit that signs in again.",
+      "moments": [
+        "edit"
+      ],
+      "paths": [
+        "crates/modules/worker/src/browser/service.rs"
+      ],
+      "tests": [],
+      "errors": [],
+      "evidence": [
+        "job:a3e2c937-272f-40a6-8364-d8b46d777880"
+      ],
+      "state": "active",
+      "approved_by": "Browser sign-ins to vault",
+      "approved_at": "2027-01-02",
+      "review_after": "2027-02-01"
     }
   ]
 }

@@ -1,5 +1,5 @@
 """Warm compile target kept in place (executor.warm_target_*, scheduler.warm_target_in_place): one rule per test."""
-import importlib.util,json,os,tempfile,threading,time,types,unittest,unittest.mock,uuid
+import importlib.util,json,os,shutil,tempfile,threading,time,types,unittest,unittest.mock,uuid
 from pathlib import Path
 import test_admin_build as fixtures
 spec=importlib.util.spec_from_file_location("warm_executor",Path(__file__).parents[1]/"build-service/executor.py")
@@ -12,7 +12,10 @@ class WarmTargetTests(unittest.TestCase):
     def setUp(self):
         self.temp=tempfile.TemporaryDirectory();self.root=Path(self.temp.name)
         self.blob=fixtures.context(extra=FILES)
-        runner=types.SimpleNamespace(execution_entries=fixtures.host.Runner.execution_entries,compiler_runtime=lambda *args:{"image":"sha256:"+"7"*64})
+        # The real runner's lock: without one the background copy swapped folders under a take (#739).
+        lock=threading.RLock()
+        runner=types.SimpleNamespace(execution_entries=fixtures.host.Runner.execution_entries,compiler_runtime=lambda *args:{"image":"sha256:"+"7"*64},
+                                     plugin_build_lock=lambda key,seconds=3600:lock)
         self.scheduler={"warm_target_in_place":True}
         self.worker=module.Executor(runner,None,{"state_root":str(self.root),"scheduler":self.scheduler})
     def tearDown(self):
@@ -223,6 +226,16 @@ class WarmTargetTests(unittest.TestCase):
         self.assertEqual(self.worker.warm_inventory(slot/"target"),self.worker.warm_inventory(slot/"backup/target"))
         self.assertEqual(json.loads((slot/"inventory.json").read_text()),json.loads((slot/"backup/inventory.json").read_text()))
         self.assertEqual([],[p.name for p in slot.iterdir()if p.name.startswith("backup.")])
+    def test_a_copy_a_broker_stop_cut_off_is_made_again_at_the_next_start(self):
+        """#685: with a restart every half hour no safety copy was finished for 4 hours, and 5 cut-off ones took 116 GB."""
+        self.cycle();slot=self.slot();shutil.rmtree(slot/"backup");(slot/"backup.new-dead/target").mkdir(parents=True)
+        self.worker.warm_backups_resume();self.join_backup()
+        self.assertEqual(self.worker.warm_inventory(slot/"target"),self.worker.warm_inventory(slot/"backup/target"))
+        self.assertFalse((slot/"backup.new-dead").exists())
+        with unittest.mock.patch.object(self.worker,"warm_backup_start")as start:
+            self.worker.warm_backups_resume();start.assert_not_called()  # complete
+            shutil.rmtree(slot/"backup");(slot/"in-use.json").write_text("{}");self.worker.warm_backups_resume();start.assert_not_called()
+            (slot/"in-use.json").unlink();self.worker.warm_backups_resume();start.assert_called_once()
     def test_a_damaged_target_is_swapped_for_the_backup(self):
         """Short, empty or missing files (the 11-02 power cut) are found by the inventory before any compile."""
         self.cycle();slot=self.slot()

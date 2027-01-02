@@ -25,14 +25,9 @@ class RuntimeInputsDigestTest(unittest.TestCase):
     def tearDown(self):
         self.folder.cleanup()
 
-    def test_compiled_rust_sources_do_not_change_it(self):
-        # They reach tests only through the executables, whose own hashes are in the pass key.
-        (self.root / "crates/a/src/lib.rs").write_text("fn a() { changed() }")
-        (self.root / "src/main.rs").write_text("fn main() { changed() }")
-        self.assertEqual(digest(self.root), self.before)
-
     def test_files_tests_read_at_runtime_change_it(self):
-        for name in ["live-files.json", "abilities/x/adapter.rs", "ui/app.css"]:
+        """Rust sources too (#871): a guard test reads other crates' sources while its own program stays the same."""
+        for name in ["crates/a/src/lib.rs", "src/main.rs", "live-files.json", "abilities/x/adapter.rs", "ui/app.css"]:
             original = (self.root / name).read_text()
             (self.root / name).write_text(original + " ")
             self.assertNotEqual(digest(self.root), self.before, name)

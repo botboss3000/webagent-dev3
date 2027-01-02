@@ -255,7 +255,7 @@ class LeaseHoldersTests(unittest.TestCase):
         # trial killed from outside; never an app container. Assumes front checks never run at once (the host
         # helper runs installs and their trials one at a time under its install.lock, host_helper.py supervise), since each
         # run removes every front-check container it finds.
-        ("lifecycle.py","run_front_tests","rm"),
+        ("lifecycle.py","front_clear","rm"),
         # Rollback inside reconfigure.apply's effects_lease (tests/test_reconfiguration.py EffectsLeaseTests).
         ("reconfigure.py","apply","rm"),
         # Not under the lease, reviewed: Host Admin container_restart (an approved host request).

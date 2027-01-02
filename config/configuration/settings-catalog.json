@@ -134,6 +134,10 @@
       "descriptors": "config/notifications/callbacks.settings.json"
     },
     {
+      "config": "config/channels/channels.json",
+      "descriptors": "config/channels/channels.settings.json"
+    },
+    {
       "config": "abilities/Administrator/codebase_admin/tools/file_search/find-ranking.json",
       "descriptors": "config/configuration/settings/find-ranking.settings.json"
     }
@@ -159,6 +163,7 @@
     "config/models/providers/*.json": "Provider definitions and connections; credentials are never offered (Q1).",
     "src/plugin_packages/diagnostics/diagnostics.json": "Diagnostics package configuration; not offered in v1.",
     "config/access/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
+    "config/channels/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/administration/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/accounts/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",
     "config/agents/*.settings.json": "Setting descriptors; changed together with the settings they describe, never offered by the composer.",

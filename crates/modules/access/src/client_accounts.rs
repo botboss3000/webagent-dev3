@@ -28,6 +28,21 @@ pub enum CallerAccounts<'a> {
     App,
     Client(AccountsId, Box<dyn OpenAccounts + 'a>),
 }
+/// Whether somebody with an app account reaches an agent that uses the accounts of `agent`. `member`
+/// is their stored membership of it, and `owns` whether they own it. The rule is the one that
+/// decides every access.
+///
+/// # Errors
+/// The stored membership is not what it should be.
+pub fn app_account_stays(
+    agent: &AccountsId,
+    owns: bool,
+    person: &crate::Principal,
+    member: &Value,
+) -> Result<bool> {
+    crate::membership::group_admits(agent, &AccountsId::app(), owns, person, Some(member))
+}
+
 impl<'a, C: RecordCodec> Repository<'a, C> {
     /// Lets decisions read the accounts of client groups. Without it their people are refused.
     #[must_use]
@@ -164,29 +179,33 @@ impl<'a, C: RecordCodec> Repository<'a, C> {
         let mut people = Vec::new();
         for id in accounts.all_user_ids().await? {
             let listed = accounts.listed_account(&id).await?.whole();
-            if listed.is_none_or(|account| account["tier_id"] != tier) {
-                continue;
+            if listed.is_some_and(|account| account["tier_id"] == tier) {
+                people.push(id);
             }
-            if bump {
-                let mut tx = accounts.begin_immediate().await?;
+        }
+        if bump && !people.is_empty() {
+            // One commit for the whole group: it can have thousands of guests.
+            let mut tx = accounts.begin_immediate().await?;
+            for id in &people {
                 // Read again: somebody may have gone or changed since.
-                if let Some(account) = accounts.read_account_in(&mut tx, &id).await? {
+                if let Some(account) = accounts.read_account_in(&mut tx, id).await? {
                     let revision = crate::Principal::from_account(&account)?.access_revision;
                     accounts
-                        .bump_access_version_in(&mut tx, &id, revision)
+                        .bump_access_version_in(&mut tx, id, revision)
                         .await?;
-                    tx.commit().await?;
                 }
             }
-            people.push(id);
+            tx.commit().await?;
         }
         Ok(people)
     }
 
     /// Everybody in client groups who is on `tier`; with `bump` after a change of it, as for the
-    /// app's own accounts. One group is open at a time. One that cannot be opened is skipped and
-    /// logged: nobody of it gets access until it can, and then by what the level says by then.
-    pub(crate) async fn tier_clients(&self, tier: &str, bump: bool) -> Result<Vec<String>> {
+    /// app's own accounts. Call that without the application's gate: it can take long. One group
+    /// is open at a time, and one that cannot be used now is skipped and logged. That is safe:
+    /// what was granted before the change also names the level's old revision and the old policy
+    /// (`AccessRevision`), so it no longer counts, whatever the account says.
+    pub async fn tier_clients(&self, tier: &str, bump: bool) -> Result<Vec<String>> {
         let mut people = Vec::new();
         for group in self.groups_with_tier(tier).await? {
             match self.clients_on_tier(&group, tier, bump).await {

@@ -6,14 +6,14 @@ edition = "2021"
 # Accounts storage over the shared host core. HTTP handlers that need the root
 # `App` stay in the root crate (src/api/accounts/).
 [features]
-# Makes a client's group of accounts; nothing in the app may do that yet.
+# Makes a client's group of accounts without an agent that uses it.
 test-support = []
 
 [dependencies]
 anyhow = "1"
 serde_json = "1"
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite"] }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["rt", "time"] }
 tracing = "0.1"
 uuid = { version = "1", features = ["v4"] }
 webagent-access = { path = "../../access" }

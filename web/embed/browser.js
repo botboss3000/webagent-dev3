@@ -13,7 +13,7 @@ const RETRY_MS = 5000;
 function forgetVisitor() {
   let kept = null;
   try { kept = localStorage.getItem('agent-browser-visitor'); } catch { /* nothing is kept here */ }
-  if (kept) void import('../pages/agent/browser/visitor.js').then(({ nowHere }) => nowHere('')).catch((error) => console.warn('browser:', error?.message));
+  return kept ? import('../pages/agent/browser/visitor.js').then(({ nowHere }) => nowHere('')).catch((error) => console.warn('browser:', error?.message)) : null;
 }
 
 /**
@@ -59,7 +59,7 @@ export function createWidgetBrowser({ root, agentId, signIn, renew, lost, reques
       // The same account can have become a person's own: their browser starts afresh.
       if (has && now?.userId === userId && now.guest === guest) return;
       end();
-      if (!has || !userId) { forgetVisitor(); return; }
+      if (!has || !userId) { void forgetVisitor(); return; }
       const mine = now = { userId, guest, link: null };
       for (const href of STYLES) if (!document.querySelector(`link[href="${href}"]`)) document.head.append(Object.assign(document.createElement('link'), { rel: 'stylesheet', href }));
       try {
@@ -83,5 +83,13 @@ export function createWidgetBrowser({ root, agentId, signIn, renew, lost, reques
     end,
     /** Nobody is here, and the last visitor cannot come back. */
     nobody() { end(); forgetVisitor(); },
+    /** Nothing stays here of the last visitor, nor of `userId`, who signed out on the website. */
+    async forget(userId) {
+      end();
+      await forgetVisitor();
+      if (!userId) return;
+      const { forgetAll } = await import('../pages/agent/browser/store.js');
+      await forgetAll(JSON.stringify([userId]).slice(0, -1) + ',');
+    },
   };
 }

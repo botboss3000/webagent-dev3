@@ -231,6 +231,8 @@ class Resources:
         if self.thread is not None:self.thread.join(timeout=2)
     def persist(self):
         """Atomically retain bounded resource profiles and phase identities outside application storage."""
+        # After close() a sampling round still under way saves nothing more: the folder may be gone or the next broker's.
+        if self.stop.is_set() and threading.current_thread() is self.thread:return
         value={"version":1,"profiles":self.profiles,"phases":self.rows,"controls":self.controls,"profile_migrations":self.profile_migrations,"cpu_decision":self.cpu_decision}
         temporary=self.path.with_suffix(".new")
         if temporary.is_symlink():raise PermissionError("Resource metadata replaced")
@@ -626,6 +628,9 @@ class Resources:
                 waiting={"phase":phase,"resource":component if blockers else"host_headroom","reason":"component_busy"if blockers else"headroom","owners":blockers,"since":wait_since,"elapsed_seconds":round(time.monotonic()-wait_started,1),"estimate_bytes":estimate,"available_bytes":self.host["available"],"reserve_bytes":self.reserve(),"deadline_at":deadline_at,"state":"waiting"}
                 # Unresolved records block every admission (can_admit); name them instead of a bare headroom wait.
                 stuck=[{"job_id":r["job_id"],"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r["state"]in {"recovery_required","waiting_intervention","memory_recovery_required"}][:16]
+                # Whose booked memory fills the room (can_admit), largest first, so a wait for it never looks stale (#483).
+                if not blockers:waiting["owners"]=sorted(({"job_id":r["job_id"],"phase":r["phase"],"state":r["state"],"estimate_bytes":r["estimate"],"unused_bytes":max(0,r["estimate"]-r.get("metrics",{}).get("memory",0))}
+                    for r in self.rows.values()if r["state"]in {"admitted","running","parked"}),key=lambda o:-o["unused_bytes"])[:16]
                 if stuck and not blockers:waiting.update(resource="phase_recovery",reason="unresolved_phase",owners=stuck)
                 if cpu_wait:
                     waiting.update(resource="host_cpu",reason="deadline_test_cpu_budget",required_cpu_millis=self.cpu_floor(phase),capacity_cpu_millis=self.cpu_capacity(),owners=[{"job_id":r["job_id"],"phase":r["phase"],"state":r["state"]}for r in self.rows.values()if r["state"]in {"admitted","running","parked","waiting_intervention","recovery_required"}][:16])

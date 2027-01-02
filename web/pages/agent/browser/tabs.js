@@ -14,6 +14,48 @@ export const toClose = (tabs, active, busy) => tabs
   .filter((entry) => entry.chat && !entry.mine && entry !== active && !entry.navigating && !busy(entry))
   .sort((a, b) => a.used - b.used)[0];
 
+/** Whether the tab was used in the run its chat is at work on (`runs`: chat → that run's id). Either run may
+ *  be unknown (''), for example after a reload or while the person is in another chat: then the tab counts as used. So does one
+ *  used lately for a chat this page heard nothing about (`knows`): its run may go on. */
+const LATELY_MS = 30 * 60_000;
+export const inUse = (entry, runs, works, knows = () => true) => {
+  const now = runs.get(entry.chat);
+  if (entry.run && !knows(entry.chat)) return Date.now() - (entry.run.at ?? 0) < LATELY_MS;
+  return Boolean(entry.run) && works(entry.chat) && (!now || !entry.run.id || now === entry.run.id);
+};
+
+/** Why a tab of the agent's closed without the agent asking for it, as the agent hears it. */
+export const CLOSED = {
+  room: (most) => `it was closed to make room, because at most ${most} tabs can be open and it was unused for longest`,
+  person: () => 'the person closed it',
+  page: () => 'the page closed itself',
+  refused: () => 'it led to a website that is not allowed',
+};
+/** How many closed tabs of a chat are remembered. */
+const REMEMBERED = 20;
+
+/** Remembers for each chat which of its tabs closed and why: `tell` gives what its agent has not heard yet, once. */
+export function createClosed() {
+  const chats = new Map(); // chat → [{ tab, why, told }]
+  return {
+    note(entry, why) {
+      if (!entry.chat) return;
+      const at = addressOf(entry);
+      // Where the person went on by themselves stays theirs.
+      const site = entry.driver !== 'agent' || blank(at) ? '' : ` (${URL.canParse(at) ? new URL(at).hostname : 'a page'})`;
+      chats.set(entry.chat, [...chats.get(entry.chat) ?? [], { tab: entry.id, why, text: `Tab ${entry.id}${site} is gone: ${why}.`, told: false }].slice(-REMEMBERED));
+    },
+    /** Anything else about tabs its agent should hear. */
+    say(chat, text) { if (chat) chats.set(chat, [...chats.get(chat) ?? [], { text, told: false }].slice(-REMEMBERED)); },
+    why: (chat, tab) => chats.get(chat)?.findLast((item) => item.tab === tab)?.why ?? '',
+    tell(chat) {
+      const news = (chats.get(chat) ?? []).filter((item) => !item.told);
+      for (const item of news) item.told = true;
+      return news.map((item) => item.text);
+    },
+  };
+}
+
 /** The tab that goes to sleep to make room in the engine: unused for longest, the agent's before the
  *  person's, who may have typed something there. Never one that shows, loads or `busy` says is needed. */
 export const toSleep = (tabs, active, busy) => tabs

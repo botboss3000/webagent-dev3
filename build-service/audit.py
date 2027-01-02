@@ -1106,7 +1106,7 @@ class AuditStore:
             "AND status IN ('pending','launched') LIMIT 1", (audit_id,)).fetchone() is not None
 
     def mark_deployed(self, audit_id, job_id=None, late=None):
-        """Move a pre-build-passed audit to deployed, where post-build auditing applies. With late ({agent_id,
+        """Move a passed pre-build audit to deployed. With late ({agent_id,
         message}) the release went live without a pre-build verdict: its late audit waits an hour for its first try
         (docs/build-audit/late-audit.md); an empty message (the draft could not be read) means it is never audited."""
         row = self._audit(audit_id)
@@ -2416,7 +2416,6 @@ class AuditStore:
         refusal = self._rerun_refusal(audit_id, limit)
         if refusal is not None:
             raise AuditError(refusal)
-        last = self.verdicts(audit_id)[-1]
         state, role = "building", "prebuild"  # only the pre-build stage asks when its auditor gave no verdict
         now = _now()
         with self.db:
@@ -3256,7 +3255,7 @@ class AuditStore:
         """Count one finding under its root cause and area; pending_feedback decides when that becomes an Issue."""
         self._audit(audit_id)
         criteria = self._version(audit_id)
-        if criterion not in {item["id"] for item in criteria}:
+        if criterion != OTHER_FAULT and criterion not in {item["id"] for item in criteria}:
             raise AuditError("feedback criterion must be in the frozen intent record")
         if cause not in FEEDBACK_CAUSES:
             raise AuditError("feedback cause must be one of: " + ", ".join(FEEDBACK_CAUSES))
@@ -3889,14 +3888,14 @@ class AuditStore:
 
 
 def evaluate_shadow_controls(paths, change=None):
-    """Evaluate the deterministic controls in shadow and report what each would flag."""
+    """Evaluate in shadow each deterministic control the change has a reading for, and report what it would flag."""
     if change is None:
         change = {}
     if not isinstance(change, dict):
         raise AuditError("shadow change must be an object")
     tier, _reasons, files = starting_tier(normalize_paths(paths))
-    diff_text = change.get("diff_text", "")
-    if not isinstance(diff_text, str):
+    diff_text = change.get("diff_text")
+    if diff_text is not None and not isinstance(diff_text, str):
         raise AuditError("diff_text must be text")
     diff_lines = change.get("diff_lines")
     if diff_lines is not None and (
@@ -3909,47 +3908,34 @@ def evaluate_shadow_controls(paths, change=None):
         or not 0 <= coverage <= 1
     ):
         raise AuditError("coverage must be between 0 and 1")
-    hits = []
-    for pattern in PERMISSION_PATTERNS:
-        hits.extend(match.group(0) for match in pattern.finditer(diff_text))
-    permission_hits = sorted(set(hits))
-    if diff_lines is None:
-        size_detail = "no diff size reported"
-    elif diff_lines > SHADOW_DIFF_LIMIT:
-        size_detail = (
-            str(diff_lines) + " changed lines exceed the " + str(SHADOW_DIFF_LIMIT)
-            + " line limit"
-        )
-    else:
-        size_detail = str(diff_lines) + " changed lines within the limit"
-    if coverage is None:
-        coverage_detail = "no coverage reported"
-    elif coverage < SHADOW_COVERAGE_MIN:
-        coverage_detail = "coverage " + str(coverage) + " below " + str(SHADOW_COVERAGE_MIN)
-    else:
-        coverage_detail = "coverage " + str(coverage) + " meets " + str(SHADOW_COVERAGE_MIN)
-    return [
+    found = [
         {
             "control": "path_rules", "triggered": tier == "high",
             "detail": ("high-tier paths: " + ", ".join(files)) if tier == "high"
             else ("paths start at tier " + tier),
         },
-        {
-            "control": "permission_detectors", "triggered": bool(permission_hits),
-            "detail": ("permission code: " + ", ".join(permission_hits)) if permission_hits
-            else "no permission code detected",
-        },
-        {
-            "control": "coverage_gate",
-            "triggered": coverage is None or coverage < SHADOW_COVERAGE_MIN,
-            "detail": coverage_detail,
-        },
-        {
-            "control": "diff_size_limit",
-            "triggered": diff_lines is None or diff_lines > SHADOW_DIFF_LIMIT,
-            "detail": size_detail,
-        },
     ]
+    # A control without its reading says nothing about the change, so it is left out (#899).
+    if diff_text is not None:
+        hits = sorted({match.group(0) for pattern in PERMISSION_PATTERNS for match in pattern.finditer(diff_text)})
+        found.append({
+            "control": "permission_detectors", "triggered": bool(hits),
+            "detail": ("permission code: " + ", ".join(hits)) if hits else "no permission code detected",
+        })
+    if coverage is not None:
+        low = coverage < SHADOW_COVERAGE_MIN
+        found.append({
+            "control": "coverage_gate", "triggered": low,
+            "detail": "coverage " + str(coverage) + (" below " if low else " meets ") + str(SHADOW_COVERAGE_MIN),
+        })
+    if diff_lines is not None:
+        big = diff_lines > SHADOW_DIFF_LIMIT
+        found.append({
+            "control": "diff_size_limit", "triggered": big,
+            "detail": str(diff_lines) + " changed lines " + ("exceed the " + str(SHADOW_DIFF_LIMIT) + " line limit" if big
+                                                            else "within the limit"),
+        })
+    return found
 
 
 def _feedback_view(row):

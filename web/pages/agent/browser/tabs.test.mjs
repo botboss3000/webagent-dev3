@@ -1,7 +1,7 @@
 // The tabs of the Browser page (tabs.js): links, making room, and what is kept.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { handDown, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
+import { CLOSED, createClosed, handDown, inUse, lastUsed, linked, toClose, toKeep, toSleep, visiting } from './tabs.js';
 
 const made = (id, chat, url, more = {}) => ({ id, chat, mine: false, used: id, seen: [url], kept: null, loaded: url, navigating: 0, tab: { url: () => url, title: () => 'T' + id, isDisposed: () => false }, ...more });
 
@@ -31,6 +31,39 @@ test('the agent’s longest unused tab makes room, never one the person needs', 
   assert.equal(toClose(tabs.slice(0, 2), tabs[0], none), undefined);
   assert.equal(lastUsed(tabs, 'c').id, 7);
   assert.equal(lastUsed(tabs, 'x'), undefined);
+});
+
+test('a tab of the run at work never closes to make room; one of an earlier run may', () => {
+  const tabs = [made(1, 'c', '', { run: { id: 'now', at: 1 } }), made(2, 'c', '', { run: { id: 'before', at: 1 } }), made(3, 'd', '', { run: { id: 'other', at: 1 } }), made(4, 'e')];
+  const runs = new Map([['c', 'now'], ['d', 'other']]);
+  const used = (live) => (entry) => inUse(entry, runs, (chat) => live.includes(chat));
+  assert.equal(toClose(tabs, null, used(['c', 'd'])).id, 2, 'not the one unused for longest');
+  assert.equal(toClose([tabs[0], tabs[2]], null, used(['c', 'd'])), undefined, 'rather none');
+  assert.equal(toClose(tabs, null, used([])).id, 1, 'its run is over');
+  const d = runs.get('d');
+  for (const unknown of [undefined, '']) {
+    runs.set('d', unknown);
+    assert.equal(inUse({ chat: 'd', run: { id: 'R1' } }, runs, () => true), true, 'the run at work is not known');
+  }
+  runs.set('d', d);
+  assert.equal(inUse({ chat: 'd', run: { id: '' } }, runs, () => true), true, 'the run that opened the tab was not known');
+  assert.equal(inUse({ chat: 'd', run: { id: 'older' } }, runs, () => true), false);
+  const lately = (minutes, knows) => inUse({ chat: 'f', run: { id: 'R', at: Date.now() - minutes * 60_000 } }, runs, () => false, () => knows);
+  assert.deepEqual([lately(5, false), lately(5, true), lately(40, false)], [true, false, false], 'a chat the page heard nothing about');
+});
+
+test('the agent hears once which of its tabs closed and why, and no address of the person’s', () => {
+  const closed = createClosed();
+  closed.note(made(4, 'c', 'https://a.example/secret?x=1', { driver: 'agent' }), CLOSED.room(20));
+  closed.note(made(5, 'c', 'https://private.example/', { driver: 'person' }), CLOSED.person());
+  closed.note(made(6, '', 'https://mine.example/'), CLOSED.person());
+  assert.match(closed.why('c', 4), /make room/);
+  assert.equal(closed.why('c', 6), '');
+  assert.equal(closed.why('d', 4), '', 'another chat’s');
+  const told = closed.tell('c');
+  assert.deepEqual(told, ['Tab 4 (a.example) is gone: it was closed to make room, because at most 20 tabs can be open and it was unused for longest.', 'Tab 5 is gone: the person closed it.']);
+  assert.deepEqual(closed.tell('c'), []);
+  assert.match(closed.why('c', 4), /make room/, 'a later call for it still says why');
 });
 
 test('the longest unused page goes to sleep, the person’s last', () => {

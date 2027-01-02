@@ -387,7 +387,7 @@ class RollbackTests(unittest.TestCase):
     def release(self,n,status="completed",archive=True):
         key=str(uuid.UUID(int=n));image="sha256:"+format(n,"064x");self.receipt(key,status,finished_at=1000+n)
         self.images[image]={"Id":image,"RepoTags":["webagent-v3-api-"+key+":latest"]}
-        for role in ("","-loop","-browser"):
+        for role in ("","-loop","-browser","-worker"):
             identity=format(n,"x")+role.strip("-")+"c"*(63-len(format(n,"x"))-len(role.strip("-")))+"0"
             identity=(identity*2)[:64];identity=re.sub("[^a-f0-9]","0",identity)
             self.containers[identity]={"Id":identity,"Name":"/webagent-dev-v3"+role+"-pre-build-"+key,"Image":image,"State":{"Status":"exited"}}
@@ -400,7 +400,7 @@ class RollbackTests(unittest.TestCase):
     def test_keeps_newest_releases_and_removes_older(self):
         made=[self.release(n)for n in range(1,8)];self.now+=7201
         r=self.guard.cleanup(True)["rollbacks"]
-        self.assertEqual((r["removed_containers"],r["removed_images"],r["removed_archives"]),(6,2,5))
+        self.assertEqual((r["removed_containers"],r["removed_images"],r["removed_archives"]),(8,2,5))
         for key,image in made[:2]:
             self.assertFalse(any(key in n for n in self.names()));self.assertNotIn(image,self.images)
         for key,image in made[2:]:
@@ -427,20 +427,20 @@ class RollbackTests(unittest.TestCase):
         r=self.guard.cleanup(True)["rollbacks"]
         self.assertEqual(r["removed_containers"],0)
         self.now+=7201;r=self.guard.cleanup(True)["rollbacks"]
-        self.assertEqual(r["removed_containers"],3);self.assertTrue(any(old[0]in n for n in self.names()))
+        self.assertEqual(r["removed_containers"],4);self.assertTrue(any(old[0]in n for n in self.names()))
         self.assertTrue((self.root/"rollback/administrator"/old[0]).exists())
     def test_dry_run_and_building_keep_images(self):
         made=[self.release(n)for n in range(1,7)];self.now+=7201
         r=self.guard.cleanup(False)["rollbacks"]
-        self.assertEqual(r["removed_archives"],4);self.assertEqual(len(self.containers),18)
+        self.assertEqual(r["removed_archives"],4);self.assertEqual(len(self.containers),24)
         self.receipt(str(uuid.uuid4()),"running");r=self.guard.cleanup(True)["rollbacks"]
-        self.assertEqual((r["removed_containers"],r["removed_images"]),(3,0));self.assertIn(made[0][1],self.images)
+        self.assertEqual((r["removed_containers"],r["removed_images"]),(4,0));self.assertIn(made[0][1],self.images)
     def test_shared_image_and_unknown_archive_files_kept(self):
         key,image=self.release(1);[self.release(n)for n in range(2,7)];self.now+=7201
         (self.root/"rollback/administrator"/key/"notes.txt").write_text("x")
         self.containers["e"*64]={"Id":"e"*64,"Name":"/other","Image":image,"State":{"Status":"exited"}}
         r=self.guard.cleanup(True)["rollbacks"]
-        self.assertEqual((r["removed_containers"],r["removed_images"],r["removed_archives"]),(3,0,3))
+        self.assertEqual((r["removed_containers"],r["removed_images"],r["removed_archives"]),(4,0,3))
         self.assertIn(image,self.images);self.assertTrue((self.root/"rollback/administrator"/key).exists())
     def test_reused_image_removed_by_its_tags(self):
         made=[self.release(n)for n in range(1,7)];key,image=made[0]

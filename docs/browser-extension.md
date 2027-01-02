@@ -23,6 +23,10 @@ A site works only once it runs a release with the extension's API and pages.
 Adding a site changes the manifests (and `host_permissions` in Chrome). Chrome then normally turns the
 extension off until the person accepts the new permission, and each person links again there.
 
+Firefox asks for data consent by itself. What the extension always sends is `required` in the manifest (`websiteContent`,
+`browsingActivity`); a login the person saves (`authenticationInfo`, since 0.22.0) is `optional`, so an update turns nothing
+off and Firefox asks at the first Save (`docs/browser-extension-takeover.md` "Saving a sign-in").
+
 ## Renaming
 
 The packed name is the brand's name ([docs/branding.md](branding.md)); `builds.js` puts it in place of
@@ -49,11 +53,23 @@ docs/roadmap/browser-control-merge.md).
 `read`, `scroll`, `close` (and `screenshot` during a draft check) and browser_input `click`, `type`, `press` with `ref`, `tab`, `clear`, `submit`; it needs
 0.10.0 (`own::SHARED_MIN`): the queued call is marked `shared` and `rules::offered_to` gives it only to an
 extension that new, also after `forget` returns it to the queue, so an older linked browser never takes it. Everything else is refused before it is queued, with the reason; nothing falls back to
-the server browser. A switch away from the own browser withdraws an action the extension has not taken yet (under
+the server browser, except that under My browser, then server a run goes on there once this browser is gone ([browser-page-away.md](browser-page-away.md)). A switch away from the own browser withdraws an action the extension has not taken yet (under
 the same gate as `ack`); one it took reports its result. Since broker task `browser-extension-removal` this is the
 only way an agent reaches the extension: the Browser Extension ability and its `browser_extension_status` and
 `browser_extension_action` tools are gone (see docs/roadmap/browser-control-merge.md, part 2b). Linked devices,
 consents, the install page and the Manage account page did not depend on the ability and are unchanged.
+
+## Failures, lost answers and tabs that are gone (0.21.0)
+
+- **Cause**: a failed action names it in one fixed word beside its text (`failure` in `core.js`; `kind` in `/result`). The server takes only the words
+  of `own::trouble` and gives them as `error_kind`, so the issue list tells failures apart without text of a website. An older extension gives
+  `extension_unknown`. `extension_taken_over` and `extension_not_agreed` are the person's choice and count as no fault.
+- **Lost answers** (`told` in `core.js`): while the app can't be reached, or fails for a moment as in a short lock of its database, the extension says again
+  that it took an action (5 times in about 5 seconds) and how it ended (7 times in about 40 seconds, 15 seconds for each answer). The server accepts the same browser twice (`ack`), and a result counts
+  once. No action is done again for it: without the server's yes it is not begun, and the app hears so. An outcome over 200 KB is told as `extension_too_large`.
+- **A tab that is gone**: the person closed it, the page closed itself, the person took it out of the agent's tabs, or its draft check ended (`goneText` in `guard.js`).
+  A call for it is refused with that reason. So is a call without `tab` when the tab the agent last worked in is gone: before 0.21.0 it silently went on in another of its
+  tabs, on a page the agent had not meant. When the agent closed its tab itself, its newest other tab is next. The extension closes no tab to make room.
 
 ## Packaging
 

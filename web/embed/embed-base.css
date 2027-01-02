@@ -17,3 +17,6 @@ body.wa-reader-open{display:flex;flex-direction:row-reverse}
 .wa-wiki-reader-body{flex:1;min-height:0;overflow:auto;padding:16px 20px 32px;line-height:1.6;overflow-wrap:anywhere}
 .wa-wiki-reader-body pre{overflow:auto}.wa-wiki-reader-body img{max-width:100%;height:auto}
 .wa-wiki-reader-body .wiki-link-missing,.wa-wiki-reader-note{color:var(--fg-3)}
+/* Until a pass tells who signed in on the website, the chat on screen is nobody's to read (website-pass.js). */
+[data-person-unsure] #chat-panel,[data-person-unsure] body>:not(.wa-embed-root){opacity:0!important;visibility:hidden;pointer-events:none}
+[data-person-unsure] #notice{padding:24px 16px 12px}#unsure-close{align-self:center;min-height:44px}

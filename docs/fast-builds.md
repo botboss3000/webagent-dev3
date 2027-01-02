@@ -99,7 +99,7 @@ part is tested, but not yet seen in a real release.
   The way there is a much smaller top-level program.
 - No full release follows a quick one by itself.
 - A quick release that goes live with the documentation tests last has not been measured.
-- How often a release that went live early is taken back is not known: so far only the rehearsal below was.
+- How often a release that went live early is taken back is not known: so far only the rehearsal above was.
 - Without the sidekick a release may go live early too, as long as its tests can be followed on the server. How much that
   saves is not measured: `ebd3043b`, the one trial without it, waited for every test.
 - The sidekick is on Wi-Fi. A loss during a test run still costs that run; only the time after it is saved.

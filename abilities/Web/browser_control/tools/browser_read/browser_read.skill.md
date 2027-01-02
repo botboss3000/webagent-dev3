@@ -12,7 +12,7 @@ filled in; grey areas are parts from websites that are not allowed. There every 
 There the person sees what you do and can take over a tab by clicking, typing or scrolling in it. A call then
 waits up to a minute; if they keep the tab it is refused with nothing done: end your turn and say in the
 chat that you go on when they send a message. After they had control, `read` before you click, type or press.
-When they close the app, a call waits for them, then fails with `app_closed` and nothing done: no more browser calls, finish
+When they close the app, or their own browser while you work there, a call waits for them, then fails with `app_closed` and nothing done: no more browser calls, finish
 what needs none, and end your turn with what is done, what is left and that you go on when they are back.
 With `moved_to: server` instead, go on at once: `navigate` in the server browser to the exact address; old tab numbers and refs are gone.
 For what only they can do (a password, a code, a robot check), or want to do themselves, call `your_turn` with `text`, one
@@ -29,7 +29,7 @@ names the tool to use.
 
 | action | key arguments | returns |
 | --- | --- | --- |
-| navigate | url, signed_in, preview_task | url, ready, ready_ms, previewing, preview_left_out |
+| navigate | url, signed_in, preview_task | url, ready, ready_ms, site_login, previewing, preview_left_out |
 | read | selector, offset | text, page_errors, url, next_offset when truncated |
 | wait_for | condition, selector, text, timeout_ms, quiet_ms | met, elapsed_ms, since_last_action_ms |
 | delay | ms | waited_ms |
@@ -65,6 +65,9 @@ steps never run in a script.
   only when its address is allowed and sign-in is enabled, and only on allowed pages and the current conversation; links outside
   the site policy are refused before a click.
 - This app's `/handover` links are for the person alone and never open here.
+- Once a vault value was typed on a website, the server browser leaves it out of everything it returns, takes no picture
+  while the page shows a typed password or code, and lets a selector compare `aria-label`, `placeholder` and `alt` only whole (`=`). `wait_for` with `text` then
+  wants the words as `read` returns them, also where the page draws them in capitals.
 - App pages are long: on the server browser read with a `selector`. A `read` without one also returns `areas`
   (main regions, each with a selector and text length); read the one you need next. The other two browsers take no
   selector: read, then go on with `offset`.
@@ -95,6 +98,11 @@ steps never run in a script.
   closed, and only your own conversation opens. It works in all three browsers; the server browser also needs the app's address
   on the allowed sites, and the person's own browser only looks (read, scroll, screenshot; no press or typing) in a tab of its own. After a new edit wait about 3 seconds and navigate again. Without it you always see
   the release, also when the user has the live preview on.
+- `app_signed_in` in a result of the server browser is only about this app: whether the browser is signed in to it. For another website
+  `site_login` says what became of a saved sign-in (`restored`, `signed_in_again`, `expired`); without it, the page's own text tells.
+- `browser_closed` in a result of the server browser: the chat's earlier browser was closed because it was not used for a while, and why. Navigate again.
+- In the person's own browser a call whose tab is gone is refused with the reason (`extension_no_tab`), also when you name no tab. Call `tabs` and name the one to go on in, or `open` the address again.
+- In the browser inside the app, `closed_tabs` in a result names tabs that closed without you, and why. Open the address again only if you still need it.
 - Test account: after Diagnostics `test_login`, an app navigation opens as that account
   (results name it in `signed_in_as`; `user_id` is the browser's owner). Call `test_login`
   in one step and browser calls in a later step, never together. Use its `test_agent_id` for agent pages, never a real agent.

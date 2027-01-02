@@ -21,6 +21,9 @@ import { vibrationConfigReady, getVibrationConfig } from '../components/vibrate/
 import { createSuggestionStore } from './triggers.js';
 import { createWidgetBrowser } from './browser.js';
 import { createClosedChat } from './closed-chat.js';
+import { createWebsitePass, NOT_CONFIRMED, SIGN_IN_THERE } from './website-pass.js';
+import { clearConversations } from '../chat/core/conversation-cache.js';
+import { forgetDrafts } from '../chat/core/composer-draft.js';
 import { isLiveRunStatus } from '../chat/core/run-status.js';
 import { enterContinuesList, toDisplayBullets } from '../chat/core/composer-lists.js';
 import { carouselHost, makeCarousel } from '../components/carousel/carousel.js';
@@ -40,11 +43,18 @@ const namespace = 'webagent.widget', version = 1, channel = crypto.randomUUID();
 // The loader ignores events before the ready handshake, so ones sent earlier (the card's look) wait for it.
 let readySent = false;
 const early = [];
-const emit = (event, data = {}) => {
-  const message = { namespace, version, type: 'event', channel, event, data };
+const post = (type, data) => {
+  const message = { namespace, version, type, channel, ...data };
   if (readySent) parent.postMessage(message, hostOrigin);
   else early.push(message);
 };
+const emit = (event, data = {}) => post('event', { event, data });
+/** The bubble beside the chat button, about chat `id`; none while it is unsure who would read it (`hide` below). */
+function announce(id, flag, text) {
+  if ('personUnsure' in document.documentElement.dataset) return;
+  noted = id;
+  emit('attention', { session_id: id, flag, note: text });
+}
 // The chat sits in the website's corner window: the header's window buttons show (header.css) and
 // their chat:window events go to the website's loader, which moves, minimizes or closes it.
 document.documentElement.dataset.chatWindow = 'yes';
@@ -98,7 +108,7 @@ async function publicRequest(path, body) {
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
   });
   const value = await response.json().catch(() => ({}));
-  if (!response.ok) throw Error(value.error || value.message || 'Embedded chat unavailable');
+  if (!response.ok) throw Object.assign(Error(value.error || value.message || 'Embedded chat unavailable'), { status: response.status });
   return value;
 }
 
@@ -146,6 +156,17 @@ async function resume() {
   return false;
 }
 
+/** The sign-in this browser can have without the person: the website's pass first, else a token kept here. */
+async function reconnect() {
+  if (website.on) {
+    const result = await website.attempt();
+    if (result === 'in') return true;
+    if (website.known()) return false;
+    if (credential && Date.now() / 1000 < expires) return true;
+  }
+  return resume();
+}
+
 /** Bearer requests in the shape the chat client expects; a 401 drops the credential. */
 async function request(path, method = 'GET', body) {
   if (credential && Date.now() / 1000 >= expires && !authBusy) await refresh();
@@ -190,6 +211,41 @@ const descriptor = await publicRequest('/embed/' + encodeURIComponent(agentId) +
 // The server names the website's guests: agents with the same accounts share them, others never meet.
 const SITE_GUEST_KEY = 'webagent.widget.guest:' + descriptor.guest_scope;
 const RESUME_KEYS = [RESUME_KEY, SITE_GUEST_KEY];
+// People signed in on the website itself come in with a pass of its server (docs/website-sign-in.md).
+const PERSON_KEY = 'webagent.widget.person:' + agentId + ':' + hostOrigin;
+const website = createWebsitePass({
+  on: descriptor.sign_in?.website === true,
+  key: PERSON_KEY,
+  post,
+  enter: (pass) => publicRequest('/embed/' + encodeURIComponent(agentId) + '/identify', { origin: hostOrigin, pass, guest_token: readKey(SITE_GUEST_KEY) || undefined }),
+  shown: () => (root.dataset.session && identity.user_id) || '',
+  async arrived(value, same) {
+    // A guest who signed in goes on as that person: the guest's tokens have nobody any more.
+    for (const key of RESUME_KEYS) writeKey(key, '');
+    if (same && root.chatControl) { adopt(value); return; }
+    // No chat is open while the new sign-in asks for things: a refused request would wait for the sign-in it belongs to.
+    const typed = root.querySelector('.composer-input')?.value || '';
+    root.disconnectChat?.();
+    root.disconnectChat = null;
+    if (typed) setDraft(typed);
+    await connected(value);
+  },
+  clear: forgetHere,
+  restart: startAgain,
+  hide(hidden) {
+    document.documentElement.toggleAttribute('data-person-unsure', hidden);
+    document.getElementById('chat-panel').inert = hidden;
+    if (hidden) emit('attention-clear');
+    note(hidden ? 'Checking who is signed in on this website…' : '');
+    document.getElementById('unsure-close')?.remove();
+    // The chat's own Close is hidden with it; a chat inside the page's own box has none.
+    if (!hidden || params.get('layout') === 'inline') return;
+    const close = Object.assign(document.createElement('button'), { id: 'unsure-close', type: 'button', className: 'btn', textContent: 'Close' });
+    close.addEventListener('click', () => emit('close'));
+    document.getElementById('notice').after(close);
+  },
+  renew: () => refresh(),
+});
 const access = await publicRequest('/auth/access-mode').catch(() => ({ guest_access: false }));
 
 // A website that shows the chat as a side panel (its own data-layout, else the agent owner's choice): the header
@@ -242,6 +298,8 @@ systemLight.addEventListener('change', () => { if (hostTheme === 'auto') { apply
 
 const transport = {
   connect: false,
+  // The website ends the sign-in of its people, so nothing of their chats stays in this browser.
+  get keepCopy() { return !website.here; },
   request,
   // Share, Request help and People work here as in the app. The website's page gets no command and no event for them.
   sharing: true,
@@ -265,7 +323,7 @@ const browser = createWidgetBrowser({
   openChat: (id) => openSession(id),
   visible: () => windowOpen(),
   // Behind the closed window the website's page may say that something is asked, never what or where.
-  asks: (id) => { if (!windowOpen()) { noted = id; emit('attention', { session_id: id, flag: 'needs_input', note: 'The agent asks you something' }); } },
+  asks: (id) => { if (!windowOpen()) announce(id, 'needs_input', 'The agent asks you something'); },
 });
 await mountChat(root, 'widget', agentId, transport, null, descriptor.agent);
 // The chat's sample messages are for the app's preview; the widget starts empty.
@@ -295,7 +353,7 @@ const ENDED = ['completed', 'failed', 'cancelled', 'stopped'];
 const closedChat = createClosedChat({
   key: 'webagent.widget.closed:' + agentId + ':' + hostOrigin,
   read: (id) => request('/sessions/' + encodeURIComponent(id) + '?view=news'),
-  tell: (id, { flag, note: text }) => { noted = id; emit('attention', { session_id: id, flag, note: text }); },
+  tell: (id, { flag, note: text }) => announce(id, flag, text),
 });
 const windowOpen = () => root.dataset.embedVisible === 'true';
 /** The chat on screen as its window closes, or as the visitor leaves the page with it open. */
@@ -406,8 +464,35 @@ function watchStarters() {
 }
 watchStarters();
 
-// A returning visitor reconnects at once; a first visit still creates nothing until they type.
-void refresh();
+// A returning visitor reconnects at once; a first visit still creates nothing until they type. Somebody signed in
+// on the website comes in when they open the chat, so looking at pages alone makes no account for them either.
+if (!website.on || website.known() || RESUME_KEYS.some(readKey)) void website.switchedOff().then(refresh);
+
+/** Removes everything this browser keeps of the chat and the people who used it here. */
+async function forgetHere(person) {
+  for (const key of RESUME_KEYS) writeKey(key, '');
+  suggestions.forget();
+  closedChat.forget();
+  try { sessionStorage.removeItem(VISIT_KEY); } catch { /* storage blocked */ }
+  forgetDrafts();
+  await Promise.all([clearConversations(), browser.forget(person)]);
+}
+/** Nobody is in this chat any more: it goes from the screen at once, ends on the server and loads afresh. */
+async function startAgain(person) {
+  const used = credential;
+  document.body.style.visibility = 'hidden';
+  root.disconnectChat?.();
+  browser.end();
+  credential = null;
+  clearAssets();
+  delete root.dataset.session;
+  // A server that does not answer holds nothing up; the credential then ends by its time.
+  const ended = used && fetch('/api/v3/embed/' + encodeURIComponent(agentId) + '/sign-out', {
+    method: 'POST', credentials: 'omit', keepalive: true, headers: { Authorization: 'Bearer ' + used }, signal: AbortSignal.timeout(5000),
+  }).catch(() => {});
+  await Promise.all([ended, forgetHere(person)]);
+  location.reload();
+}
 
 // The conversation on screen, for this visit only (this tab): the website's next page opens the same one.
 const VISIT_KEY = 'webagent.widget.session:' + agentId + ':' + hostOrigin;
@@ -502,7 +587,7 @@ function guest() {
 
 /** Renews an expired or revoked credential from the resume token, once at a time. */
 function refresh() {
-  refreshing ||= (async () => { authBusy = true; try { return await resume(); } finally { authBusy = false; refreshing = null; } })();
+  refreshing ||= (async () => { authBusy = true; try { return await reconnect(); } finally { authBusy = false; refreshing = null; } })();
   return refreshing;
 }
 
@@ -512,6 +597,8 @@ async function ensureAuthenticated() {
   while (admitting || refreshing) await (admitting || refreshing);
   if (credential && Date.now() / 1000 < expires) return;
   if (await refresh()) return;
+  if (website.known()) throw Error(NOT_CONFIRMED);
+  if (website.on && !(access.guest_access && descriptor.visitors)) throw Error(SIGN_IN_THERE);
   if (descriptor.guests_only && !(access.guest_access && descriptor.visitors)) throw Error('This chat takes no visitors at the moment');
   if (!(access.guest_access && descriptor.visitors)) throw Object.assign(Error('Sign in to send your message'), { signIn: true });
   await guest();
@@ -576,6 +663,7 @@ function connectJoined() {
 }
 
 function login(command = 'login') {
+  if (website.on) { note(website.here ? 'You are signed in with your account on this website.' : SIGN_IN_THERE); return; }
   // An agent with accounts of its own: signing in to them is for its chat in the app.
   if (descriptor.guests_only) { note('There is no sign-in here. Send a message to chat as a guest.'); return; }
   const register = command === 'signup';
@@ -636,6 +724,7 @@ async function action(command, args) {
     if (typeof args.visible !== 'boolean') throw Error('Visibility must be boolean');
     const wasOpen = windowOpen();
     root.dataset.embedVisible = String(args.visible);
+    if (args.visible && website.on && !credential) void refresh();
     if (args.visible) closedChat.opened();
     else if (wasOpen && root.dataset.session) closedChat.closed(...asItCloses());
     document.dispatchEvent(new Event('v3:chat-visibility'));
@@ -738,6 +827,43 @@ function setDraft(text) {
   field.dispatchEvent(new Event('input', { bubbles: true }));
 }
 
+// The website's sign-in, outside the commands below (website-pass.js): its passes, and word that somebody signed in
+// or out there.
+window.addEventListener('message', (event) => {
+  const m = event.data;
+  if (event.source !== parent || event.origin !== hostOrigin || m?.namespace !== namespace || m.version !== version
+    || m.channel !== channel || typeof m.id !== 'string' || m.id.length > 128) return;
+  if (m.type === 'pass') { website.answer(m); return; }
+  if (m.type !== 'identify' && m.type !== 'sign-out') return;
+  const reply = (result) => parent.postMessage({ namespace, version, type: 'result', channel, id: m.id, ...result }, hostOrigin);
+  if (m.type === 'sign-out') {
+    // Answered first: the chat loads again, and the loader gives up what it still waits for.
+    reply({ ok: true, result: { signed_out: true } });
+    void website.leave();
+    return;
+  }
+  if (!website.on) { reply({ ok: false, error: 'Sign-in from this website is not switched on for this agent.' }); return; }
+  // Nobody who only looks at the page gets an account: they come in when they open the chat.
+  if (!windowOpen() && !credential && !website.known()) { reply({ ok: true, result: { signed_in: false } }); return; }
+  website.doubt();
+  void (async () => {
+    while (admitting || refreshing) await (admitting || refreshing).catch(() => {});
+    // A sign-in that was under way may have used a pass from before.
+    website.doubt();
+    await refresh();
+    if (website.known() && !website.confirmed) {
+      if (website.here) note(NOT_CONFIRMED);
+      throw Error(NOT_CONFIRMED);
+    }
+    return { signed_in: website.confirmed };
+  })().then((result) => reply({ ok: true, result }), (error) => reply({ ok: false, error: error.message }));
+});
+
+// Signed out, or somebody else came in, in another tab of this browser: this one shows that person's chat no longer.
+window.addEventListener('storage', (event) => {
+  if (event.key === PERSON_KEY || event.key === null) void website.elsewhere((event.key && event.newValue) || '');
+});
+
 // Parent commands run one at a time; a bounded receipt journal replays identical IDs and
 // rejects a reused ID with changed input.
 const receipts = new Map();
@@ -772,6 +898,7 @@ window.addEventListener('message', (event) => {
 window.addEventListener('pagehide', () => {
   if (windowOpen() && root.dataset.session) closedChat.closed(...asItCloses());
   closedChat.stop();
+  website.stop();
   wikiReader.destroy();
   browser.end();
   authWatch?.cancel();

@@ -59,7 +59,7 @@ browser on the server) and Browser Extension (the person's own Chrome or Firefox
   `both`, all offered since B2b-2b. Under `both` the chat's controls (`GET /api/v3/sessions/{id}/controls`, field
   `browser`: the browser in use, who chose it and the agent's reason; null under one browser) feed the Browser row in
   Chat options (`web/chat/controls/browser/`), which calls `PUT /api/v3/sessions/{id}/browser`. The row is the `chat.browser` control (`Action::Browser`, members by default): without it the controls carry no `browser` and the route answers 403, and a joined person who sees only a part of the chat gets neither. In a chat with several people, Own always means the browser of whoever sent the message being answered (`host.actor()`), never of the person who chose it. Choosing Own with no linked browser online shows how to install the extension; the chat never falls back to the server browser. The Abilities page
-  shows, under `own` or `both`, a row per tool for the person's own browser (`web/pages/agent/abilities/own-levels.js`)
+  shows, under `own`, `both` or `own_server`, a row per tool for the person's own browser (`web/pages/agent/abilities/own-levels.js`)
   that saves `own_<tool>` on the selected level, or removes it for the default; sign-in offers only Off. On the server
   browser a `clear` or `submit` refusal says what to do there instead (leave `clear` out, typing adds to the field's
   text; press Enter as its own step). A missing setting means the server browser. Settings saved before a newer

@@ -76,6 +76,10 @@ async fn forward_verdict(
 #[cfg(feature = "administrator")]
 const BROKER_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// The pause before a read is sent to a restarting build broker again.
+#[cfg(feature = "administrator")]
+const BROKER_RETRY_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// Sends one audit request to the build broker; a failed tool result when it is unreachable,
 /// slow or refuses.
 #[cfg(feature = "administrator")]
@@ -89,14 +93,25 @@ async fn call_broker(
     let fingerprint = json!(crate::digest(&json!(["v3_build_audit", user])));
     let session = webagent_administration::dashboard::DASHBOARD_SESSION;
     let identity = webagent_administration_host::trusted(user, session, &fingerprint, true);
-    let call = crate::tools::execute_host_trusted(
-        "v3_build_audit",
-        request,
-        session,
-        &app.build_socket,
-        Some(identity),
-        cancel,
-    );
+    // A restarting broker drops the call: a read is safe to ask again until the time is up.
+    let read_only = request["action"] == "task_view";
+    let call = async {
+        loop {
+            let answer = crate::tools::execute_host_trusted(
+                "v3_build_audit",
+                request,
+                session,
+                &app.build_socket,
+                Some(identity.clone()),
+                cancel.clone(),
+            )
+            .await;
+            if answer.is_ok() || !read_only || cancel.is_cancelled() {
+                break answer;
+            }
+            tokio::time::sleep(BROKER_RETRY_WAIT).await;
+        }
+    };
     let response = match tokio::time::timeout(BROKER_CALL_TIMEOUT, call).await {
         Err(_) => return Err(broker_timeout(name)),
         Ok(Err(error)) => {

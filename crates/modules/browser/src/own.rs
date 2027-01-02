@@ -13,6 +13,37 @@ pub const SHARED_MIN: (u32, u32, u32) = (0, 10, 0);
 /// check's view-only sign-in (`draft.js`, 0.19.0).
 pub const DRAFT_MIN: (u32, u32, u32) = (0, 19, 0);
 
+/// Why an action failed in the extension (`failure` in `core.js`, since 0.21.0), in one fixed word for
+/// the result's `error_kind`: the error's own text can quote a website and never reaches the issue
+/// list. `extension_taken_over` and `extension_not_agreed` are the person's own choice.
+const TROUBLES: [&str; 16] = [
+    "extension_arguments",
+    "extension_changed",
+    "extension_draft",
+    "extension_failed",
+    "extension_no_picture",
+    "extension_no_tab",
+    "extension_not_agreed",
+    "extension_not_appeared",
+    "extension_not_loaded",
+    "extension_not_started",
+    "extension_refused",
+    "extension_setting",
+    "extension_site",
+    "extension_taken_over",
+    "extension_too_large",
+    "extension_unknown",
+];
+
+/// The one of them an extension's answer names with `kind`; `extension_unknown` for anything else,
+/// as from an older extension.
+pub fn trouble(kind: &Value) -> &'static str {
+    TROUBLES
+        .into_iter()
+        .find(|known| kind == known)
+        .unwrap_or("extension_unknown")
+}
+
 /// Where the draft check in the own browser of `user` with `agent` is noted, as in
 /// [`crate::page::draft`].
 pub fn draft(user: &str, agent: &str) -> String {
@@ -203,9 +234,120 @@ pub fn server_args(tool: &str, args: &Value) -> Result<Value, String> {
     Ok(args)
 }
 
+/// What a call says that the person's linked browser did not take although it is open.
+pub const NOT_TAKEN: &str = "The person's browser is open, but its extension did not take this action, so nothing was done. If the browser was closed meanwhile, its earlier tabs are not yours any more: call tabs, or open the address again";
+
+/// What the agent hears when the person's browser stayed away; `waited` minutes, or `None` when an
+/// earlier call of its run did the waiting.
+#[must_use]
+pub fn away(waited: Option<u64>) -> String {
+    let waited = match waited {
+        Some(1) => " for 1 minute".to_owned(),
+        Some(minutes) => format!(" for {minutes} minutes"),
+        None => String::new(),
+    };
+    format!("The browser you use is the person's own, with the extension, and it did not answer{waited}: they closed it, their computer sleeps or the connection is lost. Nothing was done. Do not call the browser again now. First finish what needs no browser. Then end your turn: say what is done, what is left, that they should open their browser (Chrome or Firefox) again, and that you go on when they press Continue or send a message.")
+}
+
+/// What the agent hears when its run for `user` goes on in the server browser because the person's
+/// own browser stayed away; `tabs` as in [`crate::page::moved`].
+#[must_use]
+pub fn moved(waited: u64, tabs: &Value, user: &str) -> String {
+    let minutes = if waited == 1 { "minute" } else { "minutes" };
+    let open = crate::page::last_open(tabs, user);
+    format!("The person's own browser did not answer for {waited} {minutes}: they closed it, their computer sleeps or the connection is lost, so this call did nothing. Until your turn ends, your browser tools work in the server's browser instead. Go on there: open the exact address you need with browser_read navigate; do not use tab numbers or refs from before, and target elements with selector. What was typed into forms is not carried over, nor is a sign-in of their own browser: only one they saved for this app is used when you navigate there. When a result has `site_login` expired, or the page itself asks for a sign-in, tell the person which website needs it and do not try to go round it; `app_signed_in` is about this app only. If the outcome of an earlier step is unknown, look on the website first whether it happened, and never repeat it unchecked; if you cannot see it there, do not repeat it and say so. Tell the person in one sentence that you go on in the server's browser because theirs is not open. {open}")
+}
+
+/// Notes which browser answered the last call of `run`, and whether the person had taken it over
+/// then ([`gone`]). `call` is the call's record: it says so also when what the call did is unknown.
+#[must_use]
+pub fn answered(run: &str, call: &Value) -> Value {
+    json!({"run":run,"device":call["device"],"taken":call["kind"] == "extension_taken_over"})
+}
+
+/// Whether the browser `run` works in is away, so that the run may go on elsewhere. `before` and
+/// `after` are the ids of the linked browsers when the wait began and now: one unlinked meanwhile
+/// was taken back by the person, and so was the one that [`answered`] `last` when it is not linked
+/// any more or the person had taken it over.
+#[must_use]
+pub fn gone(last: &Value, run: &str, before: &[&str], after: &[&str]) -> bool {
+    let of_run = last["run"] == run;
+    let taken_back =
+        of_run && (last["taken"] == true || !after.iter().any(|device| last["device"] == **device));
+    !before.is_empty() && !taken_back && before.iter().all(|device| after.contains(device))
+}
+
+/// What the agent is asked with the first result of a chat in the person's own browser; `goes_on`
+/// when it may move to the server.
+#[must_use]
+pub fn keep_open(minutes: u64, goes_on: bool) -> String {
+    let wait = if minutes == 1 {
+        "a minute".to_owned()
+    } else {
+        format!("{minutes} minutes")
+    };
+    let then = if goes_on {
+        "you go on in the server's browser, where what was typed is missing, and so are sign-ins they did not save for this app"
+    } else {
+        "you stop there"
+    };
+    format!("Tell the person now, once in this chat, in one short sentence of your own beside your next step: you work in their own browser, so they should keep it open until you are done; if it is closed for more than {wait}, {then}. Do not wait for an answer.")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The words of the extension itself are all known here, and nothing else gets through.
+    #[test]
+    fn a_failure_in_the_extension_has_one_fixed_word() {
+        for known in TROUBLES {
+            assert_eq!(trouble(&json!(known)), known);
+        }
+        for other in [
+            Value::Null,
+            json!("page_site"),
+            json!("https://a.test/?code=1"),
+        ] {
+            assert_eq!(trouble(&other), "extension_unknown");
+        }
+        let core = include_str!("../../../../web/browser-extension/core.js");
+        let mut used = 0;
+        for line in core.lines().filter_map(|line| line.split_once("failure(")) {
+            let line = line.1;
+            for (at, _) in line.match_indices(", '") {
+                let Some((word, rest)) = line[at + 3..].split_once('\'') else {
+                    continue;
+                };
+                if !word.is_empty()
+                    && word.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
+                    && (rest.starts_with(')') || rest.starts_with(", "))
+                {
+                    let word = format!("extension_{word}");
+                    assert_eq!(trouble(&json!(word)), word, "{line}");
+                    used += 1;
+                }
+            }
+        }
+        assert!(used > 20, "{used}");
+    }
+
+    #[test]
+    fn a_browser_the_person_took_back_is_not_gone() {
+        let none = Value::Null;
+        assert!(gone(&none, "r", &["x"], &["x"]));
+        assert!(!gone(&none, "r", &[], &[]), "none linked");
+        assert!(!gone(&none, "r", &["x", "old"], &["old"]), "unlinked");
+        let worked = answered("r", &json!({"device":"x"}));
+        assert!(gone(&worked, "r", &["x", "old"], &["x", "old"]));
+        assert!(!gone(&worked, "r", &["old"], &["old"]), "unlinked before");
+        assert!(gone(&worked, "next", &["old"], &["old"]), "another run");
+        let taken = answered(
+            "r",
+            &json!({"device":"x","started":true,"kind":"extension_taken_over"}),
+        );
+        assert!(!gone(&taken, "r", &["x"], &["x"]), "taken over");
+    }
 
     #[test]
     fn a_task_preview_opens_only_with_navigate() {
