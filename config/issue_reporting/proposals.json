@@ -1,0 +1,4 @@
+{
+  "_instructions": "Ability proposals, read live by the API on every proposal (crates/modules/issue_reporting/src/proposals.rs, docs/ability-proposals.md). open_per_user: how many open proposals (not done or declined) one user may have; the next is refused until one ends. 1 to 50. An edit that does not validate is refused and the last good version stays in use.",
+  "open_per_user": 5
+}

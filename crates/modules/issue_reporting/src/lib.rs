@@ -22,6 +22,9 @@ pub const TOOL_MANAGE: &str = "issue_manage";
 
 /// The kinds an entry may use, each with its own required fields.
 pub const KINDS: &[&str] = &["bug", "improvement", "friction"];
+/// The table's kind rule: [`KINDS`] and [`proposals::KIND`], which only the proposal route files.
+pub(crate) const KIND_RULE: &str =
+    "CHECK(kind IN ('bug','improvement','friction','ability_proposal'))";
 /// The statuses an entry may hold. Validated here, not by the table: the set is workflow
 /// state that grows by design, and a table constraint would force a rebuild each time.
 pub const STATUSES: &[&str] = &[
@@ -220,7 +223,7 @@ CREATE TABLE IF NOT EXISTS features(
 CREATE TABLE IF NOT EXISTS entries(
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   feature_id INTEGER NOT NULL REFERENCES features(id),
-  kind TEXT NOT NULL CHECK(kind IN ('bug','improvement','friction')),
+  kind TEXT NOT NULL CHECK(kind IN ('bug','improvement','friction','ability_proposal')),
   status TEXT NOT NULL DEFAULT 'open',
   priority TEXT NOT NULL DEFAULT 'normal' CHECK(priority IN ('high','normal','low')),
   title TEXT NOT NULL,
@@ -556,8 +559,12 @@ pub fn check_read(args: &ReadArgs) -> Option<String> {
     match args.action.trim() {
         "search" => {
             if let Some(kind) = args.kind.as_deref().map(str::trim) {
-                if !KINDS.contains(&kind) {
-                    return Some(format!("kind must be one of {}", KINDS.join(", ")));
+                if !KINDS.contains(&kind) && kind != proposals::KIND {
+                    return Some(format!(
+                        "kind must be one of {}, {}",
+                        KINDS.join(", "),
+                        proposals::KIND
+                    ));
                 }
             }
             if let Some(status) = args.status.as_deref().map(str::trim) {
@@ -1049,6 +1056,9 @@ impl Issues {
                     let pool = webagent_storage::pool::open_pool(&path, false, false).await?;
                     sqlx::raw_sql(SCHEMA).execute(&pool).await?;
                     sqlx::raw_sql(attempts::SCHEMA).execute(&pool).await?;
+                    // Databases made before ability proposals allow only three kinds.
+                    proposals::widen_kinds(&pool).await?;
+                    sqlx::raw_sql(proposals::SCHEMA).execute(&pool).await?;
                     // Databases made before occurrence pointers or hit counts lack the column.
                     for (column, definition) in [
                         ("meta", "TEXT NOT NULL DEFAULT '{}'"),
@@ -1783,6 +1793,7 @@ impl Issues {
         })
         .collect::<Vec<_>>();
         let causes = self.causes(entry, &occurrences).await?;
+        let proposers = self.proposers(entry).await?;
         let attempts = self.recent_attempts(entry).await?;
         Ok(Some(json!({
             "entry": {
@@ -1814,6 +1825,7 @@ impl Issues {
             "occurrences": occurrences,
             "comments": comments,
             "links": links,
+            "proposers": proposers,
         })))
     }
 
@@ -2089,6 +2101,7 @@ impl Issues {
             .bind(now)
             .execute(&self.pool)
             .await?;
+        self.move_proposers(entry, into).await?;
         Ok(json!({
             "action": "merge",
             "merged": true,
@@ -3223,6 +3236,7 @@ fn excerpt(text: &str, limit: usize) -> String {
 
 pub mod attempts;
 pub mod consent;
+pub mod proposals;
 pub mod system;
 
 #[cfg(test)]

@@ -84,7 +84,9 @@ async fn sampled_routes_answer_from_the_per_address_limiter() {
         let (method, pattern) = line.split_once(' ').expect("METHOD PATH");
         // One address per row (an IPv4 address is its own group), so rows do not share a count.
         let peer: std::net::SocketAddr = format!("198.18.{}.1:40000", index + 1).parse().unwrap();
-        for attempt in 0..=ALLOWED {
+        // A lane such as the Browser page's has a multiple of the API's cap.
+        let allowed = ALLOWED * u64::from(crate::request_limits::address_lane(pattern).1);
+        for attempt in 0..=allowed {
             let mut request = Request::builder()
                 .method(method)
                 .uri(concrete(pattern))
@@ -95,7 +97,7 @@ async fn sampled_routes_answer_from_the_per_address_limiter() {
                 .extensions_mut()
                 .insert(axum::extract::ConnectInfo(peer));
             let response = router.clone().oneshot(request).await.expect("response");
-            if attempt < ALLOWED {
+            if attempt < allowed {
                 assert_ne!(
                     response.status(),
                     StatusCode::TOO_MANY_REQUESTS,

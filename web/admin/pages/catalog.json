@@ -73,8 +73,8 @@
     },
     {
       "id": "issues",
-      "title": "Issues",
-      "description": "Search, filter and resolve the shared issue tracker.",
+      "title": "Issues & Requests",
+      "description": "Search, filter and resolve the shared issue tracker and users' ability proposals.",
       "panelId": "app-issues-page",
       "order": 25,
       "admin": true,

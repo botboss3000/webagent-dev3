@@ -50,6 +50,7 @@ DELETE /api/v3/sessions/{sid}/queued/{message_id}
 DELETE /api/v3/usage/models/analytics
 GET /admin/events
 GET /admin/events/stream
+GET /api/v3/ability-proposals
 GET /api/v3/abilities
 GET /api/v3/actions
 GET /api/v3/admin/ability-drift
@@ -281,6 +282,7 @@ PATCH /api/v3/push/devices/{id}
 PATCH /api/v3/sessions/{id}
 PATCH /api/v3/sessions/{id}/messages/{mid}/delivery
 PATCH /api/v3/wiki/articles/{slug}
+POST /api/v3/ability-proposals
 POST /api/v3/actions/{id}/resolve
 POST /api/v3/admin/ability-drift/dismiss
 POST /api/v3/admin/ability-drift/rebuild
@@ -315,6 +317,7 @@ POST /api/v3/admin/host/files/revoke
 POST /api/v3/admin/host/requests/{id}/decision
 POST /api/v3/admin/issues/manage
 POST /api/v3/admin/issues/write
+POST /api/v3/admin/issues/{id}/proposal
 POST /api/v3/admin/lessons/candidates
 POST /api/v3/admin/lessons/flags/{id}/decide
 POST /api/v3/admin/live-preview

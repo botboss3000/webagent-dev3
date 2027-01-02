@@ -1,0 +1,19 @@
+{
+  "_instructions": "Setting descriptors for the configuration composer (see config/configuration/settings-catalog.json). Current values are always read live; descriptors hold no defaults. Ability proposals are described in docs/ability-proposals.md.",
+  "settings": [
+    {
+      "id": "issue_reporting.ability_proposals.open_per_user",
+      "description": "How many open ability proposals (not done or declined) one app user may have at once. The next proposal is refused until one ends.",
+      "type": "integer",
+      "pointer": "/open_per_user",
+      "layers": ["app"],
+      "examples": ["let users have 10 open ability proposals", "allow only 2 ability requests per person"],
+      "areas": ["issues", "abilities", "limits"],
+      "unit": "proposals",
+      "min": 1,
+      "max": 50,
+      "bounds": "validator"
+    }
+  ],
+  "excluded": {}
+}

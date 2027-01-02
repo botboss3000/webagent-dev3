@@ -122,6 +122,10 @@
       "descriptors": "config/notifications/app-messages.settings.json"
     },
     {
+      "config": "config/issue_reporting/proposals.json",
+      "descriptors": "config/issue_reporting/proposals.settings.json"
+    },
+    {
       "config": "config/notifications/mail.json",
       "descriptors": "config/notifications/mail.settings.json"
     },

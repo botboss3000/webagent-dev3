@@ -1,7 +1,7 @@
 ---
 status: living
 covers: crates/modules/issue_reporting/**, abilities/*/issue_reporting/**, config/issue_reporting/**
-summary: Issue Reporting ability: the shared tracker, work attempts with live-configured leases (needs_review on uncertain lapses) at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), filing per capability level chosen by the agent owner (visitors included, with per-visitor and per-agent visitor limits and a no-name consent card), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes
+summary: Issue Reporting ability: the shared tracker, work attempts with live-configured leases (needs_review on uncertain lapses) at `db/issues.db` with its rolling hourly backup, its features/entries/occurrences/comments/links tables, verify stamps, the write/read/manage tools (signature-exact intake appends an occurrence while fuzzy matches become suggested/regards links, relate/unlink verdicts, deferred parking, unverified fixes awaiting confirmation, revise keeps replaced text as a comment, threshold calibration), filing per capability level chosen by the agent owner (visitors included, with per-visitor and per-agent visitor limits and a no-name consent card), administrator-only read and manage, the operator write route, resolve-many and merge, occurrences grouped into causes with per-cause resolve_cause verdicts and came-back flags; friction the app detects and files, one entry per cause, opened at once or after repeats, coming back on the same entry after a fix; system failures (failed runs, provider errors, error log lines, HTTP 500s, uncertain actions, dependency scan and nightly test failures, broker start and broker-side release failures) filed through the same intake, capped at 20 new detected entries a day; the chat Issues tracker panel; the Issues admin page and its routes; ability proposals (kind `ability_proposal`, see ability-proposals.md) and the page name Issues & Requests
 ---
 
 # Issue Reporting
@@ -36,6 +36,14 @@ risk. The snapshot is best effort — a failure never fails the tracker — and 
 retries. The 2026-12-14 schema change (relations table, verification columns, `deferred`
 status) was applied to the existing live database once by rebuilding `entries` and adding
 `links`; new installations get the same schema from the open-time statements.
+The 2027-01-01 ability proposals release (docs/ability-proposals.md) widened the `entries` kind
+rule in code (`proposals::widen_kinds`, run on every open) with SQLite's documented way to loosen
+a CHECK rule: when the stored rule lacks `ability_proposal`, one transaction edits the stored table
+definition in place (`writable_schema`, switched off again on every path), bumps the schema
+version and commits only if exactly one row changed and `integrity_check` answers `ok`. No row is
+copied, dropped or renumbered, so every id and every row pointing at an entry stays as it was;
+otherwise it does nothing, so it is safe to run twice. The live database was backed up first to
+`db/issues-pre-ability-proposals.db`, which is kept.
 
 ## Tables
 
@@ -46,7 +54,8 @@ status) was applied to the existing live database once by rebuilding `entries` a
   merged_into, claimed_by, claimed_task, claimed_at, resolution_commit, resolution_note,
   verified_at, verified_by, verified_commit, created_by, created_at, updated_at,
   resolved_at)` —
-  one reported problem. `kind` is `bug`, `improvement` or `friction`. `status` is `open`,
+  one reported problem. `kind` is `bug`, `improvement` or `friction`, or `ability_proposal`,
+  which only the proposal route files (docs/ability-proposals.md); `issue_read` can filter by it. `status` is `open`,
   `in_progress`, `needs_review`, `deferred`, `unverified`, `resolved`, `wontfix` or `duplicate`, validated
   by the module rather than a table constraint (the status set is workflow state that grows
   by design), and a `duplicate` row carries `merged_into` pointing at its canonical entry.
@@ -72,6 +81,10 @@ status) was applied to the existing live database once by rebuilding `entries` a
   PRIMARY KEY(entry_id, cause))` — one verdict per cause of an entry (see Causes below):
   `resolved` (with the fixing commit) or `expected` (a refusal working as designed). A new
   verdict on the same cause replaces the old one.
+- `proposals(entry_id, user_id, agent_id, title, stage, stage_reason, placement, placement_reason,
+  conversation_id, reference, created_at, updated_at, PRIMARY KEY(entry_id, user_id))` — one row
+  per proposer of an `ability_proposal` entry (docs/ability-proposals.md). A merge moves the
+  duplicate's proposers onto the entry it is merged into.
 - `comments(id, entry_id, body, created_by, created_at)` — append-only notes. Nothing edits
   or deletes a comment.
 - `links(id, entry_id, related_id, kind, score, created_by, created_at, UNIQUE(entry_id,
@@ -285,7 +298,7 @@ runs, with status, kind, feature and counts, and a link to the tracker page.
 
 ## Tracker page
 
-Administrator → **Issues** (`#/admin/issues`, `web/admin/pages/issues/`) shows every entry
+Administrator → **Issues & Requests** (`#/admin/issues`; internal names such as `issues.db` and `issue_write` stay, `web/admin/pages/issues/`) shows every entry
 (at most `TABLE_LIMIT`, 5,000) in a table to search, sort and filter by any column,
 modelled on the v2 database viewer: each column header opens a menu to sort either way,
 tick the values to show (a searchable checklist) or hide the column; a search box matches
@@ -304,7 +317,8 @@ The table code (`data-table.js`) is generic so other admin pages can reuse it.
 
 Routes (administrators only, `crates/modules/issue_reporting/host/api.rs`):
 `GET /api/v3/admin/issues` (the table, `Issues::table`), `GET /api/v3/admin/issues/{id}`
-(one entry, `Issues::get`), `POST /api/v3/admin/issues/write` (an `issue_write` argument
+(one entry, `Issues::get`, with its `proposers`), `POST /api/v3/admin/issues/{id}/proposal`
+(`{stage, reason}` and/or `{placement, placement_reason}` for an ability proposal), `POST /api/v3/admin/issues/write` (an `issue_write` argument
 object for an operator with no chat behind the call, so occurrences carry an empty session
 id, checked by `check_write` and run by the same store functions the tool uses) and
 `POST /api/v3/admin/issues/manage` (an `issue_manage` argument object, checked by
@@ -332,6 +346,7 @@ Ideas carried over from the retired Improvement Reports roadmap, not scheduled:
 ## Where the code is
 
 - `crates/modules/issue_reporting/src/lib.rs`: the tracker, `Issues` (`open`, `submit`, `submit_sent`, `file_detected`, `manage`, `resolve_cause`, `clear_tool_text`, `table`); `check_write`, `check_manage`, `strip_invisible`, `cause_key`, `reporter_answer`, `Open`, `MATCH_SCORE`, `DAILY_DETECTED`
+- `crates/modules/issue_reporting/src/proposals.rs`: ability proposals (`widen_kinds`, `check`, `Settings`, `Issues::propose`, `own_proposals`, `proposers`, `set_stage`, `set_placement`)
 - `crates/modules/issue_reporting/src/consent.rs`: the waiting list and `DAILY_WRITES`, `DAILY_WRITES_ADMINISTRATOR`
 - `crates/modules/issue_reporting/src/system.rs`: `counts`, `report`, `spawn`, `with_owner`, `system_task`, `LogCounter`
 - `crates/modules/issue_reporting/host/api.rs`: the routes, `consent_answer`, `report_run`

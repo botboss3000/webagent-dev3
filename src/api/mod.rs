@@ -756,6 +756,7 @@ pub(super) fn router(app: App) -> Router {
         .route("/embed/{id}/sign-out", post(embed::sign_out))
         .merge(agent_members::router())
         .merge(issues_admin::script_errors_router())
+        .merge(issues_admin::proposals_router())
         .merge(self::shared_chat::router())
         .merge(self::shared_staff::router())
         .merge(self::people_messages::router())

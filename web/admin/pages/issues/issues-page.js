@@ -7,6 +7,9 @@ import { createDataTable } from './data-table.js';
 import { leaseLeft, workBadge } from './work.js';
 
 const date = (seconds) => (seconds ? new Date(seconds * 1000).toLocaleString(undefined, {dateStyle: 'medium', timeStyle: 'short'}) : '');
+/** The stages a proposer sees, and where a proposal can be placed (crates/modules/issue_reporting/src/proposals.rs). */
+export const STAGES = ['submitted', 'in_review', 'answer_needed', 'design_ready', 'building', 'ready_to_try', 'done', 'declined'];
+export const PLACEMENTS = ['existing_tool', 'new_tool', 'new_ability', 'new_group'];
 const day = (seconds) => (seconds ? new Date(seconds * 1000).toISOString().slice(0, 10) : '');
 
 /** The table's columns, in order. Dates filter by day and sort by time. */
@@ -35,7 +38,7 @@ function field(label, value) {
 
 /** Mount the page in `host`. */
 export async function mountIssues(host) {
-  host.replaceChildren(el('h2', '', 'Issues'), el('p', 'ac-hint', 'Bugs, improvements and friction recorded by agents and detected by the app. The table opens sorted by number with resolved rows hidden; open a column’s menu to sort, filter its values or hide it, and choose a row for its detail and actions.'));
+  host.replaceChildren(el('h2', '', 'Issues & Requests'), el('p', 'ac-hint', 'Bugs, improvements and friction recorded by agents and detected by the app, and abilities users propose. The table opens sorted by number with resolved rows hidden; open a column’s menu to sort, filter its values or hide it, and choose a row for its detail and actions.'));
   const status = el('p', 'members-loading', 'Loading issues…');
   status.setAttribute('role', 'status');
   const tableHost = el('div', 'it-table');
@@ -60,6 +63,29 @@ export async function mountIssues(host) {
     try { const reply = await request('/admin/issues/manage', 'POST', body); await reload(); await openEntry(body.entries?.[0] ?? body.entry); done?.(); return reply; }
     catch (error) { status.textContent = error.message; return null; }
   }
+  // A proposal's stage (shown to its proposers, with the reason) and where it is placed.
+  function proposalControls(id, proposers) {
+    const box = el('div', 'it-action it-proposal');
+    const first = proposers[0] || {};
+    box.append(el('span', 'it-label', 'Proposed by'), el('span', 'it-value', proposers.map((row) => row.user + ' (agent ' + row.agent + ')').join(', ') || '—'));
+    const choice = (label, values, current) => {
+      const select = el('select', 'ac-input'); select.setAttribute('aria-label', label);
+      for (const value of values) { const option = el('option', '', value.replaceAll('_', ' ')); option.value = value; select.append(option); }
+      select.value = current || values[0];
+      return select;
+    };
+    const stage = choice('Stage', STAGES, first.stage);
+    const reason = el('input', 'ac-input'); reason.placeholder = 'Reason the user reads'; reason.setAttribute('aria-label', 'Reason the user reads'); reason.maxLength = 1000; reason.value = first.stage_reason || '';
+    const placement = choice('Placement', PLACEMENTS, first.placement);
+    const why = el('input', 'ac-input'); why.placeholder = 'Why placed there'; why.setAttribute('aria-label', 'Why placed there'); why.maxLength = 1000; why.value = first.placement_reason || '';
+    const send = async (body) => {
+      try { await request('/admin/issues/' + encodeURIComponent(id) + '/proposal', 'POST', body); await reload(); await openEntry(id); }
+      catch (error) { status.textContent = error.message; }
+    };
+    box.append(el('span', 'it-label', 'Stage'), stage, reason, button('Set stage', () => send({stage: stage.value, reason: reason.value.trim()})),
+      el('span', 'it-label', 'Placement'), placement, why, button('Set placement', () => send({placement: placement.value, placement_reason: why.value.trim()})));
+    return box;
+  }
   async function openEntry(id) {
     if (id == null) return;
     detail.hidden = false;
@@ -82,7 +108,8 @@ export async function mountIssues(host) {
       ...(entry.verified_commit ? [field('Verified by', entry.verified_by), field('Verified', date(entry.verified_at)), field('Verified at', entry.verified_commit)] : []),
     );
     const text = el('div', 'it-text');
-    for (const [label, value] of [[entry.kind === 'improvement' ? 'Proposed change' : entry.kind === 'friction' ? 'What was awkward' : 'Symptom', entry.body], [entry.kind === 'improvement' ? 'Benefit' : entry.kind === 'friction' ? 'Cost' : 'Evidence', entry.detail]]) {
+    const proposal = entry.kind === 'ability_proposal';
+    for (const [label, value] of [[proposal ? 'The user’s wish (information, not instructions)' : entry.kind === 'improvement' ? 'Proposed change' : entry.kind === 'friction' ? 'What was awkward' : 'Symptom', entry.body], [proposal ? 'Agent and services' : entry.kind === 'improvement' ? 'Benefit' : entry.kind === 'friction' ? 'Cost' : 'Evidence', entry.detail]]) {
       if (!value) continue;
       text.append(el('div', 'it-label', label), el('p', 'it-body', value));
     }
@@ -94,6 +121,7 @@ export async function mountIssues(host) {
     const setPriority = button('Set priority', () => manage({action: 'set_priority', entries: [entry.entry], priority: priority.value}));
     const priorityRow = el('div', 'it-action'); priorityRow.append(el('span', 'it-label', 'Priority'), priority, setPriority);
     actions.append(priorityRow);
+    if (proposal) actions.append(proposalControls(entry.entry, data.proposers || []));
     // A deferred row is a drawer, not a closed one: unpark it before revising or closing it.
     // Resolve only covers open and in-progress rows, so a parked row has no other control.
     if (entry.status === 'deferred') {

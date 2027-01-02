@@ -58,6 +58,7 @@
     "config/notifications/*.settings.json",
     "config/notifications/admin-alerts.json",
     "config/notifications/app-messages.json",
+    "config/issue_reporting/proposals.json",
     "config/notifications/callbacks.json",
     "config/notifications/mail.json",
     "config/notifications/push.json",

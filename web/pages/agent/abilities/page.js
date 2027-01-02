@@ -21,6 +21,7 @@ import { tipAnchor } from '../../../components/tooltip/tooltip.js';
 import { notYetAvailable, toolMissingReason, unfinishedReason } from './policy.js';
 import { buildStaleSettings } from './stale-settings.js';
 import { buildRuntimeCard } from './runtime.js';
+import { buildProposals } from './proposals.js';
 
 import { _buildMoreButton, _buildToolRow, _buildAbilitySettingsList, closeFloatingMenu } from './ability-row-controls/ability-row-controls.js';
 import { createBriefRow } from '../../../components/config-rows/config-rows.js';
@@ -151,6 +152,8 @@ export async function renderAbilities(host, send, options) {
   // The outside agents card moved to the Connections & Sharing page.
   if (canManage && data.capability_levels?.levels?.[levelId])
     lists.append(buildRuntimeCard({ data, levelId, scope, request, drafting: true, chat: draft.chat(), results: draft.results() }));
+  // New ability: a manager asks the administrators for an ability this agent lacks (docs/ability-proposals.md).
+  if (canManage) lists.append(buildProposals({ agentId, send }));
   // The composition carries one entry per ability and every figure reads it, so a
   // repaint after a save or a poll never rebuilds a row.
   let compositionData = compositionResult;

@@ -319,6 +319,9 @@ pub(crate) const ROUTES: &[Route] = &[
     none("/api/v3/admin/issues/manage"),
     none("/api/v3/admin/issues/write"),
     none("/api/v3/admin/issues/{id}").draft(),
+    none("/api/v3/admin/issues/{id}/proposal"),
+    // New ability on an agent's Abilities page (docs/ability-proposals.md).
+    none("/api/v3/ability-proposals"),
     // A signed-in page's own script errors; not for widgets or agent browsers.
     // The Chat designer's hidden session for one element (docs/designer-agent.md).
     none("/api/v3/designer").draft(),

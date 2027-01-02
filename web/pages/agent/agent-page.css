@@ -13,3 +13,18 @@
   padding: 0;
   overflow: visible;
 }
+
+/* New ability (web/pages/agent/abilities/proposals.js): heading and button on one line, wrapping on a phone. */
+.v3-proposals-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.v3-proposals-head h3 { margin: 0; }
+.v3-proposal-form { display: grid; gap: 10px; margin-top: 8px; }
+.v3-proposal-text { width: min(40em, 100%); box-sizing: border-box; resize: vertical; }
+.v3-proposal-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.v3-proposal-list { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 6px; }
+.v3-proposal-row { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.v3-proposal-title { flex: 1 1 14em; overflow-wrap: anywhere; }
+.v3-proposal-stage { border: 1px solid var(--border, #ccc); border-radius: 999px; padding: 1px 8px; font-size: .85em; white-space: nowrap; }
+.v3-proposal-reason { flex-basis: 100%; }
+@media (pointer: coarse) {
+  .v3-proposals-head .btn, .v3-proposal-actions .btn { min-height: 44px; }
+}

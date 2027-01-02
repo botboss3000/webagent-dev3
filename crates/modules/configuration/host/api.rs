@@ -8,7 +8,7 @@ use crate::store::StoreRootExt;
 use anyhow::Context;
 use webagent_access_host_storage::AccessRepositoryStore;
 use webagent_configuration::{digest, read};
-const IDS: [&str; 30] = [
+const IDS: [&str; 31] = [
     "app_settings",
     "build_audit",
     "build_lessons",
@@ -27,6 +27,7 @@ const IDS: [&str; 30] = [
     "browser_limits",
     "admin_alerts",
     "app_messages",
+    "ability_proposals",
     "find_ranking",
     "models_runtime",
     "model_backup",
@@ -53,6 +54,7 @@ pub(crate) fn live(id: &str) -> Option<&'static str> {
         "browser_limits" => webagent_browser::limits::LIVE_LIMITS,
         "admin_alerts" => webagent_notifications::alerts::LIVE_CONFIG,
         "app_messages" => webagent_app_messages::Settings::LIVE,
+        "ability_proposals" => webagent_issue_reporting::proposals::LIVE,
         "models_runtime" => webagent_models::settings::LIVE,
         "model_backup" => webagent_models::backup_policy::LIVE,
         "model_health" => webagent_models::health_settings::LIVE,
@@ -212,6 +214,9 @@ pub(crate) fn validate(id: &str, value: &Value) -> Result<()> {
         }
         "app_messages" => {
             webagent_app_messages::Settings::parse(&serde_json::to_vec(value)?)?;
+        }
+        "ability_proposals" => {
+            webagent_issue_reporting::proposals::Settings::parse(&serde_json::to_vec(value)?)?;
         }
         "push" => {
             webagent_notifications::push::Settings::parse(&serde_json::to_vec(value)?)?;

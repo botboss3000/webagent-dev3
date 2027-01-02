@@ -103,6 +103,135 @@ pub(crate) fn router() -> Router<App> {
         .route("/manage", post(manage))
         .route("/write", post(write))
         .route("/{id}", get(entry))
+        .route("/{id}/proposal", post(proposal_review))
+}
+
+/// Who may propose an ability (docs/ability-proposals.md): a person's own sign-in, not a guest
+/// (a test account signs in only with its test credential, so it is refused here too), on an
+/// agent they manage. Widgets, agent browsers, outside agents and an agent's members are refused.
+async fn proposer(app: &App, identity: &Value, agent: Option<&str>) -> Result<String, ApiError> {
+    use webagent_access_host_storage::AccessRepositoryStore;
+    let refused = || {
+        ApiError(
+            StatusCode::FORBIDDEN,
+            "Proposals need your own account".into(),
+        )
+    };
+    let user = identity["_user_id"]
+        .as_str()
+        .filter(|user| !user.is_empty());
+    let Some(user) = user else {
+        return Err(ApiError(
+            StatusCode::UNAUTHORIZED,
+            "Sign in required".into(),
+        ));
+    };
+    if identity["_credential"] != "person" || identity["_role"] == "guest" {
+        return Err(refused());
+    }
+    if let Some(agent) = agent {
+        if app.store.agent_authority(user, agent).await?["can_manage"] != true {
+            return Err(refused());
+        }
+    }
+    Ok(user.to_owned())
+}
+
+/// `GET /api/v3/ability-proposals`: the caller's own proposals only.
+async fn own_proposals(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+) -> Result<Json<Value>, ApiError> {
+    let user = proposer(&app, &identity, None).await?;
+    let store = issues::Issues::open(&app.store.root).await?;
+    Ok(Json(serde_json::json!({
+        "proposals": store.own_proposals(&user).await?,
+    })))
+}
+
+/// The live limit of open proposals per user (`config/issue_reporting/proposals.json`); an
+/// edit that does not validate keeps the last good version, and the shipped default applies
+/// when none was ever readable.
+fn open_limit() -> i64 {
+    webagent_configuration::live::parsed(
+        issues::proposals::LIVE,
+        16 * 1024,
+        issues::proposals::Settings::parse,
+    )
+    .map_or(issues::proposals::DEFAULT_OPEN_LIMIT, |settings| {
+        settings.open_per_user
+    })
+}
+
+/// `POST /api/v3/ability-proposals`: file the New ability form as a tracker entry.
+async fn propose(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Json(form): Json<issues::proposals::Proposal>,
+) -> Result<Json<Value>, ApiError> {
+    let form = issues::proposals::check(&form)
+        .map_err(|reason| ApiError(StatusCode::BAD_REQUEST, reason))?;
+    let user = proposer(&app, &identity, Some(&form.agent)).await?;
+    let store = issues::Issues::open(&app.store.root).await?;
+    match store.propose(&form, &user, open_limit()).await? {
+        Ok(filed) => Ok(Json(filed)),
+        Err(issues::proposals::Limit(limit)) => Err(ApiError(
+            StatusCode::TOO_MANY_REQUESTS,
+            format!("You already have {limit} open proposals. Wait until one is done or declined."),
+        )),
+    }
+}
+
+/// `POST /api/v3/admin/issues/{id}/proposal`: an administrator sets the stage every proposer
+/// sees (with a reason they may read) and where the proposal is placed.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Review {
+    #[serde(default)]
+    stage: Option<String>,
+    #[serde(default)]
+    reason: String,
+    #[serde(default)]
+    placement: Option<String>,
+    #[serde(default)]
+    placement_reason: String,
+}
+
+async fn proposal_review(
+    State(app): State<App>,
+    Extension(identity): Extension<Value>,
+    Path(id): Path<i64>,
+    Json(review): Json<Review>,
+) -> Result<Json<Value>, ApiError> {
+    let store = tracker(&app, &identity).await?;
+    let bad = |error: anyhow::Error| ApiError(StatusCode::BAD_REQUEST, error.to_string());
+    let mut changed = true;
+    if let Some(stage) = review.stage.as_deref() {
+        changed &= store
+            .set_stage(id, stage, &review.reason)
+            .await
+            .map_err(bad)?;
+    }
+    if let Some(placement) = review.placement.as_deref() {
+        changed &= store
+            .set_placement(id, placement, &review.placement_reason)
+            .await
+            .map_err(bad)?;
+    }
+    if !changed {
+        return Err(ApiError(
+            StatusCode::NOT_FOUND,
+            "No proposal is numbered that".into(),
+        ));
+    }
+    Ok(Json(
+        serde_json::json!({"entry": id, "proposers": store.proposers(id).await?}),
+    ))
+}
+
+/// The signed-in proposal routes (docs/ability-proposals.md).
+pub(crate) fn proposals_router() -> Router<App> {
+    Router::new().route("/ability-proposals", get(own_proposals).post(propose))
 }
 
 /// Who answers report cards or presses Report an issue in a chat: its agent and whether the

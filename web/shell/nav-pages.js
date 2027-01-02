@@ -7,7 +7,7 @@ export const ADMIN_PAGES = [
   { iconName: 'hammer', label: 'Builds', href: '#/admin/builds' },
   { iconName: 'folder', label: 'File Manager', href: '#/admin/file-manager' },
   { iconName: 'layers', label: 'Components', href: '#/admin/components' },
-  { iconName: 'list', label: 'Issues', href: '#/admin/issues' },
+  { iconName: 'list', label: 'Issues & Requests', href: '#/admin/issues' },
   { iconName: 'gauge', label: 'Performance Tracker', href: '#/admin/performance' },
   { iconName: 'puzzle', label: 'Ability Configuration', href: '#/admin/ability-configuration' },
   { iconName: 'message', label: 'Messages', href: '#/admin/messages' },
